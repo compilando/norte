@@ -1,6 +1,7 @@
 # #261: the window's test matrix, automated where it can be
 
-A draft comment for issue #261 (2026-10-15). Not posted.
+A draft comment for issue #261 (2026-10-15), completed with the human pass
+on 2026-12-18. Not posted.
 
 ## The X11 finding, corrected
 
@@ -22,11 +23,12 @@ The issue says two things that no longer hold:
   Until now the harness's screenshots were blank and nobody had looked at
   them. Its oracles were never pixels, so it still passed.
 
-  On the reference machine under Xwayland this is the probable cause, not a
-  confirmed one. The product question is still open: should the window set
-  that variable itself when it runs on X11, the usual Tauri workaround? Or
-  should X11 without DRI3 be recorded as a limitation? Either way,
-  "X11 cannot be tested at all" is false.
+  **Confirmed on real hardware on 2026-12-18** (KDE Plasma on Wayland, a
+  real GPU): `GDK_BACKEND=x11 ntc-gui` opens grey, and adding
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` makes it paint. So it is not only "X11
+  without DRI3": XWayland with working graphics fails too. The product
+  question is answered: the window turns the renderer off itself on X11
+  (ADR 0192).
 
 ## What is automated, and where
 
@@ -86,10 +88,15 @@ Observations, not bugs:
 
 ## Human-only, and why
 
-| item | why it cannot be scripted here |
-| --- | --- |
-| IME and dead keys with a real input method | xdotool types keysyms directly. Nothing goes through an IBus/Fcitx pre-edit, so the renderer's `isComposing` guard never sees a composition. |
-| fractional scaling (150 %) | Needs a compositor that scales by a fraction. Xvfb only offers integer `GDK_SCALE`, and that is automated. |
-| Orca / AT-SPI traversal | Needs a running accessibility bus and a screen reader. What Orca announces is the claim, not the roles in the DOM. |
-| compositor restart on Wayland | Needs a real Wayland session to kill and bring back. The harness is X11 only. |
-| the window under a real window manager and on Wayland | Xvfb has no WM, so geometry, decorations and focus stealing go untested. |
+Run by hand on 2026-12-18, KDE Plasma on Wayland, a real GPU, build
+`810e039e`:
+
+| item | why it cannot be scripted here | result |
+| --- | --- | --- |
+| the window under a real window manager and on Wayland | Xvfb has no WM, so geometry, decorations and focus stealing go untested. | **pass**: move, resize, maximise, Alt+Tab away and back; keyboard live on return |
+| fractional scaling (150 %) | Needs a compositor that scales by a fraction. Xvfb only offers integer `GDK_SCALE`, and that is automated. | **pass**: text, layout and click targets right |
+| dead keys | xdotool types keysyms directly, past any composition. | **pass**: `á`, `ñ`, `ü` in the box, mkdir (F7) and rename |
+| X11 / XWayland painting | The harness proved the cause, not that a desktop is hit. | **failed, fixed**: grey without the variable, paints with it (ADR 0192) |
+| IME with a real input method | Nothing goes through an IBus/Fcitx pre-edit, so the renderer's `isComposing` guard never sees a composition. | **not tested**: no input method on the test machine |
+| Orca / AT-SPI traversal | Needs a running accessibility bus and a screen reader. What Orca announces is the claim, not the roles in the DOM. | **not tested**: no screen-reader support is promised for the beta |
+| compositor restart on Wayland | Needs a real Wayland session to kill and bring back. | **not tested**: a GTK3 client does not survive its compositor going away; a known limitation, not a norte bug |

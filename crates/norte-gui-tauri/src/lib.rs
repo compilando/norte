@@ -25,6 +25,7 @@ pub mod catalog;
 pub mod commands;
 pub mod links;
 pub mod native;
+pub mod relaunch;
 pub mod sink;
 pub mod startup;
 pub mod trace;
