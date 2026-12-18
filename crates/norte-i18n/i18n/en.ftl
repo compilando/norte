@@ -312,6 +312,7 @@ msg-daemon-lost = daemon connection lost; reconnecting…
 msg-daemon-restored = reconnected to daemon
 msg-daemon-handover = the daemon is handing over; it will be back
 msg-daemon-stopping = the daemon is stopping
+msg-daemon-incompatible = the daemon now running is from another norte version; close every norte window and terminal and start again
 msg-config-not-applied = config NOT applied: { $error }
 msg-config-polling = config: watching degraded to polling
 msg-no-trash-here = no trash here: F8 again for permanent

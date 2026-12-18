@@ -544,6 +544,78 @@ async fn reconnection_warns_and_recovers() {
     assert_eq!(entries.len(), 1);
 }
 
+/// After a loss, the socket is taken by a daemon that cannot speak our
+/// protocol (an upgrade left the other major running). Retrying is futile
+/// and the backend stops — and it has to SAY so: before `Incompatible`
+/// existed it stopped in silence, and the frontend showed "reconnecting…"
+/// for good.
+#[tokio::test]
+async fn an_incompatible_daemon_after_a_loss_is_reported() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let socket = dir.path().join("d.sock");
+    let mem = Arc::new(MemProvider::new());
+    let (shutdown, run) = bind_at(Arc::clone(&mem), socket.clone()).await;
+    let backend = RemoteBackend::connect(
+        socket.clone(),
+        None,
+        ClientInfo {
+            name: "backend-test".into(),
+            version: "0.0.0".into(),
+        },
+    )
+    .await
+    .expect("connect");
+    let mut events = backend.take_conn_events().expect("events channel");
+
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("shutdown")
+        .expect("join")
+        .expect("run ok");
+    let ev = tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .expect("Lost before the timeout")
+        .expect("live channel");
+    assert_eq!(ev, ConnEvent::Lost);
+
+    // A stand-in that refuses every handshake as another major does.
+    let _ = std::fs::remove_file(&socket);
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind the stand-in");
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(refuse_every_handshake(stream));
+        }
+    });
+    let ev = tokio::time::timeout(Duration::from_secs(15), events.recv())
+        .await
+        .expect("an event before the timeout (backoff ≤5 s), not silence")
+        .expect("live channel");
+    assert_eq!(ev, ConnEvent::Incompatible);
+}
+
+/// Answers every request with `VERSION_MISMATCH`, like a daemon of another
+/// major answers `initialize`.
+async fn refuse_every_handshake(stream: tokio::net::UnixStream) {
+    use norte_proto::wire::{Request, Response, RpcError, codes, encode_frame};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (reader, mut writer) = stream.into_split();
+    let mut lines = BufReader::new(reader).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let Ok(req) = serde_json::from_str::<Request>(&line) else {
+            continue;
+        };
+        let refusal = Response::err(
+            Some(req.id),
+            RpcError::protocol(codes::VERSION_MISMATCH, "protocol 9.0.0"),
+        );
+        let frame = encode_frame(&refusal).expect("a frame");
+        if writer.write_all(&frame).await.is_err() {
+            break;
+        }
+    }
+}
+
 /// The AGENT arm is still an agent after reconnecting.
 ///
 /// `establish` also runs on every reconnection, and the daemon sets the actor

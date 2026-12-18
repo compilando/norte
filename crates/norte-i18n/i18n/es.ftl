@@ -311,6 +311,7 @@ msg-daemon-lost = conexión con el daemon perdida; reconectando…
 msg-daemon-restored = reconectado al daemon
 msg-daemon-handover = el daemon se releva; vuelve enseguida
 msg-daemon-stopping = el daemon se está parando
+msg-daemon-incompatible = el daemon que corre ahora es de otra versión de norte; cierra todas las ventanas y terminales de norte y vuelve a empezar
 msg-config-not-applied = config NO aplicada: { $error }
 msg-config-polling = config: vigilancia degradada a polling
 msg-no-trash-here = sin papelera aquí: F8 de nuevo para permanente

@@ -98,4 +98,15 @@ pub enum ConnEvent {
         /// The daemon says it is coming back (a handoff, e.g. an update).
         reconnect: bool,
     },
+    /// Reconnecting found a daemon that cannot speak this client's protocol
+    /// (`VERSION_MISMATCH`: another major took the socket), so the backend
+    /// STOPPED retrying. Final: no `Restored` follows. Until it existed the
+    /// backend stopped in silence and the frontend kept saying
+    /// "reconnecting…" for good.
+    ///
+    /// ```
+    /// use norte_client::ConnEvent;
+    /// assert_ne!(ConnEvent::Incompatible, ConnEvent::Lost);
+    /// ```
+    Incompatible,
 }

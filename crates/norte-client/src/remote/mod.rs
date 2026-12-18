@@ -3226,8 +3226,12 @@ async fn pump_loop(
                     let _ = backend.inner.events_tx.send(ConnEvent::Restored);
                     break rx;
                 }
-                // Version-incompatible daemon: retrying is futile.
-                Err(e) if crate::rpc::is_version_mismatch(&e) => return,
+                // Version-incompatible daemon: retrying is futile, and the
+                // frontend is told, or it says "reconnecting…" for good.
+                Err(e) if crate::rpc::is_version_mismatch(&e) => {
+                    let _ = backend.inner.events_tx.send(ConnEvent::Incompatible);
+                    return;
+                }
                 Err(_) => {}
             }
         };

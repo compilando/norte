@@ -2622,6 +2622,59 @@ async fn the_lost_connection_is_painted_and_said() {
     assert!(said, "and it is said");
 }
 
+/// A daemon of another version on the socket ends the retries: it is
+/// painted as LOST (not "reconnecting…", which would be a lie for good) and
+/// the reason stays on the bar as a banner, not as a toast that expires.
+#[tokio::test]
+async fn an_incompatible_daemon_is_painted_lost_with_a_banner() {
+    let fake = tree_as_fake();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    *fake.eventos.lock().expect("eventos") = Some(rx);
+    let (host, _snap) = host_tree(Arc::new(fake)).await;
+    let mut sub = host.subscribe();
+    tx.send(norte_client::ConnEvent::Lost)
+        .expect("the host is listening");
+    tx.send(norte_client::ConnEvent::Incompatible)
+        .expect("the host is listening");
+
+    // In either language: the host's follows the process's locale.
+    let banner = [norte_i18n::Lang::En, norte_i18n::Lang::Es]
+        .map(|l| norte_i18n::t_in(l, "msg-daemon-incompatible"));
+    let mut view = None;
+    let mut bannered = false;
+    for _ in 0..20 {
+        let Update::Message(m) = tokio::time::timeout(WAIT_MAX, sub.recv())
+            .await
+            .expect("arrives")
+            .expect("the host is still alive")
+        else {
+            continue;
+        };
+        if let UiUpdate::Patch(p) = &m.payload {
+            for c in &p.changes {
+                match c {
+                    norte_ui_host::dto::ViewChange::Connection(v) => view = Some(v.clone()),
+                    norte_ui_host::dto::ViewChange::Status(s) => {
+                        bannered = s.banners.iter().any(|b| banner.contains(&b.text));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if bannered && matches!(view, Some(norte_ui_host::dto::ConnectionView::Lost { .. })) {
+            break;
+        }
+    }
+    assert_eq!(
+        view,
+        Some(norte_ui_host::dto::ConnectionView::Lost {
+            reason_key: "msg-daemon-incompatible".into()
+        }),
+        "lost, with its reason, after the reconnecting it replaces"
+    );
+    assert!(bannered, "and the reason stays on the bar");
+}
+
 /// A task launched by ANOTHER client of the same session shows up on the
 /// board, and the board says it is foreign: an operation nobody asked for
 /// and that is indistinguishable from one's own is a surprise.
