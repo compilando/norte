@@ -64,6 +64,13 @@ independently through `PROTOCOL_VERSION`.
   stayed flat grey: the AppImage loaded the older copy it carries. It now
   prefers the host's libwayland when there is one. If you set
   `LD_PRELOAD` by hand as a workaround, you can drop it.
+- **A daemon of another version no longer leaves "reconnecting…" up
+  for good.** When the daemon that comes back on the socket is from
+  another norte version (an old one left running across an upgrade), the
+  window and the terminal now say so and to start again, and stop
+  retrying. For SDK users: `ConnEvent::Incompatible` is the new, final
+  event; `ConnEvent` is non-exhaustive, so existing matches keep
+  compiling.
 
 ### Security
 

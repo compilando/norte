@@ -1190,6 +1190,17 @@ impl State {
                 }));
                 return vec![parche, notice];
             }
+            // Final: the backend stopped retrying. A persistent notice,
+            // because "reconnecting…" would be a lie for as long as it lasts.
+            norte_client::ConnEvent::Incompatible => {
+                self.daemon_notice = Some("msg-daemon-incompatible");
+                (
+                    ConnectionView::Lost {
+                        reason_key: "msg-daemon-incompatible".to_owned(),
+                    },
+                    "msg-daemon-incompatible",
+                )
+            }
             // `Lost` and the wildcard together: `ConnEvent` is NOT
             // exhaustive, and an event from a newer SDK reads as a loss,
             // which is the conservative choice — it is painted as

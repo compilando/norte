@@ -845,6 +845,7 @@ pub async fn run(
                     // only thing that tells them apart.
                     ConnEvent::GoingAway { reconnect: true } => t("msg-daemon-handover"),
                     ConnEvent::GoingAway { reconnect: false } => t("msg-daemon-stopping"),
+                    ConnEvent::Incompatible => t("msg-daemon-incompatible"),
                     // `Lost` and the wildcard together: `ConnEvent` is
                     // non-exhaustive, and an event from a newer SDK reads as
                     // a loss, which is the conservative choice.
