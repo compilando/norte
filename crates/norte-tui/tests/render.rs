@@ -938,6 +938,9 @@ fn mark_pattern_modal_masks_the_hostile_pattern_and_its_error() {
 /// never paints raw controls).
 #[test]
 fn preview_of_the_match_under_the_cursor_in_the_bar() {
+    // English, not the process's locale: the Spanish status text is longer
+    // and pushes the preview out of an 80-column bar.
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
     let dir = vp("file:///casa");
     let mut app = App::new(
         Pane::new(dir.clone(), Vec::new()),

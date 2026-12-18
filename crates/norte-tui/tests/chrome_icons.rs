@@ -12,6 +12,9 @@ const W: u16 = 100;
 const H: u16 = 20;
 
 fn app(images: norte_config::Images) -> App {
+    // English, not the process's locale: the Spanish menu titles are wider
+    // and leave no room at `W` for the last layout buttons.
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
     let dir = VPath::parse("file:///casa").unwrap();
     let es: Vec<Entry> = (0..3)
         .map(|i| Entry {

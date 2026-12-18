@@ -2191,6 +2191,12 @@ fn help_inside_a_zip_paints_the_veto_reason() {
         ),
         Pane::new(inside, Vec::new()),
     );
+    // Truecolor, not the process's `COLORTERM`/`TERM`: at 16 colours the
+    // three roles below collapse and the check further down proves nothing.
+    app.theme = norte_tui::theme::TuiTheme::new(
+        norte_theme::Theme::preset_default(),
+        norte_theme::ColorDepth::Truecolor,
+    );
     app.dialog_hints = default_dialog_hints();
     open_help(&mut app);
     let view = app.help.as_mut().expect("overlay open");
