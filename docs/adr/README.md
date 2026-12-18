@@ -192,3 +192,4 @@ edits.
 | [0189](0189-an-order-suggestion-is-taken-with-tab-and-enter-runs-a-line-that-parses.md) | An order suggestion is taken with Tab, and Enter runs a line that parses | accepted |
 | [0190](0190-the-panes-path-is-edited-in-place-as-text-that-names-the-same-folder.md) | The pane's path is edited in place, as text that names the same folder | accepted |
 | [0191](0191-the-gate-pays-for-what-it-checks-not-for-how-tests-are-laid-out.md) | The gate pays for what it checks, not for how tests are laid out | accepted |
+| [0192](0192-on-x11-the-window-turns-off-webkitgtks-dma-buf-renderer.md) | On X11 the window turns off WebKitGTK's DMA-BUF renderer | accepted |
