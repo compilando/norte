@@ -5,16 +5,14 @@
 //! the webview loads that old copy and paints a flat grey window. linuxdeploy
 //! offers no exclusion Tauri's build of it honours, and an `apprun-hooks`
 //! script cannot be added from the Tauri config, so the binary fixes it: it
-//! re-executes itself once with the host's copies in `LD_PRELOAD`.
+//! re-executes itself once with the host's copies in `LD_PRELOAD`
+//! ([`crate::relaunch`], ADR 0192).
 //!
 //! A re-exec and not a late `dlopen`: libgtk pulls libwayland in as a
 //! `DT_NEEDED` dependency, so it is resolved before `main` runs.
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
-
-/// Set on the re-executed process, so that it does not try again.
-pub const GUARD: &str = "NORTE_APPIMAGE_HOST_WAYLAND";
 
 /// The host libraries to prefer, in preload order.
 const LIBS: [&str; 3] = [
@@ -32,17 +30,16 @@ const DIRS: [&str; 3] = ["/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib"]
 const DIRS: [&str; 3] = ["/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib"];
 
 /// The `LD_PRELOAD` to re-execute with, or `None` when there is nothing to
-/// do: not inside an `AppImage` (`appdir`), already re-executed (`guard`), or
-/// a host without libwayland, which keeps the bundled copy. What `current`
-/// already preloads is kept, first.
+/// do: not inside an `AppImage` (`appdir`), or a host without libwayland,
+/// which keeps the bundled copy. What `current` already preloads is kept,
+/// first.
 #[must_use]
 pub fn preload(
     appdir: Option<&OsStr>,
-    guard: Option<&OsStr>,
     current: Option<&OsStr>,
     exists: impl Fn(&Path) -> bool,
 ) -> Option<OsString> {
-    if appdir.is_none_or(OsStr::is_empty) || guard.is_some() {
+    if appdir.is_none_or(OsStr::is_empty) {
         return None;
     }
     let found: Vec<_> = LIBS
@@ -70,32 +67,6 @@ pub fn preload(
     Some(out)
 }
 
-/// Re-executes this process with the host's libwayland preloaded, when
-/// [`preload`] says so. Returns only if there was nothing to do or the exec
-/// failed, and then the window starts with the bundled copy as before.
-#[cfg(target_os = "linux")]
-pub fn prefer_host_wayland() {
-    use std::os::unix::process::CommandExt;
-
-    let Some(value) = preload(
-        std::env::var_os("APPDIR").as_deref(),
-        std::env::var_os(GUARD).as_deref(),
-        std::env::var_os("LD_PRELOAD").as_deref(),
-        Path::is_file,
-    ) else {
-        return;
-    };
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let err = std::process::Command::new(exe)
-        .args(std::env::args_os().skip(1))
-        .env("LD_PRELOAD", value)
-        .env(GUARD, "1")
-        .exec();
-    eprintln!("norte-gui: could not restart with the host's libwayland: {err}");
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,40 +85,28 @@ mod tests {
 
     #[test]
     fn outside_an_appimage_nothing_changes() {
-        assert_eq!(preload(None, None, None, host(FEDORA)), None);
-        assert_eq!(
-            preload(Some(OsStr::new("")), None, None, host(FEDORA)),
-            None
-        );
-    }
-
-    #[test]
-    fn the_reexecuted_process_does_not_loop() {
-        let appdir = Some(OsStr::new("/tmp/.mount_x"));
-        assert_eq!(
-            preload(appdir, Some(OsStr::new("1")), None, host(FEDORA)),
-            None
-        );
+        assert_eq!(preload(None, None, host(FEDORA)), None);
+        assert_eq!(preload(Some(OsStr::new("")), None, host(FEDORA)), None);
     }
 
     #[test]
     fn a_host_without_libwayland_keeps_the_bundled_copy() {
         let appdir = Some(OsStr::new("/tmp/.mount_x"));
-        assert_eq!(preload(appdir, None, None, host(&[])), None);
+        assert_eq!(preload(appdir, None, host(&[])), None);
     }
 
     #[test]
     fn the_host_copies_are_preloaded_from_the_right_directory() {
         let appdir = Some(OsStr::new("/tmp/.mount_x"));
         assert_eq!(
-            preload(appdir, None, None, host(FEDORA)),
+            preload(appdir, None, host(FEDORA)),
             Some(OsString::from(
                 "/usr/lib64/libwayland-client.so.0:/usr/lib64/libwayland-cursor.so.0:/usr/lib64/libwayland-egl.so.1"
             ))
         );
         let arch: &[&str] = &["/usr/lib/libwayland-client.so.0"];
         assert_eq!(
-            preload(appdir, None, None, host(arch)),
+            preload(appdir, None, host(arch)),
             Some(OsString::from("/usr/lib/libwayland-client.so.0"))
         );
     }
@@ -157,7 +116,7 @@ mod tests {
         let appdir = Some(OsStr::new("/tmp/.mount_x"));
         let arch: &[&str] = &["/usr/lib/libwayland-client.so.0"];
         assert_eq!(
-            preload(appdir, None, Some(OsStr::new("/opt/x.so")), host(arch)),
+            preload(appdir, Some(OsStr::new("/opt/x.so")), host(arch)),
             Some(OsString::from("/opt/x.so:/usr/lib/libwayland-client.so.0"))
         );
     }

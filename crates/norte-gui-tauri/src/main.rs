@@ -208,9 +208,9 @@ fn language_changer(handle: tauri::AppHandle) -> impl Fn(&str) + Send + 'static 
 }
 
 fn main() -> ExitCode {
-    // First of all: it may replace this process (#430).
+    // First of all: it may replace this process (#430, ADR 0192).
     #[cfg(target_os = "linux")]
-    norte_gui_tauri::appimage::prefer_host_wayland();
+    norte_gui_tauri::relaunch::relaunch_if_needed();
     // Before any runtime: opening the trace is blocking I/O.
     norte_gui_tauri::trace::init();
     let cli = match startup::parse(std::env::args_os().skip(1)) {

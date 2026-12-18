@@ -64,6 +64,12 @@ independently through `PROTOCOL_VERSION`.
   stayed flat grey: the AppImage loaded the older copy it carries. It now
   prefers the host's libwayland when there is one. If you set
   `LD_PRELOAD` by hand as a workaround, you can drop it.
+- **The window paints on X11 and XWayland.** Under X11 — including
+  `GDK_BACKEND=x11` on a Wayland desktop, and every AppImage launch —
+  the window opened as a flat grey rectangle. It now turns off WebKitGTK's
+  DMA-BUF renderer there by itself (ADR 0192). If you exported
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` as a workaround you can drop it; set
+  it to `0` to keep DMA-BUF on a machine where it worked.
 - **A daemon of another version no longer leaves "reconnecting…" up
   for good.** When the daemon that comes back on the socket is from
   another norte version (an old one left running across an upgrade), the
