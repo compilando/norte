@@ -189,6 +189,12 @@ mod tests {
     #[test]
     fn keys_move_the_wizard_and_the_theme_is_seen_live() {
         let mut app = app_two_panes();
+        // Truecolor, not the process's `COLORTERM`/`TERM`: at 16 colours
+        // default and nord paint the selection alike and this proves nothing.
+        app.theme = crate::theme::TuiTheme::new(
+            norte_theme::Theme::preset_default(),
+            norte_theme::ColorDepth::Truecolor,
+        );
         app.wizard = Some(Wizard::new(
             &["orthodox", "vim"],
             &["default", "nord"],
