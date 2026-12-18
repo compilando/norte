@@ -60,6 +60,20 @@ independently through `PROTOCOL_VERSION`.
   view; the listing now follows it. A view you scrolled away with the
   wheel stays put while a directory is still loading.
 
+### Security
+
+- **wasmtime 48.0.12** (RUSTSEC-2026-0566 to 0573, 0587, 0633 to 0643,
+  0646 to 0648, 0691 to 0693), the runtime of WASM plugins: among them, a
+  WASI filesystem sandbox escape on Windows through a drive-prefixed path,
+  memory corruption a component could cause, and several ways a plugin
+  could abort or stall norte.
+- **SQLite 3.54** under the journal and the index (sqlx 0.9,
+  RUSTSEC-2026-0459): a crafted database and `-wal` pair could make
+  queries return stale process memory.
+- serde_json, url, rustix, cookie, p521 and curve25519-dalek patched
+  releases; the window's build tools (vite 8.4.4, eslint 10.17) for
+  advisories in the development server and its dependencies.
+
 ## [0.3.0-alpha.16] - 2026-10-16
 
 ### Added

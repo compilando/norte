@@ -111,6 +111,21 @@ ignore = [
     # `i18n.toml` en BUILD-TIME. No parsea nada en runtime. Se va con la
     # misma salida que #41.
     "RUSTSEC-2026-0374",
+    # RUSTSEC-2026-0620 — curve25519-dalek, aritmética mal en el backend
+    # AVX-512. La 5.x ya está en 5.1.0 (arreglada); esto cubre la 4.1.3 que
+    # entra por `age` → `x25519-dalek`. No nos alcanza dos veces: en 4.x ese
+    # backend solo existe compilando con NIGHTLY, y x25519 usa la
+    # multiplicación solo-x, que el aviso declara no afectada. Se va con #41.
+    "RUSTSEC-2026-0620",
+    # RUSTSEC-2026-0543 — `chrono` SIN MANTENER, sin versión segura. No es una
+    # vulnerabilidad ni lo usamos nosotros: entra por `trash`, `russh`,
+    # `russh-sftp` y `suppaftp` (y por libunftp/s3s solo en tests). Salir
+    # depende de que ellos migren a jiff/time; vigilar en cada `cargo deny`.
+    "RUSTSEC-2026-0543",
+    # RUSTSEC-2026-0440 — `astral-tokio-tar` SIN MANTENER. Solo entra por
+    # `testcontainers`, dependencia OPCIONAL de las features `it-s3` e
+    # `it-openssh` (tests nocturnos con Docker): nunca en un binario enviado.
+    "RUSTSEC-2026-0440",
 ]
 
 [bans]

@@ -276,9 +276,11 @@ impl Index {
         Self::create_schema(&mut tx).await?;
         if stamped != INDEX_SCHEMA {
             // `PRAGMA` takes no bound parameter; the value is our constant.
-            sqlx::query(&format!("PRAGMA user_version = {INDEX_SCHEMA}"))
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "PRAGMA user_version = {INDEX_SCHEMA}"
+            )))
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         Ok(())
@@ -1067,10 +1069,13 @@ mod tests {
             .execute(&pool)
             .await
             .expect("future table");
-        sqlx::query(&format!("PRAGMA user_version = {}", INDEX_SCHEMA + 1))
-            .execute(&pool)
-            .await
-            .expect("future version");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "PRAGMA user_version = {}",
+            INDEX_SCHEMA + 1
+        )))
+        .execute(&pool)
+        .await
+        .expect("future version");
         pool.close().await;
         let err = Index::open(&path).await.expect_err("refused");
         assert!(matches!(err, IndexError::FromTheFuture { found } if found == INDEX_SCHEMA + 1));

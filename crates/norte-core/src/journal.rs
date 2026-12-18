@@ -1999,8 +1999,9 @@ impl Journal {
         limit: u32,
         actor_kind: Option<&str>,
     ) -> Result<Vec<PageEntry>, JournalError> {
-        let sql = select_page(self.has_batch_id);
-        let rows = sqlx::query(&sql)
+        // Built from constants only; the caller's values go in as binds.
+        let sql = sqlx::AssertSqlSafe(select_page(self.has_batch_id));
+        let rows = sqlx::query(sql)
             .bind(before_seq)
             .bind(actor_kind)
             .bind(i64::from(limit))
@@ -2085,7 +2086,8 @@ impl Journal {
             let placeholders = vec!["?"; chunk.len()].join(",");
             let sql =
                 format!("SELECT seq FROM journal WHERE seq IN ({placeholders}) AND {COL_UNDONE}");
-            let mut q = sqlx::query_scalar::<_, i64>(&sql);
+            // Only `?` placeholders and a constant are interpolated.
+            let mut q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql));
             for s in chunk {
                 q = q.bind(s);
             }

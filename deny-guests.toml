@@ -15,4 +15,8 @@ ignore = [
     # hoy otra forma de cargar sus dumps. Volver a mirar cuando syntect suelte
     # bincode o el previewer deje de ser una demo.
     "RUSTSEC-2025-0141",
+    # `chrono` sin mantener (RUSTSEC-2026-0543), sin versión segura: entra por
+    # `suppaftp` en `ftp-provider` y `ftp-probe`. Mismo criterio que en el
+    # `deny.toml` raíz: no es una vulnerabilidad y salir depende de upstream.
+    "RUSTSEC-2026-0543",
 ]
