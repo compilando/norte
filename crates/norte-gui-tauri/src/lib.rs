@@ -20,6 +20,7 @@
 //! listening for events (decision D11).
 #![forbid(unsafe_code)]
 
+pub mod appimage;
 pub mod catalog;
 pub mod commands;
 pub mod links;
