@@ -59,6 +59,11 @@ independently through `PROTOCOL_VERSION`.
   arrow past the edge, PgDn or End could leave the cursor on a row out of
   view; the listing now follows it. A view you scrolled away with the
   wheel stays put while a directory is still loading.
+- **The AppImage paints on current distributions** (#430). On a host
+  with libwayland 1.23 or later (Fedora, Arch, Debian 13…) the window
+  stayed flat grey: the AppImage loaded the older copy it carries. It now
+  prefers the host's libwayland when there is one. If you set
+  `LD_PRELOAD` by hand as a workaround, you can drop it.
 
 ### Security
 
