@@ -189,7 +189,9 @@ hmac = "0.12"
 # como transitiva (0.3.x); explícita solo en norte-connect.
 getrandom = "0.3"
 # Journal transaccional (M3-1, ADR 0020): SQLite WAL, async, runtime queries.
-sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+# 0.9 for SQLite 3.54 (RUSTSEC-2026-0459); `sqlite-bundled` is what 0.8's
+# `sqlite` meant — 0.9's `sqlite` also turns on extension loading.
+sqlx = { version = "0.9", default-features = false, features = ["sqlite-bundled", "runtime-tokio"] }
 # Provider archive (fase 8, ADR 0018): `tar` battle-tested y puro Rust
 # (ustar/GNU/pax; alternativa hand-rolled = deuda de seguridad permanente).
 tar = { version = "0.4", default-features = false }

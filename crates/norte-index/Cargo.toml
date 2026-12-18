@@ -12,7 +12,7 @@ authors.workspace = true
 # Already in the workspace: `TryStreamExt` to read embeddings row by row.
 futures.workspace = true
 norte-proto.workspace = true
-sqlx = { workspace = true, features = ["sqlite", "runtime-tokio"] }
+sqlx.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "fs", "time"] }
 tokio-util.workspace = true
