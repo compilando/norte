@@ -39,9 +39,16 @@ impl State {
                     Turn::Answer(s) => ("answer", s.clone(), String::new(), String::new()),
                     Turn::Failed(s) => ("failed", s.clone(), String::new(), String::new()),
                 };
+                // An order is ONE line the reader applies: a break in it stays
+                // visible as `�`. Prose keeps its lines.
+                let text = if kind == "order" {
+                    norte_encoding::mask_terminal_hazards(&text)
+                } else {
+                    norte_encoding::mask_terminal_hazards_keep_lines(&text)
+                };
                 crate::dto::AssistantTurnView {
                     kind: kind.to_owned(),
-                    text: clamp_display(norte_encoding::mask_terminal_hazards(&text)),
+                    text: clamp_display(text),
                     note: clamp_display(norte_encoding::mask_terminal_hazards(&note)),
                     written_for: clamp_display(written_for),
                 }

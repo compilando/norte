@@ -175,6 +175,28 @@ async fn model_text_arrives_masked() {
     );
 }
 
+/// A line break is not a hazard: a multi-line answer, and the setup help,
+/// keep their lines instead of a `�` where each break was. Everything else
+/// is still masked.
+#[tokio::test]
+async fn line_breaks_survive_the_mask() {
+    let turn = AiChatTurn::Answer {
+        text: "uno\r\ndos\n\u{1b}tres".into(),
+    };
+    let (h, _snap) = host_tree(with_turn(Some(turn))).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "hola").await;
+    let text = &assistant_of(&snap).expect("open").turns[1].text;
+    assert_eq!(text, "uno\ndos\n\u{FFFD}tres");
+
+    let (h, _snap) = host_tree(with_turn(None)).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "hola").await;
+    let help = &assistant_of(&snap).expect("open").turns[1].text;
+    assert!(!help.contains('\u{FFFD}'), "{help:?}");
+    assert!(help.contains("\n[ai]\n"), "{help:?}");
+}
+
 /// `assistant_cancel` stops waiting: the panel says "cancelled" at once,
 /// and the answer that comes later is dropped.
 #[tokio::test]

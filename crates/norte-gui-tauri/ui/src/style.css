@@ -1834,6 +1834,10 @@ button.status-item:hover {
 }
 .assistant-turn[data-kind="failed"] .assistant-text {
   color: var(--warning-fg);
+}
+.assistant-turn[data-kind="failed"] .assistant-text,
+.assistant-turn[data-kind="answer"] .assistant-text,
+.assistant-turn[data-kind="reader"] .assistant-text {
   white-space: pre-wrap;
 }
 .assistant-note,

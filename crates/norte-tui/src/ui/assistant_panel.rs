@@ -18,7 +18,7 @@ use crate::app::App;
 fn wrapped(text: &str, width: usize) -> Vec<String> {
     use unicode_width::UnicodeWidthChar;
     let width = width.max(2);
-    let masked = norte_encoding::mask_terminal_hazards(text);
+    let masked = norte_encoding::mask_terminal_hazards_keep_lines(text);
     let mut out = Vec::new();
     for raw in masked.lines() {
         let mut line = String::new();
@@ -187,6 +187,16 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
 mod tests {
     use super::*;
     use unicode_width::UnicodeWidthStr;
+
+    /// The setup help and multi-line answers keep their lines; masking the
+    /// break first turned the help into one line full of `�`.
+    #[test]
+    fn a_line_break_starts_a_line() {
+        assert_eq!(
+            wrapped("[ai]\nenabled = true", 40),
+            ["[ai]", "enabled = true"]
+        );
+    }
 
     #[test]
     fn wraps_at_a_space_and_by_cells() {
