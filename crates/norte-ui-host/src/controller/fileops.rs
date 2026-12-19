@@ -51,6 +51,12 @@ impl State {
             }
         };
         let dest = dir.join(seg);
+        // The active pane's cursor goes to the new folder once a re-list
+        // brings it.
+        let pane = &mut self.slot_mut().pane;
+        if pane.dir() == dir {
+            pane.land_on_created(dest.clone());
+        }
         let backend = Arc::clone(backend);
         let mailbox = mailbox.clone();
         let dir = dir.clone();

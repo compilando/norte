@@ -1109,6 +1109,60 @@ fn the_parent_does_not_get_in_through_the_new_paths() {
     );
 }
 
+/// A folder just created: the first re-list of the same folder that HAS it
+/// puts the cursor there — through `refill` (the terminal) and through
+/// `set_listing` (the window, whose refresh anchors the old cursor first).
+/// A re-list that does not have it yet keeps the wish; a `cd` drops it.
+#[test]
+fn the_cursor_lands_on_a_folder_just_created() {
+    let new = VPath::parse("mem:///nueva").unwrap();
+    let with_new = || {
+        vec![
+            e("mem:///a", EntryKind::File),
+            e("mem:///b", EntryKind::File),
+            e("mem:///nueva", EntryKind::Dir),
+        ]
+    };
+    // refill: not there yet, then there.
+    let mut p = pane(&["a", "b"]);
+    p.land_on_created(new.clone());
+    p.refill(vec![
+        e("mem:///a", EntryKind::File),
+        e("mem:///b", EntryKind::File),
+    ]);
+    // On `b`: dirs first puts `nueva` at row 0, so row 0 would prove nothing.
+    p.set_cursor(1);
+    assert_eq!(
+        p.selected().unwrap().path,
+        VPath::parse("mem:///b").unwrap()
+    );
+    p.refill(with_new());
+    assert_eq!(p.selected().unwrap().path, new, "refill lands on it");
+    p.set_cursor(2);
+    p.refill(with_new());
+    assert_eq!(p.cursor(), 2, "consumed: the next refill keeps the cursor");
+
+    // set_listing of the same folder, over a pending focus on the old row.
+    let mut p = pane(&["a", "b"]);
+    p.land_on_created(new.clone());
+    p.set_pending_focus(VPath::parse("mem:///a").unwrap());
+    p.set_listing(VPath::parse("mem:///").unwrap(), with_new());
+    assert_eq!(p.selected().unwrap().path, new, "wins over the anchor");
+
+    // A cd elsewhere drops it. The memory points at row 1, so coming back
+    // does not fall on `nueva` (row 0) by default.
+    let mut p = pane(&["a", "b"]);
+    p.land_on_created(new.clone());
+    p.set_cursor(1);
+    p.remember_cursor();
+    p.set_listing(
+        VPath::parse("mem:///a").unwrap(),
+        vec![e("mem:///a/x", EntryKind::File)],
+    );
+    p.set_listing(VPath::parse("mem:///").unwrap(), with_new());
+    assert_ne!(p.selected().unwrap().path, new, "dropped by the cd");
+}
+
 /// `set_pending_focus` wins over the memory and is consumed only once.
 #[test]
 fn pending_focus_wins_over_memory_and_is_consumed_once() {

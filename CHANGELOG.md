@@ -16,6 +16,9 @@ independently through `PROTOCOL_VERSION`.
   keeps its width while it shows but hides, like any other, when the name
   needs the room; it comes back at your width when the pane widens (ADR
   0195). Both frontends.
+- **A new folder gets the cursor.** After F7 (or `:mkdir`), the active
+  pane's cursor lands on the folder just created, in the window and the
+  terminal, instead of staying where it was.
 - **The assistant's help breaks its lines.** Its "AI is off" text showed
   `�` where each line should end, in the window and the terminal.
 - **The window's cursor keeps up with a held arrow.** Rows faded their

@@ -894,6 +894,9 @@ pub async fn on_key(
                         if let Some(target) = app.mkdir_confirm() {
                             match backend.mkdir(&target).await {
                                 Ok(task) => {
+                                    // The cursor goes to it once the
+                                    // refresh brings it.
+                                    app.focused_mut().land_on_created(target.clone());
                                     app.board.push(&task, None);
                                     app.mkdir_submitted();
                                 }
