@@ -7,6 +7,8 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+## [1.0.0-beta.1] - 2026-12-19
+
 ### Added
 
 - **The order box suggests what comes next** (#429). After `cp`/`mv` it
@@ -8681,7 +8683,8 @@ and some daemon/socket tests are only available in CI environments.
 - Writes inside ZIP archives; list, restore, and purge operations for logical
   trash; and the M5 GUI.
 
-[Unreleased]: https://github.com/compilando/norte/compare/v0.3.0-alpha.16...HEAD
+[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.1...HEAD
+[1.0.0-beta.1]: https://github.com/compilando/norte/compare/v0.3.0-alpha.16...v1.0.0-beta.1
 [0.3.0-alpha.16]: https://github.com/compilando/norte/compare/v0.3.0-alpha.15...v0.3.0-alpha.16
 [0.3.0-alpha.15]: https://github.com/compilando/norte/compare/v0.3.0-alpha.14...v0.3.0-alpha.15
 [0.3.0-alpha.14]: https://github.com/compilando/norte/compare/v0.3.0-alpha.13...v0.3.0-alpha.14

@@ -6,7 +6,7 @@
 
 <br>
 
-[![Release](https://img.shields.io/badge/release-v0.3.0--alpha.10-B7FF52?style=flat-square&labelColor=0b0f0c)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v1.0.0--beta.1-B7FF52?style=flat-square&labelColor=0b0f0c)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0%20%2B%20AGPL--3.0-B7FF52?style=flat-square&labelColor=0b0f0c)](#license)
 [![Rust](https://img.shields.io/badge/rust-1.95%2B-B7FF52?style=flat-square&logo=rust&logoColor=white&labelColor=0b0f0c)](rust-toolchain.toml)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%C2%B7%20Windows%20preview-B7FF52?style=flat-square&logo=linux&logoColor=white&labelColor=0b0f0c)](#install)
@@ -183,23 +183,24 @@ clean install has a daemon to talk to.
 ## Install
 
 > [!NOTE]
-> **Alpha.** The current release, **v0.3.0-alpha.16**, ships **x86_64 Linux**
+> **Beta.** The current release, **v1.0.0-beta.1**, ships **x86_64 Linux**
 > binaries and, as a first preview, an unsigned **x86_64 Windows** installer
-> and portable ZIP. macOS builds from source today. Interfaces and
-> configuration may still change.
+> and portable ZIP. macOS builds from source today. The protocol and the
+> plugin interfaces are 1.0: a newer norte keeps serving older 1.x clients
+> and plugins. Configuration may still change.
 
 Two binaries, each with its own installer — `ntc`, the file manager, and
 `norte`, the command line (daemon, connections, policy, index, doctor):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/compilando/norte/releases/download/v0.3.0-alpha.16/norte-tui-installer.sh | sh
+  https://github.com/compilando/norte/releases/download/v1.0.0-beta.1/norte-tui-installer.sh | sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/compilando/norte/releases/download/v0.3.0-alpha.16/norte-cli-installer.sh | sh
+  https://github.com/compilando/norte/releases/download/v1.0.0-beta.1/norte-cli-installer.sh | sh
 ```
 
 The links name the tag on purpose: GitHub's `releases/latest` skips
-pre-releases, and every alpha is one.
+pre-releases, and every alpha and beta is one.
 
 <details>
 <summary><b>From source</b></summary>
@@ -379,10 +380,10 @@ Deep dives: [ARCHITECTURE.md](ARCHITECTURE.md), the
 - [x] WASM plugin system with per-capability consent
 - [x] `norte-gui`, a native window over the same core
 - [ ] Releases built in CI for macOS and Windows
-- [ ] Accessibility: screen readers, IME, fractional scaling (#261)
+- [ ] Accessibility: screen readers and input methods (#261)
 - [ ] Plugin signing and a registry
 
-See the [changelog](CHANGELOG.md) for what landed in each alpha.
+See the [changelog](CHANGELOG.md) for what landed in each release.
 
 ## How norte is built
 
