@@ -76,6 +76,21 @@ pub struct SecretResolver {
     /// `Mutex` and not `RwLock`: touched once per connection, not on any hot
     /// path.
     session: Arc<Mutex<BTreeMap<String, Secret>>>,
+    /// `false` = the keyring rung is skipped, for reading and for storing.
+    keyring: bool,
+}
+
+/// Process-wide "no keyring", for tests: the core builds resolvers deep
+/// inside (`resolve_and_build`, the connection manager), and a test must not
+/// read or write the developer's real keyring through them. Nextest runs
+/// each test in its own process, so setting it touches no other test.
+static KEYRING_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns the keyring rung off for every resolver built afterwards in this
+/// process. A test seam; nothing in a shipped binary calls it.
+#[doc(hidden)]
+pub fn disable_keyring() {
+    KEYRING_OFF.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 impl SecretResolver {
@@ -85,7 +100,78 @@ impl SecretResolver {
         Self {
             config_dir: config_dir.into(),
             session: Arc::new(Mutex::new(BTreeMap::new())),
+            keyring: !KEYRING_OFF.load(std::sync::atomic::Ordering::SeqCst),
         }
+    }
+
+    /// A resolver that never touches the OS keyring: what a box with no
+    /// Secret Service gets, and what tests use.
+    #[must_use]
+    pub fn without_keyring(config_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            keyring: false,
+            ..Self::new(config_dir)
+        }
+    }
+
+    /// Stores `secret` for `account` where it will be resolved from: the OS
+    /// keyring, or `secrets.age` when there is no keyring. Returns where it
+    /// went, which is what the reader is told.
+    ///
+    /// A secret that is blank after trimming is refused before anything is
+    /// written (#320); trimming the paste is the caller's job, this only
+    /// refuses.
+    ///
+    /// # Errors
+    /// [`ConnectError::SecretEmpty`] for a blank secret;
+    /// [`ConnectError::SecretStore`] when there is no keyring and no
+    /// `secrets.age` passphrase, or the write fails.
+    pub async fn store(
+        &self,
+        account: &str,
+        secret: &Secret,
+    ) -> Result<SecretOrigin, ConnectError> {
+        if secret.expose().trim().is_empty() {
+            return Err(ConnectError::SecretEmpty {
+                conn: account.to_string(),
+                origin: SecretOrigin::Keyring,
+            });
+        }
+        if self.keyring {
+            let acc = account.to_string();
+            let value = Zeroizing::new(secret.expose().to_string());
+            let stored = tokio::task::spawn_blocking(move || keyring_store(&acc, &value))
+                .await
+                .map_err(|_| ConnectError::SecretStore("internal resolver error"))?;
+            if stored {
+                return Ok(SecretOrigin::Keyring);
+            }
+        }
+        self.store_in_age(account, secret).await?;
+        Ok(SecretOrigin::AgeFile)
+    }
+
+    /// Removes `account` from the keyring and from `secrets.age`. `true` if
+    /// it was in either.
+    ///
+    /// # Errors
+    /// [`ConnectError::SecretStore`] if `secrets.age` exists and cannot be
+    /// rewritten.
+    pub async fn forget(&self, account: &str) -> Result<bool, ConnectError> {
+        let in_keyring = if self.keyring {
+            let acc = account.to_string();
+            tokio::task::spawn_blocking(move || keyring_delete(&acc))
+                .await
+                .map_err(|_| ConnectError::SecretStore("internal resolver error"))?
+        } else {
+            false
+        };
+        let dir = self.config_dir.clone();
+        let acc = account.to_string();
+        let in_age = tokio::task::spawn_blocking(move || age_remove(&dir, &acc))
+            .await
+            .map_err(|_| ConnectError::SecretStore("internal resolver error"))??;
+        Ok(in_keyring || in_age)
     }
 
     /// Stores for THIS session what a human just typed (#325).
@@ -187,9 +273,13 @@ impl SecretResolver {
         // 2. OS keyring (blocking → spawn_blocking). Unavailable (headless) =
         //    falls through to the file, not an error.
         let account = keyring_account.to_string();
-        let from_keyring = tokio::task::spawn_blocking(move || keyring_lookup(&account))
-            .await
-            .map_err(|_| ConnectError::SecretStore("internal resolver error"))?;
+        let from_keyring = if self.keyring {
+            tokio::task::spawn_blocking(move || keyring_lookup(&account))
+                .await
+                .map_err(|_| ConnectError::SecretStore("internal resolver error"))?
+        } else {
+            None
+        };
         if let Some(s) = from_keyring {
             return non_empty(s, conn, SecretOrigin::Keyring)
                 .map(|s| Some((s, SecretOrigin::Keyring)));
@@ -324,6 +414,51 @@ fn keyring_lookup(account: &str) -> Option<Secret> {
             None
         }
     }
+}
+
+/// Stores `value` under `account` in the OS keyring. `false` = no keyring
+/// to store in (headless, locked, no backend): the caller falls back to the
+/// file. The error never carries the value.
+fn keyring_store(account: &str, value: &str) -> bool {
+    let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, account) else {
+        return false;
+    };
+    match entry.set_password(value) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::debug!(error = %e, "keyring unavailable; storing in secrets.age");
+            false
+        }
+    }
+}
+
+/// Removes `account` from the OS keyring; `true` if it was there.
+fn keyring_delete(account: &str) -> bool {
+    keyring::Entry::new(KEYRING_SERVICE, account)
+        .and_then(|e| e.delete_credential())
+        .is_ok()
+}
+
+/// Removes `conn` from `secrets.age`; `true` if it was there. No file = no
+/// entry, and nothing is created.
+fn age_remove(dir: &Path, conn: &str) -> Result<bool, ConnectError> {
+    let path = dir.join(SECRETS_FILE);
+    let mut map = match std::fs::read(&path) {
+        Ok(c) => age_decrypt(dir, &c)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(ConnectError::Io(e)),
+    };
+    // The removed value leaves `SecretMap`, whose drop would have wiped it.
+    let Some(mut gone) = map.0.remove(conn) else {
+        return Ok(false);
+    };
+    gone.zeroize();
+    let plaintext = Zeroizing::new(
+        toml::to_string(&map.0).map_err(|_| ConnectError::SecretStore("serialize"))?,
+    );
+    let ciphertext = age_encrypt(dir, plaintext.as_bytes())?;
+    write_secret_file(&path, &ciphertext)?;
+    Ok(true)
 }
 
 /// `secrets.age`'s passphrase: `NORTE_SECRETS_KEY` (env) or
@@ -621,6 +756,65 @@ mod tests {
             !dir.path().join(SECRETS_FILE).exists(),
             "the rejection must not leave a written file"
         );
+    }
+
+    /// Settings → AI stores a pasted key. Without a keyring (headless, or
+    /// this test) it lands in `secrets.age` and says so.
+    #[tokio::test]
+    async fn store_without_keyring_goes_to_age_and_resolves() {
+        let dir = tempfile::tempdir().unwrap();
+        write_key_file(dir.path(), "test-passphrase");
+        let r = SecretResolver::without_keyring(dir.path());
+        let account = "ai:store-age-xyz";
+        let at = r.store(account, &Secret::new("k".into())).await.unwrap();
+        assert_eq!(at, SecretOrigin::AgeFile);
+        let got = r.resolve(account, account).await.unwrap();
+        assert_eq!(got.expect("stored").expose(), "k");
+    }
+
+    /// A blank paste is not a key (#320): nothing is written anywhere.
+    #[tokio::test]
+    async fn store_refuses_blank() {
+        let dir = tempfile::tempdir().unwrap();
+        write_key_file(dir.path(), "test-passphrase");
+        let r = SecretResolver::without_keyring(dir.path());
+        let e = r
+            .store("ai:blank", &Secret::new("  \n".into()))
+            .await
+            .expect_err("a blank key cannot be stored");
+        assert!(matches!(e, ConnectError::SecretEmpty { .. }), "{e:?}");
+        assert!(!dir.path().join(SECRETS_FILE).exists());
+    }
+
+    #[tokio::test]
+    async fn forget_removes_from_age() {
+        let dir = tempfile::tempdir().unwrap();
+        write_key_file(dir.path(), "test-passphrase");
+        let r = SecretResolver::without_keyring(dir.path());
+        r.store("ai:a", &Secret::new("ka".into())).await.unwrap();
+        r.store("ai:b", &Secret::new("kb".into())).await.unwrap();
+        assert!(r.forget("ai:a").await.unwrap());
+        assert!(r.resolve("ai:a", "ai:a").await.unwrap().is_none());
+        assert_eq!(
+            r.resolve("ai:b", "ai:b").await.unwrap().unwrap().expose(),
+            "kb",
+            "the sibling survives"
+        );
+        assert!(!r.forget("ai:a").await.unwrap(), "already gone");
+    }
+
+    /// No keyring and no passphrase: the store says what is missing instead
+    /// of inventing a passphrase next to the file it protects.
+    #[tokio::test]
+    async fn store_without_keyring_or_passphrase_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = SecretResolver::without_keyring(dir.path());
+        let e = r
+            .store("ai:nowhere", &Secret::new("k".into()))
+            .await
+            .expect_err("nowhere to store it");
+        assert!(matches!(e, ConnectError::SecretStore(_)), "{e:?}");
+        assert!(!dir.path().join(SECRETS_KEY_FILE).exists());
     }
 
     /// The empty-value error names the ORIGIN (env/keyring/age): it is the

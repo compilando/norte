@@ -31,6 +31,15 @@ pub struct AiConfig {
     /// `index.search_semantic`), from `providers`. Same contract as
     /// `rename_provider`; absent = no embeddings.
     pub embed_provider: Option<String>,
+    /// Provider name for the assistant (the chat role). See
+    /// [`Self::chat_provider_config`] for the fallbacks.
+    pub chat_provider: Option<String>,
+    /// Provider name that reads file content (the documents role); absent
+    /// = the chat provider.
+    pub document_provider: Option<String>,
+    /// Cap on the output tokens of every request the core builds. A cap,
+    /// not a request: it never raises an operation's own limit.
+    pub max_output_tokens: Option<u32>,
     /// Declared providers (`[ai.providers.<name>]`).
     pub providers: Vec<AiProviderConfig>,
 }
@@ -46,6 +55,8 @@ pub struct AiProviderConfig {
     pub model: String,
     /// Base URL (required in `openai-compat`; defaulted in the others).
     pub base_url: Option<String>,
+    /// What the reader says its models read, over the provider's word.
+    pub caps: norte_ai::CapsOverride,
 }
 
 /// Error loading/validating `[ai]`.
@@ -81,10 +92,49 @@ impl AiConfig {
     /// determined.
     #[must_use]
     pub fn rename_provider_config(&self) -> Option<&AiProviderConfig> {
-        match &self.rename_provider {
+        self.named_or_single(
+            self.rename_provider
+                .as_ref()
+                .or(self.chat_provider.as_ref()),
+        )
+    }
+
+    /// The provider that drives the assistant: `chat_provider`, else
+    /// `rename_provider` (the single slot before roles existed, so older
+    /// files keep working), else the only one.
+    #[must_use]
+    pub fn chat_provider_config(&self) -> Option<&AiProviderConfig> {
+        self.named_or_single(
+            self.chat_provider
+                .as_ref()
+                .or(self.rename_provider.as_ref()),
+        )
+    }
+
+    /// The provider that reads file content: `document_provider`, else the
+    /// chat one.
+    #[must_use]
+    pub fn document_provider_config(&self) -> Option<&AiProviderConfig> {
+        match &self.document_provider {
+            Some(name) => self.providers.iter().find(|p| &p.name == name),
+            None => self.chat_provider_config(),
+        }
+    }
+
+    /// `name`'s provider, or the only one when no name is given.
+    fn named_or_single(&self, name: Option<&String>) -> Option<&AiProviderConfig> {
+        match name {
             Some(name) => self.providers.iter().find(|p| &p.name == name),
             None if self.providers.len() == 1 => self.providers.first(),
             None => None,
+        }
+    }
+
+    /// `req`'s output limit, lowered to `max_output_tokens` when that is
+    /// smaller. A request with no limit of its own takes the cap.
+    pub fn cap_output(&self, req: &mut ChatRequest) {
+        if let Some(cap) = self.max_output_tokens {
+            req.max_tokens = Some(req.max_tokens.map_or(cap, |own| own.min(cap)));
         }
     }
 
@@ -108,6 +158,9 @@ impl AiConfig {
             denied_prefixes: s.denied_prefixes,
             rename_provider: s.rename_provider,
             embed_provider: s.embed_provider,
+            chat_provider: s.chat_provider,
+            document_provider: s.document_provider,
+            max_output_tokens: s.max_output_tokens,
             providers: s
                 .providers
                 .into_iter()
@@ -116,6 +169,10 @@ impl AiConfig {
                     kind: r.kind,
                     model: r.model,
                     base_url: r.base_url,
+                    caps: norte_ai::CapsOverride {
+                        documents: r.documents,
+                        vision: r.vision,
+                    },
                 })
                 .collect(),
         }
@@ -187,7 +244,7 @@ pub fn build_provider(
         }
         other => return Err(format!("unknown AI provider type: {other}")),
     };
-    Ok(p)
+    Ok(norte_ai::with_caps(p, cfg.caps))
 }
 
 /// Resolves the provider's secret (`ai:<name>` via env → keyring → age, in
@@ -855,24 +912,91 @@ mod tests {
         assert!(load_from_toml("[ai]\nenabled = \"yes\"\n").is_err());
     }
 
+    fn provider(name: &str) -> AiProviderConfig {
+        AiProviderConfig {
+            name: name.into(),
+            kind: "ollama".into(),
+            model: "m".into(),
+            base_url: None,
+            caps: norte_ai::CapsOverride::default(),
+        }
+    }
+
+    /// The chat role: named, else the legacy `rename_provider` (the same
+    /// slot before roles existed), else the only provider.
+    #[test]
+    fn chat_role_falls_back_to_rename_then_single() {
+        let mut cfg = AiConfig {
+            providers: vec![provider("a"), provider("b")],
+            ..AiConfig::default()
+        };
+        assert!(cfg.chat_provider_config().is_none(), "two and no name");
+        cfg.rename_provider = Some("b".into());
+        assert_eq!(cfg.chat_provider_config().unwrap().name, "b");
+        cfg.chat_provider = Some("a".into());
+        assert_eq!(cfg.chat_provider_config().unwrap().name, "a");
+        assert_eq!(
+            cfg.rename_provider_config().unwrap().name,
+            "b",
+            "rename keeps its own name when it has one"
+        );
+        cfg.rename_provider = None;
+        assert_eq!(
+            cfg.rename_provider_config().unwrap().name,
+            "a",
+            "and falls back to chat's"
+        );
+    }
+
+    #[test]
+    fn document_role_defaults_to_chat() {
+        let mut cfg = AiConfig {
+            providers: vec![provider("a"), provider("b")],
+            chat_provider: Some("a".into()),
+            ..AiConfig::default()
+        };
+        assert_eq!(cfg.document_provider_config().unwrap().name, "a");
+        cfg.document_provider = Some("b".into());
+        assert_eq!(cfg.document_provider_config().unwrap().name, "b");
+    }
+
+    #[test]
+    fn an_override_reaches_the_built_provider() {
+        let cfg = AiProviderConfig {
+            name: "x".into(),
+            kind: "openai-compat".into(),
+            model: "local-model".into(),
+            base_url: Some("http://127.0.0.1:9".into()),
+            caps: norte_ai::CapsOverride {
+                documents: Some(true),
+                vision: None,
+            },
+        };
+        let p = build_provider(&cfg, None).expect("builds");
+        assert!(p.capabilities().contains(norte_ai::AiCaps::DOCUMENTS));
+        assert!(!p.capabilities().contains(norte_ai::AiCaps::VISION));
+    }
+
+    #[test]
+    fn roles_and_overrides_load() {
+        let c = load_from_toml(
+            "[ai]\nchat_provider = \"p\"\nmax_output_tokens = 512\n\
+             [ai.providers.p]\nkind = \"ollama\"\nmodel = \"m\"\nvision = true\n",
+        )
+        .expect("parses");
+        assert_eq!(c.chat_provider.as_deref(), Some("p"));
+        assert_eq!(c.max_output_tokens, Some(512));
+        assert_eq!(c.providers[0].caps.vision, Some(true));
+    }
+
     #[test]
     fn embed_provider_config_named_else_single_else_none() {
         let mut cfg = AiConfig::default();
         assert!(cfg.embed_provider_config().is_none());
-        cfg.providers.push(AiProviderConfig {
-            name: "only".into(),
-            kind: "ollama".into(),
-            model: "nomic-embed-text".into(),
-            base_url: None,
-        });
+        cfg.providers.push(provider("only"));
         // a single provider with no explicit name ⇒ that one
         assert_eq!(cfg.embed_provider_config().unwrap().name, "only");
-        cfg.providers.push(AiProviderConfig {
-            name: "b".into(),
-            kind: "ollama".into(),
-            model: "x".into(),
-            base_url: None,
-        });
+        cfg.providers.push(provider("b"));
         // two and no name ⇒ None (ambiguous)
         assert!(cfg.embed_provider_config().is_none());
         cfg.embed_provider = Some("b".into());

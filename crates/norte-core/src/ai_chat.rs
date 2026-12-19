@@ -354,7 +354,8 @@ impl crate::Engine {
         let mut bad_replies = 0;
         let mut vetted_out = false;
         loop {
-            let req = build_request(&p.messages, &p.here, p.other.as_ref(), &rounds);
+            let mut req = build_request(&p.messages, &p.here, p.other.as_ref(), &rounds);
+            config.cap_output(&mut req);
             let raw = tokio::select! {
                 () = cancel.cancelled() => return Err(Error::Cancelled),
                 r = drain(&*provider, req) => r?,

@@ -3511,6 +3511,7 @@ pub(super) async fn spawn_daemon_embed(delay: Option<Duration>) -> TestDaemon {
             kind: "ollama".into(),
             model: "fake-model".into(),
             base_url: None,
+            caps: norte_ai::CapsOverride::default(),
         }],
         ..Default::default()
     });
