@@ -57,6 +57,11 @@ slots menu context dialog open focus tone dpr`.
 
 ## Bugs found
 
+Bugs 1 and 2 were fixed on 2026-10-15 (`36c42909`, in 0.3.0-alpha.16):
+a loose window now asks for the session again, and the theme and volume
+pickers reveal their cursor after the list is attached. The handover
+scenario's check is live.
+
 1. **After a daemon handover the session is never saved again.** The window
    stops being the session's owner, and nothing re-claims ownership after
    reconnecting. Ownership is taken only by the `session_get` at startup;

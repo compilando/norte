@@ -11,7 +11,10 @@ use std::path::Path;
 
 use crate::appimage;
 
-/// Set on the re-executed process, so that it does not try again.
+/// Set on the re-executed process, so that it does not try again. Its value
+/// is that process's id: `exec` keeps the id, so only the restart itself
+/// matches, and a norte started from the window's terminal, which inherits
+/// the variable, still decides for itself.
 pub const GUARD: &str = "NORTE_GUI_RELAUNCHED";
 
 /// `WebKitGTK`'s switch for its DMA-BUF renderer, which paints nothing on X11
@@ -21,8 +24,10 @@ pub const DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
 /// What the decision reads from the environment.
 #[derive(Debug, Default, Clone)]
 pub struct Env {
-    /// [`GUARD`]: this process is already the restart.
+    /// [`GUARD`]: the id of the process that is already the restart.
     pub guard: Option<OsString>,
+    /// This process's id, to compare with [`Env::guard`].
+    pub pid: u32,
     /// `APPDIR`, set by an `AppImage`'s runtime.
     pub appdir: Option<OsString>,
     /// `LD_PRELOAD` as the user left it.
@@ -44,6 +49,7 @@ impl Env {
         let var = std::env::var_os;
         Self {
             guard: var(GUARD),
+            pid: std::process::id(),
             appdir: var("APPDIR"),
             ld_preload: var("LD_PRELOAD"),
             gdk_backend: var("GDK_BACKEND"),
@@ -57,7 +63,7 @@ impl Env {
 /// The variables to restart with; empty when there is nothing to fix.
 #[must_use]
 pub fn changes(env: &Env, exists: impl Fn(&Path) -> bool) -> Vec<(&'static str, OsString)> {
-    if env.guard.is_some() {
+    if env.guard.as_deref() == Some(OsStr::new(&env.pid.to_string())) {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -111,7 +117,7 @@ pub fn relaunch_if_needed() {
     let err = std::process::Command::new(exe)
         .args(std::env::args_os().skip(1))
         .envs(fixes)
-        .env(GUARD, "1")
+        .env(GUARD, std::process::id().to_string())
         .exec();
     eprintln!("norte-gui: could not restart with a fixed environment: {err}");
 }
@@ -225,11 +231,26 @@ mod tests {
     #[test]
     fn the_restarted_process_does_not_loop() {
         let env = Env {
-            guard: os("1"),
+            guard: os("4242"),
+            pid: 4242,
             appdir: os("/tmp/.mount_x"),
             gdk_backend: os("x11"),
             ..desktop()
         };
         assert!(changes(&env, |_| true).is_empty());
+    }
+
+    /// A norte started from norte's own terminal inherits the guard. It is
+    /// another process, so it decides for itself: skipping would leave an
+    /// `AppImage` launched from there grey.
+    #[test]
+    fn a_child_of_the_window_decides_again() {
+        let env = Env {
+            guard: os("4242"),
+            pid: 4243,
+            gdk_backend: os("x11"),
+            ..desktop()
+        };
+        assert_eq!(changes(&env, none), vec![(DMABUF, OsString::from("1"))]);
     }
 }
