@@ -48,6 +48,21 @@ fi
 # The workspace version and every `version = "<old>"` of our path crates.
 sed -i "s/\"$old\"/\"$new\"/g" Cargo.toml
 sed -i "s/v$old/v$new/g" README.md
+# The badge spells the version shields.io's way, where `-` is `--`.
+sed -i "s/release-v${old//-/--}-/release-v${new//-/--}-/" README.md
+# The Install note opens with the stage, `> **Beta.**`; a final release has
+# none, and that note is rewritten by hand.
+case "$new" in
+	*-alpha*) stage=Alpha ;;
+	*-beta*) stage=Beta ;;
+	*-rc*) stage="Release candidate" ;;
+	*) stage= ;;
+esac
+if [ -n "$stage" ]; then
+	sed -i "s/^> \*\*[A-Za-z ]*\.\*\* The current release/> **$stage.** The current release/" README.md
+else
+	echo "prep: $new is final; rewrite the README's Install note by hand" >&2
+fi
 today="$(date +%F)"
 sed -i "0,/^## \[Unreleased\]/s//## [Unreleased]\n\n## [$new] - $today/" CHANGELOG.md
 sed -i "s#^\[Unreleased\]: \(.*\)/compare/v$old\.\.\.HEAD#[Unreleased]: \1/compare/v$new...HEAD\n[$new]: \1/compare/v$old...v$new#" CHANGELOG.md
