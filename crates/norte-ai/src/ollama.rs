@@ -184,13 +184,10 @@ impl AiProvider for OllamaProvider {
         Ok(parsed.embeddings)
     }
 
-    /// The configured model, without touching the network (v1 does not
-    /// query `/api/tags`: offline-testable, ADR 0031).
+    /// `GET /api/tags`: the models pulled into this Ollama.
     async fn list_models(&self) -> Result<Vec<ModelInfo>, AiError> {
-        Ok(vec![ModelInfo {
-            id: self.model.clone(),
-            context_window: None,
-        }])
+        let req = self.client.get(format!("{}/api/tags", self.base_url));
+        http::model_ids(req, "models", "name").await
     }
 }
 
@@ -353,5 +350,36 @@ mod tests {
         assert!(!loc("http://192.168.1.5:11434"));
         // Default (None) is loopback.
         assert!(OllamaProvider::new(None, "m".into()).is_local());
+    }
+
+    /// Which local models see images depends on what was pulled; config
+    /// says so (`vision = true`), not a guess from the name.
+    #[test]
+    fn ollama_declares_neither_by_default() {
+        let caps = OllamaProvider::new(None, "llava".into()).capabilities();
+        assert!(!caps.intersects(AiCaps::DOCUMENTS | AiCaps::VISION));
+    }
+
+    #[tokio::test]
+    async fn list_models_reads_the_catalogue() {
+        let body = r#"{"models":[{"name":"qwen2.5:7b","model":"qwen2.5:7b"},{"name":"llama3.2:latest","model":"llama3.2:latest"}]}"#;
+        let srv = serve_once(response(200, "OK", &[], body)).await;
+        let p = OllamaProvider::new(Some(srv.base_url.clone()), "m".into());
+        let ids: Vec<String> = p
+            .list_models()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["llama3.2:latest", "qwen2.5:7b"]);
+        assert!(srv.request().await.starts_with("GET /api/tags"));
+    }
+
+    #[tokio::test]
+    async fn list_models_maps_401_to_auth() {
+        let srv = serve_once(response(401, "Unauthorized", &[], "{}")).await;
+        let p = OllamaProvider::new(Some(srv.base_url.clone()), "m".into());
+        assert!(matches!(p.list_models().await.unwrap_err(), AiError::Auth));
     }
 }

@@ -22,6 +22,87 @@ bitflags::bitflags! {
         /// rename (M4) takes advantage of it when present, always with
         /// local validation.
         const JSON_OUTPUT = 1 << 2;
+        /// The model accepts a PDF as a file (spec 2026-12-19 §4: a
+        /// document goes whole to a model that can read it).
+        const DOCUMENTS = 1 << 3;
+        /// The model accepts images.
+        const VISION = 1 << 4;
+    }
+}
+
+/// What the reader's configuration says a model reads, over what its
+/// provider declares (`[ai.providers.<n>] documents` / `vision`). `None`
+/// leaves the provider's word.
+///
+/// ```
+/// use std::sync::Arc;
+/// use norte_ai::{AiCaps, AiProvider as _, CapsOverride, with_caps};
+///
+/// let ollama = norte_ai::ollama::OllamaProvider::new(None, "llava".into());
+/// let p = with_caps(Arc::new(ollama), CapsOverride { documents: None, vision: Some(true) });
+/// assert!(p.capabilities().contains(AiCaps::VISION));
+/// let p = with_caps(p, CapsOverride { documents: Some(true), vision: None });
+/// assert!(p.capabilities().contains(AiCaps::DOCUMENTS));
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CapsOverride {
+    /// Forces [`AiCaps::DOCUMENTS`] on or off.
+    pub documents: Option<bool>,
+    /// Forces [`AiCaps::VISION`] on or off.
+    pub vision: Option<bool>,
+}
+
+impl CapsOverride {
+    fn apply(self, mut caps: AiCaps) -> AiCaps {
+        if let Some(on) = self.documents {
+            caps.set(AiCaps::DOCUMENTS, on);
+        }
+        if let Some(on) = self.vision {
+            caps.set(AiCaps::VISION, on);
+        }
+        caps
+    }
+}
+
+/// `inner` with `o` applied to its capabilities; everything else is
+/// forwarded. An empty override returns `inner` itself.
+#[must_use]
+pub fn with_caps(inner: SharedAiProvider, o: CapsOverride) -> SharedAiProvider {
+    if o == CapsOverride::default() {
+        return inner;
+    }
+    Arc::new(WithCaps { inner, o })
+}
+
+struct WithCaps {
+    inner: SharedAiProvider,
+    o: CapsOverride,
+}
+
+#[async_trait]
+impl AiProvider for WithCaps {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn capabilities(&self) -> AiCaps {
+        self.o.apply(self.inner.capabilities())
+    }
+
+    fn is_local(&self) -> bool {
+        self.inner.is_local()
+    }
+
+    async fn chat(&self, req: ChatRequest) -> Result<ChatStream, AiError> {
+        self.inner.chat(req).await
+    }
+
+    async fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, AiError> {
+        self.inner.embed(inputs).await
+    }
+
+    async fn list_models(&self) -> Result<Vec<ModelInfo>, AiError> {
+        self.inner.list_models().await
     }
 }
 
@@ -249,3 +330,69 @@ pub trait AiProvider: Send + Sync {
 
 /// A provider behind `Arc` (registry/usage key in the core).
 pub type SharedAiProvider = Arc<dyn AiProvider>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An embeddings-only local provider; nothing is ever called on it.
+    struct Stub;
+
+    #[async_trait]
+    impl AiProvider for Stub {
+        fn id(&self) -> &'static str {
+            "stub"
+        }
+        fn capabilities(&self) -> AiCaps {
+            AiCaps::EMBEDDINGS
+        }
+        fn is_local(&self) -> bool {
+            true
+        }
+        async fn chat(&self, _: ChatRequest) -> Result<ChatStream, AiError> {
+            Err(AiError::Unsupported)
+        }
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, AiError> {
+            Err(AiError::Unsupported)
+        }
+    }
+
+    /// The reader's word wins over the model table, both ways, and nothing
+    /// else changes.
+    #[test]
+    fn an_override_sets_and_clears() {
+        let set = with_caps(
+            Arc::new(Stub),
+            CapsOverride {
+                documents: Some(true),
+                vision: Some(true),
+            },
+        );
+        assert!(
+            set.capabilities()
+                .contains(AiCaps::DOCUMENTS | AiCaps::VISION)
+        );
+        let cleared = with_caps(
+            set,
+            CapsOverride {
+                documents: None,
+                vision: Some(false),
+            },
+        );
+        let caps = cleared.capabilities();
+        assert!(
+            caps.contains(AiCaps::DOCUMENTS | AiCaps::EMBEDDINGS),
+            "{caps:?}"
+        );
+        assert!(!caps.contains(AiCaps::VISION), "{caps:?}");
+        assert!(cleared.is_local());
+        assert_eq!(cleared.id(), "stub");
+    }
+
+    /// No override is the provider itself, not a wrapper.
+    #[test]
+    fn an_empty_override_changes_nothing() {
+        let p = with_caps(Arc::new(Stub), CapsOverride::default());
+        assert_eq!(p.capabilities(), AiCaps::EMBEDDINGS);
+    }
+}

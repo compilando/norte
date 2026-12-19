@@ -126,6 +126,26 @@ impl OpenAiCompatProvider {
     }
 }
 
+/// `true` only for `OpenAI`'s own API, by HOST: a look-alike host or a
+/// local server is not known well enough to declare what its models read.
+fn is_official(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h.eq_ignore_ascii_case("api.openai.com"))
+        })
+        .unwrap_or(false)
+}
+
+/// The `OpenAI` families that take PDFs and images: GPT-4o, 4.1, 5 and the
+/// o-series. GPT-3.5 and the first GPT-4 take neither.
+fn reads_files(model: &str) -> bool {
+    ["gpt-4o", "gpt-4.1", "gpt-5", "o1", "o3", "o4"]
+        .iter()
+        .any(|f| model.starts_with(f))
+}
+
 /// Interprets ONE SSE line from `/v1/chat/completions`: the delta is
 /// `.choices[0].delta.content` (content-less chunks — role, tool calls,
 /// usage — are skipped); `data: [DONE]` ends it; `.error` →
@@ -174,7 +194,12 @@ impl AiProvider for OpenAiCompatProvider {
     }
 
     fn capabilities(&self) -> AiCaps {
-        AiCaps::STREAMING | AiCaps::EMBEDDINGS | AiCaps::JSON_OUTPUT
+        let caps = AiCaps::STREAMING | AiCaps::EMBEDDINGS | AiCaps::JSON_OUTPUT;
+        if is_official(&self.base_url) && reads_files(&self.model) {
+            caps | AiCaps::DOCUMENTS | AiCaps::VISION
+        } else {
+            caps
+        }
     }
 
     fn is_local(&self) -> bool {
@@ -230,13 +255,14 @@ impl AiProvider for OpenAiCompatProvider {
         Ok(parsed.data.into_iter().map(|d| d.embedding).collect())
     }
 
-    /// The configured model, without touching the network (v1 does not
-    /// query `/v1/models`: offline-testable, ADR 0031).
+    /// `GET /v1/models`: what this key can use (Settings → AI → Test).
     async fn list_models(&self) -> Result<Vec<ModelInfo>, AiError> {
-        Ok(vec![ModelInfo {
-            id: self.model.clone(),
-            context_window: None,
-        }])
+        let secret = self.secret()?;
+        let req = self
+            .client
+            .get(format!("{}/v1/models", self.base_url))
+            .bearer_auth(secret.expose());
+        http::model_ids(req, "data", "id").await
     }
 }
 
@@ -446,5 +472,49 @@ mod tests {
         let p = provider("http://x", Some("sk-super-secret"));
         let dbg = format!("{p:?}");
         assert!(!dbg.contains("sk-super-secret"), "{dbg}");
+    }
+
+    /// Only `OpenAI`'s own API is known well enough to declare by model; any
+    /// other "compatible" server says what it reads through config.
+    #[test]
+    fn the_official_api_declares_by_model() {
+        let caps = |base: &str, m: &str| {
+            OpenAiCompatProvider::new(base.into(), m.into(), None).capabilities()
+        };
+        let both = AiCaps::DOCUMENTS | AiCaps::VISION;
+        assert!(caps("https://api.openai.com", "gpt-4o").contains(both));
+        assert!(caps("https://api.openai.com/", "gpt-4.1-mini").contains(both));
+        assert!(!caps("https://api.openai.com", "gpt-3.5-turbo").intersects(both));
+        assert!(!caps("http://localhost:8080", "gpt-4o").intersects(both));
+        assert!(!caps("https://api.openai.com.evil.example", "gpt-4o").intersects(both));
+    }
+
+    #[tokio::test]
+    async fn list_models_reads_the_catalogue() {
+        let body = r#"{"object":"list","data":[{"id":"gpt-4o","object":"model"},{"id":"gpt-4.1","object":"model"}]}"#;
+        let srv = serve_once(response(200, "OK", &[], body)).await;
+        let p = provider(&srv.base_url, Some("sk-key"));
+        let ids: Vec<String> = p
+            .list_models()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["gpt-4.1", "gpt-4o"]);
+        let raw = srv.request().await;
+        assert!(raw.starts_with("GET /v1/models"), "{raw}");
+        assert!(
+            raw.to_ascii_lowercase()
+                .contains("authorization: bearer sk-key"),
+            "{raw}"
+        );
+    }
+
+    #[tokio::test]
+    async fn list_models_maps_401_to_auth() {
+        let srv = serve_once(response(401, "Unauthorized", &[], "{}")).await;
+        let p = provider(&srv.base_url, Some("bad"));
+        assert!(matches!(p.list_models().await.unwrap_err(), AiError::Auth));
     }
 }
