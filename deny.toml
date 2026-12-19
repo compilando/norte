@@ -113,6 +113,15 @@ ignore = [
     # `testcontainers`, dependencia OPCIONAL de las features `it-s3` e
     # `it-openssh` (tests nocturnos con Docker): nunca en un binario enviado.
     "RUSTSEC-2026-0440",
+    # RUSTSEC-2026-0370/0371/0372 — `zvariant`, `zbus_names` y
+    # `zvariant_derive` 4.x SIN MANTENER (no es vulnerabilidad): se fusionaron
+    # dentro de `zbus` 6. Entran por `keyring` 3.6 → `secret-service` →
+    # `zbus` 4, el llavero de Linux en Rust puro que guarda las claves de IA
+    # (ADR 0194). Sin versión segura: sale cuando `keyring`/`secret-service`
+    # suban a `zbus` 6 — vigilar en cada `cargo deny`.
+    "RUSTSEC-2026-0370", # zvariant
+    "RUSTSEC-2026-0371", # zbus_names
+    "RUSTSEC-2026-0372", # zvariant_derive
 ]
 
 [bans]
