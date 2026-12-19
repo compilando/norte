@@ -1476,7 +1476,20 @@ use crate::{
 /// only bites a daemon left running across the upgrade: the new binaries
 /// can neither talk to it, nor stop it, nor take over from it; the frontends
 /// say so and how to end it.
-pub const PROTOCOL_VERSION: &str = "1.0.0";
+///
+/// # 1.1.0 — Settings → AI (ADR 0194)
+///
+/// Five methods, all human-only: [`AI_STATUS`], [`AI_PROVIDER_TEST`],
+/// [`AI_SECRET_SET`], [`AI_SECRET_FORGET`] and [`AI_RELOAD`]. Keys travel
+/// client → daemon only, and the daemon puts them in the keyring; no reply
+/// carries one.
+///
+/// A **1.0 client against a 1.1 daemon** never calls them and loses nothing
+/// it had: `[ai]` is still read at start-up. A **1.1 client against a 1.0
+/// daemon** does not negotiate ([`version_compatible`]: a client from the
+/// future); it gets `VERSION_MISMATCH` on connect, which only happens with
+/// a 1.0 daemon left running across the upgrade.
+pub const PROTOCOL_VERSION: &str = "1.1.0";
 
 /// `initialize` — MANDATORY handshake before any other method
 /// (ADR 0011). Rejects incompatible versions (see
@@ -2596,6 +2609,46 @@ pub const AI_ORGANIZE_PLAN: &str = "ai.organize_plan";
 /// assert_eq!(norte_proto::methods::AI_CHAT, "ai.chat");
 /// ```
 pub const AI_CHAT: &str = "ai.chat";
+/// `ai.status` — what `[ai]` holds as the daemon loaded it: roles,
+/// providers, what each reads and WHERE its key lives — never the key
+/// (1.1.0). Human connections only.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::AI_STATUS, "ai.status");
+/// ```
+pub const AI_STATUS: &str = "ai.status";
+/// `ai.provider_test` — reach a provider and list its models, with a key
+/// given in the call (not stored) or the stored one (1.1.0). A failure is
+/// an ANSWER ([`AiProviderTestResult::Failed`]), not an error: the call
+/// worked, the provider did not. Human connections only.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::AI_PROVIDER_TEST, "ai.provider_test");
+/// ```
+pub const AI_PROVIDER_TEST: &str = "ai.provider_test";
+/// `ai.secret_set` — store a provider's key in the system keyring, else in
+/// `secrets.age` (1.1.0). The daemon stores it so `norte.toml` never holds
+/// it (rule 10). Human connections only.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::AI_SECRET_SET, "ai.secret_set");
+/// ```
+pub const AI_SECRET_SET: &str = "ai.secret_set";
+/// `ai.secret_forget` — remove a provider's stored key from the keyring and
+/// from `secrets.age` (1.1.0). Human connections only.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::AI_SECRET_FORGET, "ai.secret_forget");
+/// ```
+pub const AI_SECRET_FORGET: &str = "ai.secret_forget";
+/// `ai.reload` — re-read `[ai]` and reinstall its providers without a
+/// restart, after Settings wrote `norte.toml` (1.1.0). A file that no longer
+/// loads changes nothing installed. Human connections only.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::AI_RELOAD, "ai.reload");
+/// ```
+pub const AI_RELOAD: &str = "ai.reload";
 /// `plugin.organize_plan` — the same plan, proposed by an `organizer`-kind
 /// plugin (`norte:organizer@0.1.0`, 0.77.0).
 ///
@@ -3694,6 +3747,374 @@ pub enum AiChatTurn {
 pub struct AiChatResult {
     /// The turn.
     pub turn: AiChatTurn,
+}
+
+/// The most bytes of a provider key in [`AI_SECRET_SET`] and
+/// [`AI_PROVIDER_TEST`]. Real keys are under 200; the cap keeps a pasted
+/// file out of the keyring.
+pub const AI_SECRET_MAX_BYTES: usize = 4096;
+
+/// The most bytes of an [`AiProviderSpec`]'s `kind`, `model` or `base_url`.
+pub const AI_PROVIDER_FIELD_MAX_BYTES: usize = 2048;
+
+/// Whether `name` may name a provider: `[a-z0-9_-]{1,32}`.
+///
+/// The name becomes a `[ai.providers.<name>]` table, the keyring account
+/// `ai:<name>` and the variable `NORTE_SECRET_AI_<NAME>`, so it is held to
+/// what all three take without quoting.
+///
+/// ```
+/// use norte_proto::methods::ai_provider_name_ok;
+/// assert!(ai_provider_name_ok("claude-work"));
+/// assert!(!ai_provider_name_ok("Claude Work"));
+/// assert!(!ai_provider_name_ok(""));
+/// ```
+#[must_use]
+pub fn ai_provider_name_ok(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// Result of [`AI_STATUS`]: `[ai]` as the daemon has it loaded.
+///
+/// The roles are the RESOLVED names — what each role actually uses after
+/// its fallbacks (chat → rename → the only provider; documents → chat) —
+/// so a reader shows what will happen, not only what was written.
+///
+/// That makes it a thing to SHOW, never to save: a client that wrote these
+/// names back to `norte.toml` would turn every implicit fallback into an
+/// explicit setting. An editor edits from the file.
+///
+/// ```
+/// use norte_proto::methods::AiStatusResult;
+/// let r: AiStatusResult = serde_json::from_str(
+///     r#"{"enabled":false,"local_only":false,"providers":[]}"#,
+/// ).unwrap();
+/// assert!(r.chat.is_none());
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiStatusResult {
+    /// `[ai] enabled`: off, every AI operation is refused.
+    pub enabled: bool,
+    /// `[ai] local_only`: on, cloud providers are refused content.
+    pub local_only: bool,
+    /// The provider the assistant uses; `None` when none resolves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// The provider that reads file content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documents: Option<String>,
+    /// The embeddings provider (semantic search).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embed: Option<String>,
+    /// `[ai] max_output_tokens`, a cap on every request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u32>,
+    /// Every declared provider, by name.
+    pub providers: Vec<AiProviderStatus>,
+}
+
+/// One provider in [`AiStatusResult`]. Never carries the key: only where it
+/// lives ([`Self::key`]).
+///
+/// ```
+/// use norte_proto::methods::{AiKeyOrigin, AiProviderStatus};
+/// let p = AiProviderStatus {
+///     name: "local".into(), kind: "ollama".into(), model: "llama3".into(),
+///     base_url: None, is_local: true, reads_documents: false,
+///     reads_images: false, key: AiKeyOrigin::Missing,
+/// };
+/// assert!(serde_json::to_string(&p).unwrap().contains("\"key\":\"missing\""));
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiProviderStatus {
+    /// The `[ai.providers.<name>]` name.
+    pub name: String,
+    /// `anthropic`, `openai-compat` or `ollama`.
+    pub kind: String,
+    /// The model id.
+    pub model: String,
+    /// The endpoint, when the file sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// Whether content sent to it stays on this machine.
+    pub is_local: bool,
+    /// Whether it reads files (PDF) natively, overrides applied.
+    pub reads_documents: bool,
+    /// Whether it reads images, overrides applied.
+    pub reads_images: bool,
+    /// Where its key was found.
+    pub key: AiKeyOrigin,
+}
+
+/// Where a provider's key lives — the resolver's order, first match wins.
+///
+/// ```
+/// use norte_proto::methods::AiKeyOrigin;
+/// let o: AiKeyOrigin = serde_json::from_str("\"vault\"").unwrap();
+/// assert_eq!(o, AiKeyOrigin::Unknown);
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiKeyOrigin {
+    /// No key stored — right for a local model; a cloud one will answer
+    /// `auth`.
+    Missing,
+    /// A key may be stored but cannot be read: a `secrets.age` with no
+    /// passphrase, a keyring that refused. Entering a key again is not the
+    /// fix; unlocking the store is.
+    Unreadable,
+    /// `NORTE_SECRET_AI_<NAME>`: it overrides any stored key, and Settings
+    /// cannot change it.
+    Env,
+    /// The system keyring.
+    Keyring,
+    /// The encrypted `secrets.age` in the config directory.
+    Age,
+    /// A place this client does not know yet. Receive-only: never emitted.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A provider as Settings is editing it, for [`AI_PROVIDER_TEST`]: the
+/// fields of `[ai.providers.<name>]`, before they are written.
+///
+/// ```
+/// use norte_proto::methods::AiProviderSpec;
+/// let s: AiProviderSpec = serde_json::from_str(
+///     r#"{"name":"local","kind":"ollama","model":"llama3"}"#,
+/// ).unwrap();
+/// assert!(s.base_url.is_none() && s.vision.is_none());
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiProviderSpec {
+    /// The name: [`ai_provider_name_ok`]. With no key in the call, the
+    /// stored key of this name is used.
+    pub name: String,
+    /// `anthropic`, `openai-compat` or `ollama`.
+    pub kind: String,
+    /// The model id.
+    pub model: String,
+    /// The endpoint; required for `openai-compat`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// Override: reads documents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documents: Option<bool>,
+    /// Override: reads images.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision: Option<bool>,
+}
+
+/// Params of [`AI_PROVIDER_TEST`].
+///
+/// `Debug` hides the key: params get logged, keys must not (rule 10).
+///
+/// ```
+/// use norte_proto::methods::{AiProviderSpec, AiProviderTestParams};
+/// let p = AiProviderTestParams {
+///     provider: AiProviderSpec {
+///         name: "c".into(), kind: "anthropic".into(), model: "m".into(),
+///         base_url: None, documents: None, vision: None,
+///     },
+///     key: Some("sk-secret".into()),
+/// };
+/// assert!(!format!("{p:?}").contains("sk-secret"));
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiProviderTestParams {
+    /// What to reach.
+    pub provider: AiProviderSpec,
+    /// A key to try WITHOUT storing it; absent = the stored one. At most
+    /// [`AI_SECRET_MAX_BYTES`]; surrounding whitespace is trimmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl std::fmt::Debug for AiProviderTestParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiProviderTestParams")
+            .field("provider", &self.provider)
+            .field("key", &self.key.as_ref().map(|_| "…"))
+            .finish()
+    }
+}
+
+/// Result of [`AI_PROVIDER_TEST`].
+///
+/// ```
+/// use norte_proto::methods::{AiProviderTestResult, AiTestReason};
+/// let r: AiProviderTestResult =
+///     serde_json::from_str(r#"{"kind":"failed","reason":"auth"}"#).unwrap();
+/// assert_eq!(r, AiProviderTestResult::Failed { reason: AiTestReason::Auth });
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AiProviderTestResult {
+    /// The provider answered with its model list.
+    Ok {
+        /// Its models, sorted by id.
+        models: Vec<AiModel>,
+        /// Whether the spec's model reads documents, overrides applied.
+        reads_documents: bool,
+        /// Whether it reads images, overrides applied.
+        reads_images: bool,
+        /// Whether content stays on this machine.
+        is_local: bool,
+    },
+    /// It did not; why, in a closed vocabulary a client can translate.
+    Failed {
+        /// The category.
+        reason: AiTestReason,
+    },
+    /// An outcome this client does not know yet. Never emitted.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One model a provider lists.
+///
+/// ```
+/// use norte_proto::methods::AiModel;
+/// let m: AiModel = serde_json::from_str(r#"{"id":"llama3"}"#).unwrap();
+/// assert_eq!(m.id, "llama3");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiModel {
+    /// The id the provider takes as `model`.
+    pub id: String,
+}
+
+/// Why [`AI_PROVIDER_TEST`] failed. A closed vocabulary a client translates;
+/// [`Self::Other`] is what the daemon could not classify, [`Self::Unknown`]
+/// a reason this client does not know yet.
+///
+/// ```
+/// use norte_proto::methods::AiTestReason;
+/// assert_eq!(serde_json::to_string(&AiTestReason::NotFound).unwrap(), "\"not_found\"");
+/// let later: AiTestReason = serde_json::from_str("\"quota\"").unwrap();
+/// assert_eq!(later, AiTestReason::Unknown);
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiTestReason {
+    /// The key was refused, or a cloud provider got none (HTTP 401/403).
+    Auth,
+    /// The endpoint could not be reached: refused, DNS, TLS.
+    Network,
+    /// The endpoint took longer than the daemon waits.
+    Timeout,
+    /// The endpoint answered 404: a wrong base URL, usually.
+    NotFound,
+    /// It answered, but not like this kind of provider.
+    Protocol,
+    /// It answered 429: the key works, the account is out of quota or
+    /// going too fast.
+    RateLimited,
+    /// No key was given and the stored one cannot be read (see
+    /// [`AiKeyOrigin::Unreadable`]).
+    KeyUnreadable,
+    /// Anything the daemon could not classify: a 5xx, another status.
+    Other,
+    /// A reason this client does not know yet. Receive-only: never emitted.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Params of [`AI_SECRET_SET`]. `Debug` hides the key (rule 10).
+///
+/// ```
+/// use norte_proto::methods::AiSecretSetParams;
+/// let p = AiSecretSetParams { name: "c".into(), key: "sk-secret".into() };
+/// assert!(!format!("{p:?}").contains("sk-secret"));
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSecretSetParams {
+    /// The provider: [`ai_provider_name_ok`].
+    pub name: String,
+    /// The key; trimmed, never blank, at most [`AI_SECRET_MAX_BYTES`].
+    pub key: String,
+}
+
+impl std::fmt::Debug for AiSecretSetParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiSecretSetParams")
+            .field("name", &self.name)
+            .field("key", &"…")
+            .finish()
+    }
+}
+
+/// Result of [`AI_SECRET_SET`].
+///
+/// ```
+/// use norte_proto::methods::{AiKeyOrigin, AiSecretSetResult};
+/// let r = AiSecretSetResult { stored_in: AiKeyOrigin::Keyring };
+/// assert!(serde_json::to_string(&r).unwrap().contains("keyring"));
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSecretSetResult {
+    /// Where it went: [`AiKeyOrigin::Keyring`], or [`AiKeyOrigin::Age`]
+    /// when this system has no keyring.
+    pub stored_in: AiKeyOrigin,
+}
+
+/// Params of [`AI_SECRET_FORGET`].
+///
+/// ```
+/// use norte_proto::methods::AiSecretForgetParams;
+/// let p: AiSecretForgetParams = serde_json::from_str(r#"{"name":"c"}"#).unwrap();
+/// assert_eq!(p.name, "c");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSecretForgetParams {
+    /// The provider: [`ai_provider_name_ok`].
+    pub name: String,
+}
+
+/// Result of [`AI_SECRET_FORGET`].
+///
+/// ```
+/// use norte_proto::methods::AiSecretForgetResult;
+/// let r: AiSecretForgetResult = serde_json::from_str(r#"{"removed":false}"#).unwrap();
+/// assert!(!r.removed);
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSecretForgetResult {
+    /// Whether a stored key existed. A key in the environment is not
+    /// stored and stays.
+    pub removed: bool,
+}
+
+/// Result of [`AI_RELOAD`].
+///
+/// ```
+/// use norte_proto::methods::AiReloadResult;
+/// let r: AiReloadResult = serde_json::from_str(r#"{"notices":[]}"#).unwrap();
+/// assert!(r.notices.is_empty());
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiReloadResult {
+    /// What the reload could not install, as sentences for a person
+    /// (empty = all of it). A file that does not load is one of these, and
+    /// then nothing installed changed. In English and not a vocabulary: the
+    /// daemon's own words, shown as they come, never parsed.
+    pub notices: Vec<String>,
 }
 
 /// Params of [`AI_ORGANIZE_PLAN`] (0.77.0, phase 8 of the WOW program).

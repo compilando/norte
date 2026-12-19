@@ -1355,6 +1355,17 @@ impl Engine {
         *self.ai_config.write().expect("ai_config lock is sound") = config;
     }
 
+    /// A snapshot of the loaded `[ai]` config (Settings → AI's status).
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub(crate) fn ai_config_snapshot(&self) -> crate::ai::AiConfig {
+        self.ai_config
+            .read()
+            .expect("ai_config lock is sound")
+            .clone()
+    }
+
     /// The installed AI provider and a snapshot of the `[ai]` config, for the
     /// assistant's loop (`ai_chat.rs`); `None` with no provider.
     pub(crate) fn ai_parts(&self) -> Option<(norte_ai::SharedAiProvider, crate::ai::AiConfig)> {

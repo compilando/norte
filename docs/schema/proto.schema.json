@@ -137,6 +137,54 @@
         }
       ]
     },
+    "AiKeyOrigin": {
+      "description": "Where a provider's key lives — the resolver's order, first match wins.\n\n```\nuse norte_proto::methods::AiKeyOrigin;\nlet o: AiKeyOrigin = serde_json::from_str(\"\\\"vault\\\"\").unwrap();\nassert_eq!(o, AiKeyOrigin::Unknown);\n```",
+      "oneOf": [
+        {
+          "const": "missing",
+          "description": "No key stored — right for a local model; a cloud one will answer\n`auth`.",
+          "type": "string"
+        },
+        {
+          "const": "unreadable",
+          "description": "A key may be stored but cannot be read: a `secrets.age` with no\npassphrase, a keyring that refused. Entering a key again is not the\nfix; unlocking the store is.",
+          "type": "string"
+        },
+        {
+          "const": "env",
+          "description": "`NORTE_SECRET_AI_<NAME>`: it overrides any stored key, and Settings\ncannot change it.",
+          "type": "string"
+        },
+        {
+          "const": "keyring",
+          "description": "The system keyring.",
+          "type": "string"
+        },
+        {
+          "const": "age",
+          "description": "The encrypted `secrets.age` in the config directory.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A place this client does not know yet. Receive-only: never emitted.",
+          "type": "string"
+        }
+      ]
+    },
+    "AiModel": {
+      "description": "One model a provider lists.\n\n```\nuse norte_proto::methods::AiModel;\nlet m: AiModel = serde_json::from_str(r#\"{\"id\":\"llama3\"}\"#).unwrap();\nassert_eq!(m.id, \"llama3\");\n```",
+      "properties": {
+        "id": {
+          "description": "The id the provider takes as `model`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "AiOrganizePlanParams": {
       "description": "Params of [`AI_ORGANIZE_PLAN`] (0.77.0, phase 8 of the WOW program).\n\nThe same three fields as [`AiRenamePlanParams`] and for the same reason:\norganizing is renaming with permission to move into a subdirectory, so\nwhat is asked of the provider — a directory, an instruction and the\nnames to act on — does not change.",
       "properties": {
@@ -193,6 +241,208 @@
       },
       "required": [
         "moves"
+      ],
+      "type": "object"
+    },
+    "AiProviderSpec": {
+      "description": "A provider as Settings is editing it, for [`AI_PROVIDER_TEST`]: the\nfields of `[ai.providers.<name>]`, before they are written.\n\n```\nuse norte_proto::methods::AiProviderSpec;\nlet s: AiProviderSpec = serde_json::from_str(\n    r#\"{\"name\":\"local\",\"kind\":\"ollama\",\"model\":\"llama3\"}\"#,\n).unwrap();\nassert!(s.base_url.is_none() && s.vision.is_none());\n```",
+      "properties": {
+        "base_url": {
+          "description": "The endpoint; required for `openai-compat`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "documents": {
+          "description": "Override: reads documents.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`anthropic`, `openai-compat` or `ollama`.",
+          "type": "string"
+        },
+        "model": {
+          "description": "The model id.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name: [`ai_provider_name_ok`]. With no key in the call, the\nstored key of this name is used.",
+          "type": "string"
+        },
+        "vision": {
+          "description": "Override: reads images.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "model"
+      ],
+      "type": "object"
+    },
+    "AiProviderStatus": {
+      "description": "One provider in [`AiStatusResult`]. Never carries the key: only where it\nlives ([`Self::key`]).\n\n```\nuse norte_proto::methods::{AiKeyOrigin, AiProviderStatus};\nlet p = AiProviderStatus {\n    name: \"local\".into(), kind: \"ollama\".into(), model: \"llama3\".into(),\n    base_url: None, is_local: true, reads_documents: false,\n    reads_images: false, key: AiKeyOrigin::Missing,\n};\nassert!(serde_json::to_string(&p).unwrap().contains(\"\\\"key\\\":\\\"missing\\\"\"));\n```",
+      "properties": {
+        "base_url": {
+          "description": "The endpoint, when the file sets one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_local": {
+          "description": "Whether content sent to it stays on this machine.",
+          "type": "boolean"
+        },
+        "key": {
+          "$ref": "#/$defs/AiKeyOrigin",
+          "description": "Where its key was found."
+        },
+        "kind": {
+          "description": "`anthropic`, `openai-compat` or `ollama`.",
+          "type": "string"
+        },
+        "model": {
+          "description": "The model id.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The `[ai.providers.<name>]` name.",
+          "type": "string"
+        },
+        "reads_documents": {
+          "description": "Whether it reads files (PDF) natively, overrides applied.",
+          "type": "boolean"
+        },
+        "reads_images": {
+          "description": "Whether it reads images, overrides applied.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "model",
+        "is_local",
+        "reads_documents",
+        "reads_images",
+        "key"
+      ],
+      "type": "object"
+    },
+    "AiProviderTestParams": {
+      "description": "Params of [`AI_PROVIDER_TEST`].\n\n`Debug` hides the key: params get logged, keys must not (rule 10).\n\n```\nuse norte_proto::methods::{AiProviderSpec, AiProviderTestParams};\nlet p = AiProviderTestParams {\n    provider: AiProviderSpec {\n        name: \"c\".into(), kind: \"anthropic\".into(), model: \"m\".into(),\n        base_url: None, documents: None, vision: None,\n    },\n    key: Some(\"sk-secret\".into()),\n};\nassert!(!format!(\"{p:?}\").contains(\"sk-secret\"));\n```",
+      "properties": {
+        "key": {
+          "description": "A key to try WITHOUT storing it; absent = the stored one. At most\n[`AI_SECRET_MAX_BYTES`]; surrounding whitespace is trimmed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "$ref": "#/$defs/AiProviderSpec",
+          "description": "What to reach."
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "type": "object"
+    },
+    "AiProviderTestResult": {
+      "description": "Result of [`AI_PROVIDER_TEST`].\n\n```\nuse norte_proto::methods::{AiProviderTestResult, AiTestReason};\nlet r: AiProviderTestResult =\n    serde_json::from_str(r#\"{\"kind\":\"failed\",\"reason\":\"auth\"}\"#).unwrap();\nassert_eq!(r, AiProviderTestResult::Failed { reason: AiTestReason::Auth });\n```",
+      "oneOf": [
+        {
+          "description": "The provider answered with its model list.",
+          "properties": {
+            "is_local": {
+              "description": "Whether content stays on this machine.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "ok",
+              "type": "string"
+            },
+            "models": {
+              "description": "Its models, sorted by id.",
+              "items": {
+                "$ref": "#/$defs/AiModel"
+              },
+              "type": "array"
+            },
+            "reads_documents": {
+              "description": "Whether the spec's model reads documents, overrides applied.",
+              "type": "boolean"
+            },
+            "reads_images": {
+              "description": "Whether it reads images, overrides applied.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "models",
+            "reads_documents",
+            "reads_images",
+            "is_local"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It did not; why, in a closed vocabulary a client can translate.",
+          "properties": {
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/AiTestReason",
+              "description": "The category."
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An outcome this client does not know yet. Never emitted.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AiReloadResult": {
+      "description": "Result of [`AI_RELOAD`].\n\n```\nuse norte_proto::methods::AiReloadResult;\nlet r: AiReloadResult = serde_json::from_str(r#\"{\"notices\":[]}\"#).unwrap();\nassert!(r.notices.is_empty());\n```",
+      "properties": {
+        "notices": {
+          "description": "What the reload could not install, as sentences for a person\n(empty = all of it). A file that does not load is one of these, and\nthen nothing installed changed. In English and not a vocabulary: the\ndaemon's own words, shown as they come, never parsed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "notices"
       ],
       "type": "object"
     },
@@ -261,6 +511,169 @@
         "entries"
       ],
       "type": "object"
+    },
+    "AiSecretForgetParams": {
+      "description": "Params of [`AI_SECRET_FORGET`].\n\n```\nuse norte_proto::methods::AiSecretForgetParams;\nlet p: AiSecretForgetParams = serde_json::from_str(r#\"{\"name\":\"c\"}\"#).unwrap();\nassert_eq!(p.name, \"c\");\n```",
+      "properties": {
+        "name": {
+          "description": "The provider: [`ai_provider_name_ok`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "AiSecretForgetResult": {
+      "description": "Result of [`AI_SECRET_FORGET`].\n\n```\nuse norte_proto::methods::AiSecretForgetResult;\nlet r: AiSecretForgetResult = serde_json::from_str(r#\"{\"removed\":false}\"#).unwrap();\nassert!(!r.removed);\n```",
+      "properties": {
+        "removed": {
+          "description": "Whether a stored key existed. A key in the environment is not\nstored and stays.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "removed"
+      ],
+      "type": "object"
+    },
+    "AiSecretSetParams": {
+      "description": "Params of [`AI_SECRET_SET`]. `Debug` hides the key (rule 10).\n\n```\nuse norte_proto::methods::AiSecretSetParams;\nlet p = AiSecretSetParams { name: \"c\".into(), key: \"sk-secret\".into() };\nassert!(!format!(\"{p:?}\").contains(\"sk-secret\"));\n```",
+      "properties": {
+        "key": {
+          "description": "The key; trimmed, never blank, at most [`AI_SECRET_MAX_BYTES`].",
+          "type": "string"
+        },
+        "name": {
+          "description": "The provider: [`ai_provider_name_ok`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "key"
+      ],
+      "type": "object"
+    },
+    "AiSecretSetResult": {
+      "description": "Result of [`AI_SECRET_SET`].\n\n```\nuse norte_proto::methods::{AiKeyOrigin, AiSecretSetResult};\nlet r = AiSecretSetResult { stored_in: AiKeyOrigin::Keyring };\nassert!(serde_json::to_string(&r).unwrap().contains(\"keyring\"));\n```",
+      "properties": {
+        "stored_in": {
+          "$ref": "#/$defs/AiKeyOrigin",
+          "description": "Where it went: [`AiKeyOrigin::Keyring`], or [`AiKeyOrigin::Age`]\nwhen this system has no keyring."
+        }
+      },
+      "required": [
+        "stored_in"
+      ],
+      "type": "object"
+    },
+    "AiStatusResult": {
+      "description": "Result of [`AI_STATUS`]: `[ai]` as the daemon has it loaded.\n\nThe roles are the RESOLVED names — what each role actually uses after\nits fallbacks (chat → rename → the only provider; documents → chat) —\nso a reader shows what will happen, not only what was written.\n\nThat makes it a thing to SHOW, never to save: a client that wrote these\nnames back to `norte.toml` would turn every implicit fallback into an\nexplicit setting. An editor edits from the file.\n\n```\nuse norte_proto::methods::AiStatusResult;\nlet r: AiStatusResult = serde_json::from_str(\n    r#\"{\"enabled\":false,\"local_only\":false,\"providers\":[]}\"#,\n).unwrap();\nassert!(r.chat.is_none());\n```",
+      "properties": {
+        "chat": {
+          "description": "The provider the assistant uses; `None` when none resolves.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "documents": {
+          "description": "The provider that reads file content.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "embed": {
+          "description": "The embeddings provider (semantic search).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "description": "`[ai] enabled`: off, every AI operation is refused.",
+          "type": "boolean"
+        },
+        "local_only": {
+          "description": "`[ai] local_only`: on, cloud providers are refused content.",
+          "type": "boolean"
+        },
+        "max_output_tokens": {
+          "description": "`[ai] max_output_tokens`, a cap on every request.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "providers": {
+          "description": "Every declared provider, by name.",
+          "items": {
+            "$ref": "#/$defs/AiProviderStatus"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled",
+        "local_only",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "AiTestReason": {
+      "description": "Why [`AI_PROVIDER_TEST`] failed. A closed vocabulary a client translates;\n[`Self::Other`] is what the daemon could not classify, [`Self::Unknown`]\na reason this client does not know yet.\n\n```\nuse norte_proto::methods::AiTestReason;\nassert_eq!(serde_json::to_string(&AiTestReason::NotFound).unwrap(), \"\\\"not_found\\\"\");\nlet later: AiTestReason = serde_json::from_str(\"\\\"quota\\\"\").unwrap();\nassert_eq!(later, AiTestReason::Unknown);\n```",
+      "oneOf": [
+        {
+          "const": "auth",
+          "description": "The key was refused, or a cloud provider got none (HTTP 401/403).",
+          "type": "string"
+        },
+        {
+          "const": "network",
+          "description": "The endpoint could not be reached: refused, DNS, TLS.",
+          "type": "string"
+        },
+        {
+          "const": "timeout",
+          "description": "The endpoint took longer than the daemon waits.",
+          "type": "string"
+        },
+        {
+          "const": "not_found",
+          "description": "The endpoint answered 404: a wrong base URL, usually.",
+          "type": "string"
+        },
+        {
+          "const": "protocol",
+          "description": "It answered, but not like this kind of provider.",
+          "type": "string"
+        },
+        {
+          "const": "rate_limited",
+          "description": "It answered 429: the key works, the account is out of quota or\ngoing too fast.",
+          "type": "string"
+        },
+        {
+          "const": "key_unreadable",
+          "description": "No key was given and the stored one cannot be read (see\n[`AiKeyOrigin::Unreadable`]).",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Anything the daemon could not classify: a 5xx, another status.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A reason this client does not know yet. Receive-only: never emitted.",
+          "type": "string"
+        }
+      ]
     },
     "ApprovalDetail": {
       "description": "What the op ADDS to the question, when the op and the paths do not\nanswer it (0.61.0, #314).\n\nThe approval carried the op and the paths, and for every other op that\nIS the decision: approving \"copy these twelve\" is approving copying\nthose twelve. Changing permissions is the first op where two requests\nwith the SAME op and the SAME paths mean opposite things — `0600` and\n`4777` — so without this field the human was not consenting to what\nthey think. Same argument [`PolicyApprovalRequired::paths_total`] makes\nfor the count.\n\nA struct of optional fields and not an enum: so a future op adds its\nown without touching what already travels, and a peer that does not\nknow it ignores it (ADR 0004). Every field is OPTIONAL and DISPLAY\nonly: the real operation lives server-side tied to `approval_id`, and\nnone of this is reparsed.",
@@ -6954,11 +7367,32 @@
     "ai_chat_turn": {
       "$ref": "#/$defs/AiChatTurn"
     },
+    "ai_key_origin": {
+      "$ref": "#/$defs/AiKeyOrigin"
+    },
+    "ai_model": {
+      "$ref": "#/$defs/AiModel"
+    },
     "ai_organize_plan_params": {
       "$ref": "#/$defs/AiOrganizePlanParams"
     },
     "ai_organize_plan_result": {
       "$ref": "#/$defs/AiOrganizePlanResult"
+    },
+    "ai_provider_spec": {
+      "$ref": "#/$defs/AiProviderSpec"
+    },
+    "ai_provider_status": {
+      "$ref": "#/$defs/AiProviderStatus"
+    },
+    "ai_provider_test_params": {
+      "$ref": "#/$defs/AiProviderTestParams"
+    },
+    "ai_provider_test_result": {
+      "$ref": "#/$defs/AiProviderTestResult"
+    },
+    "ai_reload_result": {
+      "$ref": "#/$defs/AiReloadResult"
     },
     "ai_rename_entry": {
       "$ref": "#/$defs/AiRenameEntry"
@@ -6968,6 +7402,24 @@
     },
     "ai_rename_plan_result": {
       "$ref": "#/$defs/AiRenamePlanResult"
+    },
+    "ai_secret_forget_params": {
+      "$ref": "#/$defs/AiSecretForgetParams"
+    },
+    "ai_secret_forget_result": {
+      "$ref": "#/$defs/AiSecretForgetResult"
+    },
+    "ai_secret_set_params": {
+      "$ref": "#/$defs/AiSecretSetParams"
+    },
+    "ai_secret_set_result": {
+      "$ref": "#/$defs/AiSecretSetResult"
+    },
+    "ai_status_result": {
+      "$ref": "#/$defs/AiStatusResult"
+    },
+    "ai_test_reason": {
+      "$ref": "#/$defs/AiTestReason"
     },
     "archive_format": {
       "$ref": "#/$defs/ArchiveFormat"
@@ -7782,6 +8234,19 @@
     "ai_chat_role",
     "ai_chat_turn",
     "ai_chat_result",
+    "ai_status_result",
+    "ai_provider_status",
+    "ai_key_origin",
+    "ai_provider_spec",
+    "ai_provider_test_params",
+    "ai_provider_test_result",
+    "ai_model",
+    "ai_test_reason",
+    "ai_secret_set_params",
+    "ai_secret_set_result",
+    "ai_secret_forget_params",
+    "ai_secret_forget_result",
+    "ai_reload_result",
     "fs_organize_params",
     "organize_move",
     "plugin_organize_plan_params",

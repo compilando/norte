@@ -87,8 +87,11 @@ pub struct SecretResolver {
 static KEYRING_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Turns the keyring rung off for every resolver built afterwards in this
-/// process. A test seam; nothing in a shipped binary calls it.
+/// process. A test seam behind `test-seams`, which only dev-dependencies
+/// turn on: a shipped binary cannot call it, so it cannot silently send a
+/// key to the file or skip the keyring on forget.
 #[doc(hidden)]
+#[cfg(any(test, feature = "test-seams"))]
 pub fn disable_keyring() {
     KEYRING_OFF.store(true, std::sync::atomic::Ordering::SeqCst);
 }
@@ -142,7 +145,7 @@ impl SecretResolver {
             let value = Zeroizing::new(secret.expose().to_string());
             let stored = tokio::task::spawn_blocking(move || keyring_store(&acc, &value))
                 .await
-                .map_err(|_| ConnectError::SecretStore("internal resolver error"))?;
+                .map_err(|_| ConnectError::SecretStore("internal resolver error"))??;
             if stored {
                 return Ok(SecretOrigin::Keyring);
             }
@@ -154,33 +157,34 @@ impl SecretResolver {
     /// Removes `account` from the keyring and from `secrets.age`. `true` if
     /// it was in either.
     ///
+    /// Both stores are tried even when the first fails, so a locked keyring
+    /// does not also leave the file's copy behind; the first error wins.
+    ///
     /// # Errors
     /// [`ConnectError::SecretStore`] if `secrets.age` exists and cannot be
-    /// rewritten.
+    /// rewritten, or the keyring refused to delete an entry it holds.
     pub async fn forget(&self, account: &str) -> Result<bool, ConnectError> {
+        let dir = self.config_dir.clone();
+        let acc = account.to_string();
+        let in_age = tokio::task::spawn_blocking(move || age_remove(&dir, &acc))
+            .await
+            .map_err(|_| ConnectError::SecretStore("internal resolver error"))?;
         let in_keyring = if self.keyring {
             let acc = account.to_string();
             tokio::task::spawn_blocking(move || keyring_delete(&acc))
                 .await
                 .map_err(|_| ConnectError::SecretStore("internal resolver error"))?
         } else {
-            false
+            Ok(false)
         };
-        let dir = self.config_dir.clone();
-        let acc = account.to_string();
-        let in_age = tokio::task::spawn_blocking(move || age_remove(&dir, &acc))
-            .await
-            .map_err(|_| ConnectError::SecretStore("internal resolver error"))??;
-        Ok(in_keyring || in_age)
+        Ok(in_age? | in_keyring?)
     }
 
     /// Stores for THIS session what a human just typed (#325).
     ///
     /// In memory and nothing more: there is no write-to-disk path from here,
-    /// on purpose. Saving a secret for real is a separate decision —and
-    /// today, on Linux, there is not even anywhere to do it: the keyring is
-    /// an opt-in feature nobody turns on and `secrets.age` has no write path
-    /// from the interface.
+    /// on purpose. Saving a secret for real is a separate decision, made
+    /// with [`Self::store`].
     pub fn remember_for_session(&self, conn: &str, secret: Secret) {
         let mut s = self.session.lock().unwrap_or_else(PoisonError::into_inner);
         s.insert(conn.to_string(), secret);
@@ -416,27 +420,56 @@ fn keyring_lookup(account: &str) -> Option<Secret> {
     }
 }
 
-/// Stores `value` under `account` in the OS keyring. `false` = no keyring
-/// to store in (headless, locked, no backend): the caller falls back to the
-/// file. The error never carries the value.
-fn keyring_store(account: &str, value: &str) -> bool {
-    let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, account) else {
-        return false;
+/// Whether `e` means there is no keyring to use here at all — no backend,
+/// no D-Bus, a locked store — as opposed to one that refused this entry.
+fn no_keyring(e: &keyring::Error) -> bool {
+    matches!(
+        e,
+        keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_)
+    )
+}
+
+/// Stores `value` under `account` in the OS keyring. `Ok(false)` = no
+/// keyring here: the caller falls back to the file. Any other failure is an
+/// error, not a fallback: writing the file then would leave an older key in
+/// the keyring, which `resolve` reads first. The error never carries the
+/// value.
+fn keyring_store(account: &str, value: &str) -> Result<bool, ConnectError> {
+    let refused = |e: &keyring::Error| {
+        tracing::warn!(error = %e, "the keyring refused the key");
+        ConnectError::SecretStore("the keyring refused the key")
+    };
+    let entry = match keyring::Entry::new(KEYRING_SERVICE, account) {
+        Ok(e) => e,
+        Err(e) if no_keyring(&e) => return Ok(false),
+        Err(e) => return Err(refused(&e)),
     };
     match entry.set_password(value) {
-        Ok(()) => true,
-        Err(e) => {
+        Ok(()) => Ok(true),
+        Err(e) if no_keyring(&e) => {
             tracing::debug!(error = %e, "keyring unavailable; storing in secrets.age");
-            false
+            Ok(false)
         }
+        Err(e) => Err(refused(&e)),
     }
 }
 
-/// Removes `account` from the OS keyring; `true` if it was there.
-fn keyring_delete(account: &str) -> bool {
-    keyring::Entry::new(KEYRING_SERVICE, account)
-        .and_then(|e| e.delete_credential())
-        .is_ok()
+/// Removes `account` from the OS keyring; `true` if it was there. Only
+/// "no such entry" and "no keyring at all" are `false`: a keyring that
+/// refused the delete (locked, a dismissed prompt) still holds the key, and
+/// saying "forgotten" then would be the lie a revocation cannot afford.
+fn keyring_delete(account: &str) -> Result<bool, ConnectError> {
+    let gone = keyring::Entry::new(KEYRING_SERVICE, account).and_then(|e| e.delete_credential());
+    match gone {
+        Ok(()) => Ok(true),
+        Err(keyring::Error::NoEntry | keyring::Error::PlatformFailure(_)) => Ok(false),
+        Err(e) => {
+            tracing::warn!(error = %e, "the keyring refused to delete the key");
+            Err(ConnectError::SecretStore(
+                "the keyring refused to delete the key",
+            ))
+        }
+    }
 }
 
 /// Removes `conn` from `secrets.age`; `true` if it was there. No file = no

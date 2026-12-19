@@ -1249,6 +1249,91 @@ impl RemoteBackend {
             .await
     }
 
+    /// `ai.status` (1.1.0, ADR 0194): `[ai]` as the daemon has it loaded,
+    /// with where each key lives — never the key.
+    ///
+    /// # Errors
+    /// `Unsupported` from a daemon that does not serve it; `PolicyDenied`
+    /// for an agent.
+    pub async fn ai_status(&self) -> Result<methods::AiStatusResult, Error> {
+        self.call_no_method_is_unsupported(methods::AI_STATUS, &())
+            .await
+    }
+
+    /// `ai.provider_test` (1.1.0): reach a provider with the key given (not
+    /// stored) or the stored one, and list its models. A provider that does
+    /// not answer is an `Ok` with [`methods::AiProviderTestResult::Failed`];
+    /// the daemon bounds the wait at ten seconds.
+    ///
+    /// Cancel-on-drop: closing Settings mid-test withdraws it, so the
+    /// connection's serial dispatch is not held for the ten seconds.
+    ///
+    /// # Errors
+    /// `Internal` for params the daemon refuses (an unknown kind, a bad
+    /// name).
+    pub async fn ai_provider_test(
+        &self,
+        params: &methods::AiProviderTestParams,
+    ) -> Result<methods::AiProviderTestResult, Error> {
+        self.call_timed_guarded(methods::AI_PROVIDER_TEST, params)
+            .await
+    }
+
+    /// `ai.secret_set` (1.1.0): store provider `name`'s key in the keyring,
+    /// else in `secrets.age`. It reaches the installed provider at the next
+    /// [`Self::ai_reload`].
+    ///
+    /// # Errors
+    /// `Unsupported` from a daemon that does not serve it; the store's
+    /// category when there is no keyring and no `secrets.age` passphrase,
+    /// or the keyring refused.
+    pub async fn ai_secret_set(
+        &self,
+        name: &str,
+        key: &str,
+    ) -> Result<methods::AiKeyOrigin, Error> {
+        let r: methods::AiSecretSetResult = self
+            .call_no_method_is_unsupported(
+                methods::AI_SECRET_SET,
+                &methods::AiSecretSetParams {
+                    name: name.to_owned(),
+                    key: key.to_owned(),
+                },
+            )
+            .await?;
+        Ok(r.stored_in)
+    }
+
+    /// `ai.secret_forget` (1.1.0): remove provider `name`'s stored key;
+    /// whether there was one.
+    ///
+    /// # Errors
+    /// `Unsupported` from a daemon that does not serve it; the store's
+    /// category when a store refused (the key may still be there).
+    pub async fn ai_secret_forget(&self, name: &str) -> Result<bool, Error> {
+        let r: methods::AiSecretForgetResult = self
+            .call_no_method_is_unsupported(
+                methods::AI_SECRET_FORGET,
+                &methods::AiSecretForgetParams {
+                    name: name.to_owned(),
+                },
+            )
+            .await?;
+        Ok(r.removed)
+    }
+
+    /// `ai.reload` (1.1.0): re-read `[ai]` and reinstall its providers; the
+    /// sentences say what could not be installed.
+    ///
+    /// # Errors
+    /// `Unsupported` from a daemon that does not serve it.
+    pub async fn ai_reload(&self) -> Result<Vec<String>, Error> {
+        let r: methods::AiReloadResult = self
+            .call_no_method_is_unsupported(methods::AI_RELOAD, &())
+            .await?;
+        Ok(r.notices)
+    }
+
     /// `ai.organize_plan` (0.77.0, phase 8): a REVIEWABLE plan to reorganize
     /// a directory. Mutates nothing.
     ///

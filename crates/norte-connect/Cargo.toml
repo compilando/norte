@@ -8,6 +8,11 @@ rust-version.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+# `disable_keyring()`: tests that build resolvers indirectly must not touch
+# the developer's real keyring. Dev-dependencies only, never a shipped build.
+test-seams = []
+
 [dependencies]
 # Binary format (no armor): secrets.age is not meant for manual editing.
 age.workspace = true

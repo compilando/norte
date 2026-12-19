@@ -24,7 +24,9 @@ pub use s3::S3Connector;
 // way the core does not need direct deps on russh-sftp/suppaftp/opendal.
 pub use opendal::Operator;
 pub use russh_sftp::client::SftpSession;
-pub use secret::{Secret, SecretResolver, disable_keyring, env_key, journal_anchor_key};
+#[cfg(any(test, feature = "test-seams"))]
+pub use secret::disable_keyring;
+pub use secret::{Secret, SecretResolver, env_key, journal_anchor_key};
 pub use spec::{
     AddressingStyle, AuthMethod, ConnectionSpec, ConnectionsFile, Endpoint, SecretSource, TlsMode,
 };

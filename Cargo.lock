@@ -5217,6 +5217,7 @@ dependencies = [
  "tracing-subscriber",
  "unftp-sbe-fs",
  "unicode-normalization",
+ "zeroize",
 ]
 
 [[package]]

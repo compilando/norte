@@ -32,6 +32,114 @@
       "note": "copia 14 pdf de este mes"
     }
   },
+  "ai_key_origin_later": ["vault"],
+  "ai_provider_test_params": {
+    "provider": {
+      "name": "lan",
+      "kind": "openai-compat",
+      "model": "qwen",
+      "base_url": "http://gpu.lan:8000",
+      "documents": true,
+      "vision": false
+    },
+    "key": "sk-de-prueba"
+  },
+  "ai_provider_test_params_stored": {
+    "provider": {
+      "name": "nube",
+      "kind": "anthropic",
+      "model": "claude-sonnet-5-5"
+    }
+  },
+  "ai_provider_test_result_failed": [
+    { "kind": "failed", "reason": "auth" },
+    { "kind": "failed", "reason": "network" },
+    { "kind": "failed", "reason": "timeout" },
+    { "kind": "failed", "reason": "not_found" },
+    { "kind": "failed", "reason": "protocol" },
+    { "kind": "failed", "reason": "rate_limited" },
+    { "kind": "failed", "reason": "key_unreadable" },
+    { "kind": "failed", "reason": "other" }
+  ],
+  "ai_provider_test_result_later": [
+    { "kind": "needs_payment", "url": "https://example.invalid" },
+    { "kind": "failed", "reason": "quota" }
+  ],
+  "ai_provider_test_result_ok": {
+    "kind": "ok",
+    "models": [{ "id": "claude-haiku-5-5" }, { "id": "claude-sonnet-5-5" }],
+    "reads_documents": true,
+    "reads_images": true,
+    "is_local": false
+  },
+  "ai_reload_result": {
+    "notices": ["[ai] is not valid: expected `]`"]
+  },
+  "ai_secret_forget_params": { "name": "nube" },
+  "ai_secret_forget_result": { "removed": true },
+  "ai_secret_set_params": { "name": "nube", "key": "sk-de-prueba" },
+  "ai_secret_set_result": { "stored_in": "keyring" },
+  "ai_status_result": {
+    "enabled": true,
+    "local_only": false,
+    "chat": "nube",
+    "documents": "nube",
+    "embed": "casa",
+    "max_output_tokens": 2048,
+    "providers": [
+      {
+        "name": "casa",
+        "kind": "ollama",
+        "model": "m",
+        "is_local": true,
+        "reads_documents": false,
+        "reads_images": false,
+        "key": "missing"
+      },
+      {
+        "name": "ci",
+        "kind": "openai-compat",
+        "model": "m",
+        "is_local": false,
+        "reads_documents": false,
+        "reads_images": false,
+        "key": "env"
+      },
+      {
+        "name": "nube",
+        "kind": "anthropic",
+        "model": "m",
+        "is_local": false,
+        "reads_documents": true,
+        "reads_images": true,
+        "key": "keyring"
+      },
+      {
+        "name": "cerrado",
+        "kind": "anthropic",
+        "model": "m",
+        "is_local": false,
+        "reads_documents": true,
+        "reads_images": true,
+        "key": "unreadable"
+      },
+      {
+        "name": "lan",
+        "kind": "openai-compat",
+        "model": "m",
+        "base_url": "http://gpu.lan:8000",
+        "is_local": false,
+        "reads_documents": false,
+        "reads_images": false,
+        "key": "age"
+      }
+    ]
+  },
+  "ai_status_result_empty": {
+    "enabled": false,
+    "local_only": true,
+    "providers": []
+  },
   "ai_organize_plan_params": {
     "dir": "file:///casa/descargas",
     "instruction": "ordénalas por año",

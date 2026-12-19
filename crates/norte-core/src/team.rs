@@ -160,6 +160,13 @@ pub struct AiSource {
     ia: Ia,
 }
 
+impl AiSource {
+    /// Where the providers' keys resolve from.
+    pub(crate) fn config_dir(&self) -> &Path {
+        &self.config_dir
+    }
+}
+
 /// Loads `[ai]` from `layers` and installs what `ia` asks for, replacing
 /// whatever was installed. Secrets resolve from `config_dir`.
 ///
