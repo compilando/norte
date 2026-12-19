@@ -141,6 +141,9 @@ pub fn close_stale_overlays(app: &mut App) {
     // was. Its rows also expire for the same reason the box's do: the
     // modal is about to change the state they were built against.
     app.shortcuts = None;
+    // Settings → AI lives on top of settings too; a save in flight still
+    // lands (its harvest finds no screen and drops the paint, not the write).
+    app.ai_screen = None;
     if app.help.as_ref().is_some_and(|help| !help.over_modal) {
         app.help = None;
     }

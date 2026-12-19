@@ -13,6 +13,7 @@ use crate::app::{App, display_name};
 use crate::theme::TuiTheme;
 use norte_i18n::t;
 
+mod ai_settings;
 mod assistant_panel;
 mod chrome;
 mod command_bar;
@@ -604,6 +605,9 @@ fn draw_frame(frame: &mut Frame<'_>, app: &App) {
     // routing say the same thing.
     if let Some(sc) = &app.shortcuts {
         draw_shortcuts(frame, sc, &app.theme);
+    }
+    if let Some(ai) = &app.ai_screen {
+        ai_settings::draw_ai_screen(frame, ai, &app.theme);
     }
     // K3a: the which-key panel goes after the overlays and BEFORE the modal.
     // It is the only one that claims no key — the pane's resolver keeps them

@@ -980,7 +980,7 @@ msg-palette-no-help = ninguna página de la ayuda documenta este comando todaví
 # togglea/cicla/edita.
 settings-title = Ajustes
 settings-search-placeholder = Buscar ajustes
-settings-hint = [tab] lado · [ y ] sección · [enter] editar · [ctrl+r] restablecer · [esc] cerrar
+settings-hint = [tab] lado · [ y ] sección · [enter] editar · [ctrl+r] restablecer · [ctrl+a] IA · [esc] cerrar
 
 settings-edit-hint = [enter] guardar · [esc] cancelar
 # obsoleta: las 33 entradas vivían aquí. Se borra en el ciclo siguiente.
@@ -1052,6 +1052,9 @@ ai-saved = Ajustes de IA guardados
 ai-removed = Proveedor quitado y su clave olvidada
 ai-reload-notice = IA: { $notice }
 ai-unavailable = Este daemon no ofrece los ajustes de IA; actualízalo.
+ai-loading = Preguntando al daemon…
+ai-screen-hint = [↑/↓] mover · [enter] cambiar · [←/→] rol · [esc] volver
+ai-dialog-hint = [tab] siguiente · [←/→] elegir · [enter] actuar · [ctrl+d] quitar · [esc] cancelar
 ai-dialog-error-bad-name = Un nombre tiene de 1 a 32 minúsculas, dígitos, - o _.
 ai-dialog-error-name-taken = Otro proveedor ya tiene ese nombre.
 ai-dialog-error-needs-base-url = Este proveedor necesita una dirección.

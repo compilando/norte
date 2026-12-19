@@ -738,6 +738,19 @@ pub async fn on_key(
                 }
             }
         }
+    } else if app.ai_screen.is_some() && !modal_wins(app) {
+        // Settings → AI (ADR 0194) paints over settings and keeps its keys.
+        let ops: std::sync::Arc<dyn crate::ai_screen::AiOps> = std::sync::Arc::new(backend.clone());
+        crate::ai_screen::on_key(app, &ops, work, key.modifiers, key.code);
+    } else if app.settings.is_some()
+        && !modal_wins(app)
+        && key.modifiers == KeyModifiers::CONTROL
+        && key.code == KeyCode::Char('a')
+    {
+        // `ctrl+a` and not a letter: the settings filter takes every
+        // printable, same as `ctrl+k`.
+        let ops: std::sync::Arc<dyn crate::ai_screen::AiOps> = std::sync::Arc::new(backend.clone());
+        crate::ai_screen::open(app, &ops, work);
     } else if app.shortcuts.is_some() && !modal_wins(app) {
         // K3c: the shortcuts editor is painted ON TOP OF the
         // settings overlay (which stays open behind it), so it

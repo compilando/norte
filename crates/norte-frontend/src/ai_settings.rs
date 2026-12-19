@@ -565,6 +565,18 @@ impl ProviderDialog {
         self.key = key;
     }
 
+    /// One more character typed into the key (a terminal types it key by
+    /// key; the key itself is never read back).
+    pub fn push_key_char(&mut self, c: char) {
+        self.key.push(c);
+        self.test = TestState::Idle;
+    }
+
+    /// Takes the last typed character off the key.
+    pub fn pop_key_char(&mut self) {
+        self.key.pop();
+    }
+
     /// The key field as it may be shown: one dot per character, at most
     /// eight — never a character of the key.
     #[must_use]

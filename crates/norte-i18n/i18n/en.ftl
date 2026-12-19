@@ -975,7 +975,7 @@ msg-palette-no-help = no help page documents this command yet
 # above (decision 8): search is always active, Enter toggles/cycles/edits.
 settings-title = Settings
 settings-search-placeholder = Search settings
-settings-hint = [tab] side · [ and ] section · [enter] edit · [ctrl+r] reset · [esc] close
+settings-hint = [tab] side · [ and ] section · [enter] edit · [ctrl+r] reset · [ctrl+a] AI · [esc] close
 settings-edit-hint = [enter] save · [esc] cancel
 # obsolete: all 33 entries used to live here. Removed next cycle.
 settings-section-general = General
@@ -1047,6 +1047,9 @@ ai-saved = AI settings saved
 ai-removed = Provider removed and its key forgotten
 ai-reload-notice = AI: { $notice }
 ai-unavailable = This daemon does not offer AI settings; update it.
+ai-loading = Asking the daemon…
+ai-screen-hint = [↑/↓] move · [enter] change · [←/→] role · [esc] back
+ai-dialog-hint = [tab] next · [←/→] choose · [enter] act · [ctrl+d] remove · [esc] cancel
 ai-dialog-error-bad-name = A name is 1 to 32 lowercase letters, digits, - or _.
 ai-dialog-error-name-taken = Another provider already has that name.
 ai-dialog-error-needs-base-url = This provider needs an address.

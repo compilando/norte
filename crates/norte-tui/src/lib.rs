@@ -3,6 +3,7 @@
 //! here there is only UI state and rendering.
 #![forbid(unsafe_code)]
 
+pub mod ai_screen;
 pub mod alt_menu;
 pub mod app;
 pub mod assistant;

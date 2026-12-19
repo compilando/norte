@@ -98,6 +98,8 @@ mod results_tab;
 mod search_e2e;
 #[path = "session.rs"]
 mod session;
+#[path = "settings_ai.rs"]
+mod settings_ai;
 #[path = "splash_render.rs"]
 mod splash_render;
 #[path = "status_marks.rs"]
