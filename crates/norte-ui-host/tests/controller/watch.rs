@@ -1,0 +1,132 @@
+use super::*;
+
+// ---------------------------------------------------------------------------
+// A re-list nobody here asked for (#106): the folder watch, a task's end,
+// Ctrl+R. With the watch, it now runs whenever ANOTHER program writes to a
+// folder on screen — a download in progress re-lists about once a second —
+// so what the reader does while one is in flight must survive it.
+// ---------------------------------------------------------------------------
+
+fn name_at(b: &norte_ui_host::dto::BrowserSlotView, key: Option<RowKey>) -> Option<String> {
+    let key = key?;
+    b.rows
+        .iter()
+        .find(|r| r.key == key)
+        .map(|r| r.display_name.clone())
+}
+
+fn marked_names(b: &norte_ui_host::dto::BrowserSlotView) -> Vec<String> {
+    b.rows
+        .iter()
+        .filter(|r| r.marked)
+        .map(|r| r.display_name.clone())
+        .collect()
+}
+
+fn key_of(b: &norte_ui_host::dto::BrowserSlotView, name: &str) -> RowKey {
+    b.rows
+        .iter()
+        .find(|r| r.display_name == name)
+        .unwrap_or_else(|| panic!("{name} is listed"))
+        .key
+}
+
+/// The cursor moved and the marks changed WHILE the re-list was in flight:
+/// the landing keeps what the reader did since, not what there was when it
+/// was requested. It used to snapshot both at request time and put them
+/// back on landing — the cursor jumped back, an unmarked file came back
+/// marked, and the next F8 took a file the reader had just let go of.
+#[tokio::test]
+async fn what_the_reader_did_during_a_relist_survives_it() {
+    let mut fake = Fake::default();
+    fake.put(
+        "mem:///casa",
+        vec![
+            (b"a.txt".to_vec(), false),
+            (b"b.txt".to_vec(), false),
+            (b"c.txt".to_vec(), false),
+        ],
+    );
+    let fake = Arc::new(fake);
+    let (h, snap) = host_en(Arc::clone(&fake), "mem:///casa").await;
+    let b = listing_of(&snap, 1);
+    h.dispatch(UiAction::ToggleMark {
+        slot_id: 1,
+        key: key_of(b, "a.txt"),
+        generation: b.generation,
+    })
+    .await
+    .expect("host alive");
+
+    let gate = Arc::new(backend_fake::Gate::default());
+    *fake.hold_next_list.lock().expect("hold") = Some(Arc::clone(&gate));
+    h.dispatch(UiAction::RefreshSlot { slot_id: 1 })
+        .await
+        .expect("host alive");
+    settle().await;
+
+    // While it is held: unmark a, mark b, and move the cursor to c.
+    let mut sub = h.subscribe();
+    h.dispatch(UiAction::Resync).await.expect("host alive");
+    let now = next_snapshot(&mut sub).await;
+    let b = listing_of(&now, 1);
+    for name in ["a.txt", "b.txt"] {
+        h.dispatch(UiAction::ToggleMark {
+            slot_id: 1,
+            key: key_of(b, name),
+            generation: b.generation,
+        })
+        .await
+        .expect("host alive");
+    }
+    h.dispatch(UiAction::SelectRow {
+        slot_id: 1,
+        key: key_of(b, "c.txt"),
+        generation: b.generation,
+    })
+    .await
+    .expect("host alive");
+
+    gate.open();
+    let landed = snapshot_until(&h, &mut sub, "the re-list landed", |s| {
+        let b = listing_of(s, 1);
+        matches!(b.state, norte_ui_host::dto::SlotState::Ready).then(|| b.clone())
+    })
+    .await;
+    assert_eq!(marked_names(&landed), vec!["b.txt".to_owned()]);
+    assert_eq!(name_at(&landed, landed.cursor).as_deref(), Some("c.txt"));
+}
+
+/// A re-list asked for while another is in flight is not dropped: the one
+/// in flight may have read the folder BEFORE the change that asked for the
+/// second, so once it lands the folder is read again.
+#[tokio::test]
+async fn a_relist_asked_for_while_one_is_in_flight_runs_after_it() {
+    let mut fake = Fake::default();
+    fake.put("mem:///casa", vec![(b"a.txt".to_vec(), false)]);
+    let fake = Arc::new(fake);
+    let (h, _snap) = host_en(Arc::clone(&fake), "mem:///casa").await;
+    settle().await;
+    let gate = Arc::new(backend_fake::Gate::default());
+    *fake.hold_next_list.lock().expect("hold") = Some(Arc::clone(&gate));
+    h.dispatch(UiAction::RefreshSlot { slot_id: 1 })
+        .await
+        .expect("host alive");
+    settle().await;
+    let before = fake.listings.load(Ordering::SeqCst);
+    h.dispatch(UiAction::RefreshSlot { slot_id: 1 })
+        .await
+        .expect("host alive");
+    settle().await;
+    assert_eq!(
+        fake.listings.load(Ordering::SeqCst),
+        before,
+        "nothing more is requested while one is in flight"
+    );
+    gate.open();
+    let mut sub = h.subscribe();
+    snapshot_until(&h, &mut sub, "a second listing after the first", |_| {
+        (fake.listings.load(Ordering::SeqCst) > before).then_some(())
+    })
+    .await;
+}

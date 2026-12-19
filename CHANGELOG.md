@@ -12,6 +12,14 @@ independently through `PROTOCOL_VERSION`.
 - **The window's cursor keeps up with a held arrow.** Rows faded their
   highlight over 80 ms, longer than a key repeat, so the cursor trailed the
   key. It now moves instantly (ADR 0193).
+- **The window sees files other programs create** (#106). A download
+  landing in the folder on screen stayed invisible until something else
+  re-listed it: the window never watched its folders. It now does, like
+  the terminal, for every local folder a pane shows; cursor and marks stay
+  where they were.
+- **A folder that disappears no longer turns watching into polling.** Both
+  frontends took a folder that could not be watched for an inotify limit
+  and polled every folder for the rest of the session.
 - **Back in the parent folder, the window centres the one you came from.**
   It was pinned to the bottom edge, with nothing below it in sight.
 - **A norte started from the window's own terminal fixes its window too.**

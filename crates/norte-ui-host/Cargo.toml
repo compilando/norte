@@ -77,6 +77,9 @@ bytes.workspace = true
 norte-core.workspace = true
 norte-testkit.workspace = true
 norte-vfs.workspace = true
+# The folder-watch e2e (#106) lists a REAL temporary folder, so the daemon
+# needs the local provider. Already in the graph via `norte-core`.
+norte-vfs-local.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 # The log panel (#326) is tested by filling the ring through its path of

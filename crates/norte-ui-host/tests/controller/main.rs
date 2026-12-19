@@ -58,6 +58,7 @@ mod transfers;
 mod usability;
 mod user_commands;
 mod viewer;
+mod watch;
 
 use attributes_processes::*;
 use base::*;

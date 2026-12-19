@@ -61,6 +61,10 @@ async fn daemon() -> TestDaemon {
     let socket = dir.path().join("d.sock");
     let engine = Arc::new(Engine::new());
     engine.register_provider(Arc::clone(&mem) as Arc<dyn Provider>);
+    // `file://` too: the folder watch (#106) only watches local folders.
+    engine.register_provider(
+        Arc::new(norte_vfs_local::LocalProvider::os_root()) as Arc<dyn Provider>
+    );
     let d = Daemon::bind(
         engine,
         DaemonConfig {
@@ -82,6 +86,10 @@ async fn daemon() -> TestDaemon {
 }
 
 async fn host_against(d: &TestDaemon) -> (UiHost, ViewSnapshot) {
+    host_at(d, vp("mem:///casa")).await
+}
+
+async fn host_at(d: &TestDaemon, initial_dir: VPath) -> (UiHost, ViewSnapshot) {
     let backend = RemoteBackend::connect(
         d.socket.clone(),
         None,
@@ -94,7 +102,7 @@ async fn host_against(d: &TestDaemon) -> (UiHost, ViewSnapshot) {
     .expect("connects");
     UiHost::start(UiHostOptions {
         backend: Arc::new(backend),
-        initial_dir: vp("mem:///casa"),
+        initial_dir,
         initial_dir_requested: false,
         attach: false,
         locale: "es".to_owned(),
@@ -195,6 +203,49 @@ async fn navigating_against_the_daemon() {
     .expect("host alive");
     let outside = next_snapshot(&mut sub).await;
     assert!(listing(&outside).path_display.ends_with("/casa"));
+}
+
+/// A file another program creates in the folder on screen shows up without
+/// a key (#106). The window never watched: the retired GPUI one did, and the
+/// Tauri one was built without it, so a download landing in `Downloads`
+/// stayed invisible until something else re-listed.
+#[tokio::test]
+async fn a_file_created_from_outside_shows_up() {
+    let d = daemon().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("before.txt"), b"x").expect("seed");
+    let wire = norte_vfs::native::vpath_from_native(dir.path()).expect("local vpath");
+    let (h, snap) = host_at(&d, wire).await;
+    assert!(
+        listing(&snap)
+            .rows
+            .iter()
+            .any(|r| r.display_name == "before.txt")
+    );
+    let mut sub = h.subscribe();
+
+    std::fs::write(dir.path().join("downloaded.pdf"), b"x").expect("outside write");
+
+    // Condition-based: the watch debounces, so the re-list lands some
+    // hundreds of milliseconds after the write. `Resync` only REPORTS the
+    // state; it re-lists nothing, so this passes only if the host did.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        h.dispatch(UiAction::Resync).await.expect("host alive");
+        let now = next_snapshot(&mut sub).await;
+        if listing(&now)
+            .rows
+            .iter()
+            .any(|r| r.display_name == "downloaded.pdf")
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the new file never showed up: the window does not watch its folders"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// The session is written on close, and the daemon returns it in the host's
