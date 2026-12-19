@@ -1733,7 +1733,9 @@ export class Screen {
    *
    * A batch that renumbered the listing (new generation, same directory)
    * moves the cursor's INDEX, not the reader: a view the wheel scrolled
-   * away stays put. Another directory is always followed.
+   * away stays put. Another directory is always followed, and CENTRED: back
+   * from a child the view sits at the top, and the minimal scroll pinned
+   * the folder you came from to the bottom edge.
    */
   followCursor(dom: SlotDom, slot: BrowserSlotView, h: number): void {
     const before = dom.followed;
@@ -1760,7 +1762,10 @@ export class Screen {
         return;
       }
       const top = slot.cursor * h;
-      if (top < s.scrollTop) {
+      const elsewhere = before !== undefined && before.path !== slot.path_display;
+      if (elsewhere && !inView(slot.cursor)) {
+        s.scrollTop = Math.max(0, top - Math.floor((view - h) / 2));
+      } else if (top < s.scrollTop) {
         s.scrollTop = top;
       } else if (top + h > s.scrollTop + view) {
         s.scrollTop = top + h - view;

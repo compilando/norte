@@ -1269,7 +1269,45 @@ describe("Screen", () => {
     screen.paint(
       view({ total_rows: 1000, cursor: 300, generation: 2, path_display: "⟨file⟩/" }),
     );
-    expect(scroller.scrollTop).toBe(300 * CELL_H);
+    expect(scroller.scrollTop).toBe(300 * CELL_H - Math.floor((9 * CELL_H) / 2));
+  });
+
+  // Back to the parent: the child left the view at the top, and the minimal
+  // scroll pinned the folder you came from to the bottom edge, with nothing
+  // below it in sight. Another directory CENTRES its cursor.
+  it("going back to the parent centres the folder you came from", () => {
+    const { screen, root } = mount();
+    screen.paint(view({ total_rows: 3, cursor: 0, path_display: "⟨file⟩/a/d45" }));
+    const scroller = root.querySelector(".scroller") as HTMLElement;
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 10 * CELL_H,
+      configurable: true,
+    });
+    scroller.scrollTop = 0;
+    screen.paint(
+      view({ total_rows: 60, cursor: 45, generation: 2, path_display: "⟨file⟩/a" }),
+    );
+    expect(scroller.scrollTop).toBe(45 * CELL_H - Math.floor((9 * CELL_H) / 2));
+    // Within the same directory the arrows keep the minimal scroll.
+    screen.paint(
+      view({ total_rows: 60, cursor: 52, generation: 2, path_display: "⟨file⟩/a" }),
+    );
+    expect(scroller.scrollTop).toBe(53 * CELL_H - 10 * CELL_H);
+  });
+
+  it("another directory whose cursor is already in view does not scroll", () => {
+    const { screen, root } = mount();
+    screen.paint(view({ total_rows: 3, cursor: 0, path_display: "⟨file⟩/a/b" }));
+    const scroller = root.querySelector(".scroller") as HTMLElement;
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 10 * CELL_H,
+      configurable: true,
+    });
+    scroller.scrollTop = 0;
+    screen.paint(
+      view({ total_rows: 60, cursor: 4, generation: 2, path_display: "⟨file⟩/a" }),
+    );
+    expect(scroller.scrollTop).toBe(0);
   });
 
   it("the status bar is announced without stealing focus", () => {
