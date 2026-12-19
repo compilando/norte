@@ -96,6 +96,14 @@ nobody.
   (a terminal, an opener). An unset variable is harmless to non-WebKit
   programs, but this is the same leak #430 already has, and it is tracked
   with it.
+  *Amended 2026-12-19:* the guard's value is the restarted process's id,
+  which `exec` keeps, so a norte started from the window's terminal no
+  longer takes the inherited guard for its own and skips its fixes; and a
+  host libwayland already in the inherited `LD_PRELOAD` is not added twice.
+  The preload itself still reaches children. It names the host's own
+  libraries, so a 64-bit program loads what it would anyway; a 32-bit one
+  gets an `ld.so` "wrong ELF class" warning and runs. Scrubbing it would
+  mean every spawn site in four crates; not done.
 - Bad: the decision reads GTK's backend choice from the environment instead
   of asking GTK. If GTK changes its default order, this follows the old one
   until someone notices; the failure mode is the safe side above only when

@@ -32,7 +32,7 @@ const DIRS: [&str; 3] = ["/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib"];
 /// The `LD_PRELOAD` to re-execute with, or `None` when there is nothing to
 /// do: not inside an `AppImage` (`appdir`), or a host without libwayland,
 /// which keeps the bundled copy. What `current` already preloads is kept,
-/// first.
+/// first, and a host copy already in it is not added again.
 #[must_use]
 pub fn preload(
     appdir: Option<&OsStr>,
@@ -42,6 +42,12 @@ pub fn preload(
     if appdir.is_none_or(OsStr::is_empty) {
         return None;
     }
+    // `ld.so` splits the list on colons and spaces.
+    let already: Vec<&[u8]> = current.map_or_else(Vec::new, |c| {
+        c.as_encoded_bytes()
+            .split(|b| *b == b':' || *b == b' ')
+            .collect()
+    });
     let found: Vec<_> = LIBS
         .iter()
         .filter_map(|lib| {
@@ -49,6 +55,7 @@ pub fn preload(
                 .map(|dir| Path::new(dir).join(lib))
                 .find(|p| exists(p))
         })
+        .filter(|p| !already.contains(&p.as_os_str().as_encoded_bytes()))
         .collect();
     if found.is_empty() {
         return None;
@@ -119,5 +126,15 @@ mod tests {
             preload(appdir, Some(OsStr::new("/opt/x.so")), host(arch)),
             Some(OsString::from("/opt/x.so:/usr/lib/libwayland-client.so.0"))
         );
+    }
+
+    /// An `AppImage` started from the window's terminal inherits the
+    /// window's preload: nothing left to add, so no restart for it.
+    #[test]
+    fn an_inherited_preload_is_not_added_twice() {
+        let appdir = Some(OsStr::new("/tmp/.mount_y"));
+        let inherited = OsStr::new("/opt/x.so:/usr/lib/libwayland-client.so.0");
+        let arch: &[&str] = &["/usr/lib/libwayland-client.so.0"];
+        assert_eq!(preload(appdir, Some(inherited), host(arch)), None);
     }
 }

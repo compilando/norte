@@ -7,6 +7,12 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A norte started from the window's own terminal fixes its window too.**
+  It inherited the window's "already restarted" mark and skipped the
+  X11 and `AppImage` fixes, so it could open grey.
+
 ### Security
 
 - **russh 0.65.4** (GHSA-9264-jvgf-6w2f, GHSA-736f-c93q-9fwx), the SSH
