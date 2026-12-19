@@ -31,13 +31,17 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 cp Cargo.toml README.md CHANGELOG.md "$tmp/"
 current="$(awk -F'"' '/^\[workspace.package\]/ { w = 1 } w && /^version = / { print $2; exit }' Cargo.toml)"
-scripts/release/prep.sh --edit-only "$tmp" 9.9.9-selftest.1
-if grep -q "\"$current\"" "$tmp/Cargo.toml" || grep -q "v$current" "$tmp/README.md"; then
+scripts/release/prep.sh --edit-only "$tmp" 9.9.9-rc.1
+if grep -q "\"$current\"" "$tmp/Cargo.toml" || grep -q "v$current" "$tmp/README.md" ||
+    grep -q "v${current//-/--}-" "$tmp/README.md"; then
     echo "selftest: prep left the old version behind" >&2
     exit 1
 fi
-grep -q '^## \[9.9.9-selftest.1\] - ' "$tmp/CHANGELOG.md" || { echo "selftest: prep wrote no section" >&2; exit 1; }
-grep -q "^\[9.9.9-selftest.1\]: .*compare/v$current\.\.\.v9.9.9-selftest.1" "$tmp/CHANGELOG.md" ||
+grep -q 'release-v9\.9\.9--rc\.1-' "$tmp/README.md" || { echo "selftest: prep left the badge behind" >&2; exit 1; }
+grep -q '^> \*\*Release candidate\.\*\* The current release' "$tmp/README.md" ||
+    { echo "selftest: prep left the README's stage behind" >&2; exit 1; }
+grep -q '^## \[9.9.9-rc.1\] - ' "$tmp/CHANGELOG.md" || { echo "selftest: prep wrote no section" >&2; exit 1; }
+grep -q "^\[9.9.9-rc.1\]: .*compare/v$current\.\.\.v9.9.9-rc.1" "$tmp/CHANGELOG.md" ||
     { echo "selftest: prep wrote no compare link" >&2; exit 1; }
 # Header and its blank line, the two new links, the old link gone: five.
 [ "$(diff "$tmp/CHANGELOG.md" CHANGELOG.md | grep -c '^[<>]')" -eq 5 ] ||
