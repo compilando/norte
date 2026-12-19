@@ -5496,6 +5496,7 @@ dependencies = [
  "norte-tui",
  "norte-update",
  "norte-vfs",
+ "norte-vfs-local",
  "serde",
  "serde_json",
  "tempfile",

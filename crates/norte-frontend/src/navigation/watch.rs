@@ -1,17 +1,20 @@
-//! Watching panes' VISIBLE directories (#106, watching half): a native
-//! watcher (inotify/FSEvents/ReadDirectoryChangesW) over both panes'
-//! `file://` dirs, with a FALLBACK to mtime polling every 2s when the
-//! native one does not start or `watch()` fails — the CLAUDE.md pitfall:
-//! inotify watches are LIMITED; degrade with a notice, never fail. Events
-//! reach the run loop DEBOUNCED (trailing-edge coalesce): a burst of
-//! writes = one refresh, not a storm.
+//! Watching the panes' directories (#106): a native watcher
+//! (inotify/FSEvents/ReadDirectoryChangesW) over a SET of `file://` dirs,
+//! with a FALLBACK to mtime polling every 2s when the native one does not
+//! start or `watch()` fails — the CLAUDE.md pitfall: inotify watches are
+//! LIMITED; degrade with a notice, never fail. Events reach the consumer
+//! DEBOUNCED (trailing-edge coalesce): a burst of writes = one refresh, not
+//! a storm.
 //!
-//! v1 scope: only non-virtual local panes (an sftp/S3/archive dir has no
-//! inotify; its refresh stays manual). The consumer reacts to each event
-//! with ITS OWN refresh path — a mutation's, not a `cd`'s — which is what
-//! preserves the marks: `Ctrl+R` in the TUI, `refresh_dir` in the GUI.
-//! Both use it since item 7 of the post-alpha roadmap; the TUI debuted it
-//! and that is why the vocabulary here is its own.
+//! An event names the DIRECTORIES that changed, not pane positions: the
+//! TUI has two panes, the window any number of slots, and a layout that
+//! moves between the write and the event would make a position name the
+//! wrong pane. Each consumer maps dirs to its panes when the event lands.
+//!
+//! Only local, non-virtual dirs (an sftp/S3/archive dir has no inotify;
+//! its refresh stays manual). The consumer reacts with ITS OWN refresh path
+//! — a mutation's, not a `cd`'s — which is what preserves the marks:
+//! `Ctrl+R` in the TUI, `refresh` in `norte-ui-host` for the window.
 //!
 //! Documented limits of degraded mode: polling looks at the DIRECTORY's
 //! mtime — creating/deleting/renaming inside it is seen; writing to an
@@ -68,38 +71,71 @@ fn es_change(res: &Result<notify::Event, notify::Error>) -> bool {
     }
 }
 
-/// Which panes a CHANGE event touches (#390): a path that is a watched dir
-/// or sits directly in one. When it cannot tell — an error, an event with
-/// no path it recognizes — it says both, which is what it said before.
-fn panes_touched(
-    res: &Result<notify::Event, notify::Error>,
-    dirs: &[Option<PathBuf>; 2],
-) -> [bool; 2] {
+/// Which watched dirs a CHANGE event touches (#390): a path that is a
+/// watched dir or sits directly in one. When it cannot tell — an error, an
+/// event with no path it recognizes — it says all of them, so nothing that
+/// changed is left stale.
+fn dirs_touched(res: &Result<notify::Event, notify::Error>, dirs: &[PathBuf]) -> Vec<PathBuf> {
     let Ok(ev) = res else {
-        return [true, true];
+        return dirs.to_vec();
     };
-    let touched: [bool; 2] = std::array::from_fn(|i| {
-        dirs[i].as_ref().is_some_and(|dir| {
+    let touched: Vec<PathBuf> = dirs
+        .iter()
+        .filter(|dir| {
             ev.paths
                 .iter()
-                .any(|p| p == dir || p.parent() == Some(dir.as_path()))
+                .any(|p| p == *dir || p.parent() == Some(dir.as_path()))
         })
-    });
-    if touched == [false, false] {
-        [true, true]
+        .cloned()
+        .collect();
+    if touched.is_empty() {
+        dirs.to_vec()
     } else {
         touched
     }
 }
 
-fn either(a: [bool; 2], b: [bool; 2]) -> [bool; 2] {
-    [a[0] || b[0], a[1] || b[1]]
+/// Does this `watch()` failure mean the WATCHER is out of room, or only
+/// that this one folder cannot be watched? A folder that is gone or not
+/// ours to read is the second: degrading the whole session to polling for
+/// it, with a notice blaming inotify, would be a lie — and polling could
+/// not see inside it either.
+fn is_a_limit(e: &notify::Error) -> bool {
+    match &e.kind {
+        notify::ErrorKind::PathNotFound => false,
+        notify::ErrorKind::Io(io) => !matches!(
+            io.kind(),
+            std::io::ErrorKind::NotFound
+                | std::io::ErrorKind::PermissionDenied
+                | std::io::ErrorKind::NotADirectory
+        ),
+        _ => true,
+    }
+}
+
+/// `a` ∪ `b`, keeping `a`'s order.
+fn union(mut a: Vec<PathBuf>, b: Vec<PathBuf>) -> Vec<PathBuf> {
+    for d in b {
+        if !a.contains(&d) {
+            a.push(d);
+        }
+    }
+    a
+}
+
+/// `targets` sorted and without repeats: two panes on one dir are one
+/// watch, and the comparison in `rewatch` must not see a reorder as news.
+fn normalized(targets: &[PathBuf]) -> Vec<PathBuf> {
+    let mut v = targets.to_vec();
+    v.sort();
+    v.dedup();
+    v
 }
 
 /// Shared watcher/poller <-> [`DirWatch`] state.
 struct Shared {
-    /// Natively watched dirs (one per pane; `None` = pane not watchable).
-    dirs: Mutex<[Option<PathBuf>; 2]>,
+    /// Natively watched dirs, [`normalized`].
+    dirs: Mutex<Vec<PathBuf>>,
     /// Degraded mode: the poller polls mtimes (the native one does not
     /// cover it).
     degraded: AtomicBool,
@@ -109,15 +145,15 @@ struct Shared {
 /// drop-based cancellation: the native watcher closes and the
 /// debouncer/poller task sees its raw channel closed and returns).
 pub struct DirWatch {
-    /// Receives ONE event per burst (debounced): which panes' watched dirs
-    /// changed — the consumer refreshes those (#390).
-    pub rx: tokio::sync::mpsc::Receiver<[bool; 2]>,
+    /// Receives ONE event per burst (debounced): which watched dirs
+    /// changed — the consumer refreshes the panes showing them (#390).
+    pub rx: tokio::sync::mpsc::Receiver<Vec<PathBuf>>,
     /// Raw sender kept on PURPOSE (and used by tests): in degraded mode the
     /// watcher is `None` and without this end alive the raw channel would
     /// close, killing the POLLER too. Its drop (with the watcher's) is
     /// what closes the task — drop-based cancellation.
     #[cfg_attr(not(test), allow(dead_code))]
-    raw_tx: tokio::sync::mpsc::UnboundedSender<[bool; 2]>,
+    raw_tx: tokio::sync::mpsc::UnboundedSender<Vec<PathBuf>>,
     watcher: Option<notify::RecommendedWatcher>,
     shared: Arc<Shared>,
     /// Degradation notice pending to show (once only).
@@ -130,8 +166,8 @@ impl DirWatch {
     ///
     /// # Panics
     /// If called OUTSIDE a tokio runtime: the debouncer is a
-    /// `tokio::spawn`. In the GUI that means the session thread and not
-    /// GPUI's, which has no runtime to ask for one.
+    /// `tokio::spawn`. In the window that is the host's actor, which runs
+    /// on the runtime.
     #[must_use]
     pub fn new() -> Self {
         Self::new_with(DEBOUNCE, POLL)
@@ -141,14 +177,14 @@ impl DirWatch {
     /// short periods — the poller does real I/O and tokio's paused clock
     /// does not wait for it).
     fn new_with(debounce: std::time::Duration, poll: std::time::Duration) -> Self {
-        let (raw_tx, mut raw_rx) = tokio::sync::mpsc::unbounded_channel::<[bool; 2]>();
-        let (out_tx, rx) = tokio::sync::mpsc::channel::<[bool; 2]>(1);
+        let (raw_tx, mut raw_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<PathBuf>>();
+        let (out_tx, rx) = tokio::sync::mpsc::channel::<Vec<PathBuf>>(1);
         let shared = Arc::new(Shared {
-            dirs: Mutex::new([None, None]),
+            dirs: Mutex::new(Vec::new()),
             degraded: AtomicBool::new(false),
         });
         // Native watcher: a CHANGE event (also Err: "you may have missed
-        // events") = raw ping naming its panes; the debouncer coalesces.
+        // events") = raw ping naming its dirs; the debouncer coalesces.
         // Same criterion as `norte_config::watch`, including its filter —
         // see [`es_change`], which is what stops this from feeding back on
         // itself.
@@ -162,7 +198,7 @@ impl DirWatch {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .clone();
-                    let _ = cb_tx.send(panes_touched(&res, &dirs));
+                    let _ = cb_tx.send(dirs_touched(&res, &dirs));
                 }
             })
             .ok();
@@ -186,23 +222,28 @@ impl DirWatch {
                         // REAL trailing edge (review MAJOR-3): drain and
                         // wait for a quiet window; a storm with no pause
                         // emits anyway at the latency cap. What is drained
-                        // adds its panes.
+                        // adds its dirs.
                         let start = tokio::time::Instant::now();
                         loop {
                             while let Ok(more) = raw_rx.try_recv() {
-                                touched = either(touched, more);
+                                touched = union(touched, more);
                             }
                             tokio::time::sleep(debounce).await;
                             match raw_rx.try_recv() {
                                 Err(_) => break, // quiet window
-                                Ok(more) => touched = either(touched, more),
+                                Ok(more) => touched = union(touched, more),
                             }
                             if start.elapsed() >= max_coalesce(debounce) {
                                 while let Ok(more) = raw_rx.try_recv() {
-                                    touched = either(touched, more);
+                                    touched = union(touched, more);
                                 }
                                 break;
                             }
+                        }
+                        // A burst over dirs nobody watches any more (the
+                        // pane moved on while it settled) says nothing.
+                        if touched.is_empty() {
+                            continue;
                         }
                         if out_tx.send(touched).await.is_err() {
                             return; // consumer dead
@@ -227,9 +268,9 @@ impl DirWatch {
                         // MINOR-4: prune baselines of dirs no longer
                         // watched (without this the map grows all
                         // session).
-                        mtimes.retain(|d, _| dirs.iter().flatten().any(|w| w == d));
+                        mtimes.retain(|d, _| dirs.contains(d));
                         let mut changed: Vec<PathBuf> = Vec::new();
-                        for dir in dirs.iter().flatten() {
+                        for dir in &dirs {
                             let Ok(meta) = tokio::fs::metadata(dir).await else {
                                 continue; // dir gone: the refresh will say so
                             };
@@ -243,12 +284,7 @@ impl DirWatch {
                                 None | Some(_) => {}
                             }
                         }
-                        // By dir, not by pane: two panes on one dir both
-                        // changed, though the second lookup saw it stored.
-                        let touched: [bool; 2] = std::array::from_fn(|i| {
-                            dirs[i].as_ref().is_some_and(|d| changed.contains(d))
-                        });
-                        if touched != [false, false] && out_tx.send(touched).await.is_err() {
+                        if !changed.is_empty() && out_tx.send(changed).await.is_err() {
                             return;
                         }
                     }
@@ -264,12 +300,13 @@ impl DirWatch {
         }
     }
 
-    /// Updates the watched set to `targets`' (one per pane, `None` = not
-    /// watchable). Cheap diff: no changes, zero syscalls — callable on
-    /// every run-loop iteration. A `watch()` that fails (inotify limit)
-    /// degrades to polling with a notice, never fails.
-    pub fn rewatch(&mut self, targets: &[Option<PathBuf>; 2]) {
+    /// Updates the watched set to `targets` (order and repeats do not
+    /// matter). Cheap diff: no changes, zero syscalls — callable on every
+    /// run-loop iteration. A `watch()` that fails (inotify limit) degrades
+    /// to polling with a notice, never fails.
+    pub fn rewatch(&mut self, targets: &[PathBuf]) {
         use notify::Watcher as _;
+        let targets = normalized(targets);
         let old = {
             // A single lock scope (atomic compare+replace); poisoning is
             // impossible in practice -> into_inner.
@@ -278,20 +315,21 @@ impl DirWatch {
                 .dirs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if *d == *targets {
+            if *d == targets {
                 return;
             }
             std::mem::replace(&mut *d, targets.clone())
         };
         if let Some(w) = &mut self.watcher {
-            for dir in old.iter().flatten() {
-                if !targets.iter().flatten().any(|t| t == dir) {
+            for dir in &old {
+                if !targets.contains(dir) {
                     let _ = w.unwatch(dir);
                 }
             }
-            for dir in targets.iter().flatten() {
-                if !old.iter().flatten().any(|t| t == dir)
-                    && w.watch(dir, notify::RecursiveMode::NonRecursive).is_err()
+            for dir in &targets {
+                if !old.contains(dir)
+                    && w.watch(dir, notify::RecursiveMode::NonRecursive)
+                        .is_err_and(|e| is_a_limit(&e))
                     && !self.shared.degraded.swap(true, Ordering::Relaxed)
                 {
                     // Watch limit (inotify pitfall): degrade with a
@@ -311,7 +349,7 @@ impl DirWatch {
     /// Raw-event injector for tests (same channel as the watcher).
     #[cfg(test)]
     fn inject(&self) {
-        let _ = self.raw_tx.send([true, true]);
+        let _ = self.raw_tx.send(vec![PathBuf::from("/injected")]);
     }
 
     /// Forces degraded mode (poller tests).
@@ -335,7 +373,7 @@ mod tests {
     const FAST_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
     async fn recv_within(
-        rx: &mut tokio::sync::mpsc::Receiver<[bool; 2]>,
+        rx: &mut tokio::sync::mpsc::Receiver<Vec<PathBuf>>,
         d: std::time::Duration,
     ) -> bool {
         tokio::time::timeout(d, rx.recv()).await.is_ok()
@@ -372,7 +410,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // Polling practically off: this test looks ONLY at the watcher.
         let mut w = DirWatch::new_with(FAST_DEBOUNCE, std::time::Duration::from_hours(1));
-        w.rewatch(&[Some(dir.path().to_path_buf()), None]);
+        w.rewatch(&[dir.path().to_path_buf()]);
         // Let the native watcher register before reading.
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
@@ -393,32 +431,74 @@ mod tests {
         );
     }
 
-    /// #390: the event says WHICH pane's directory changed, so the other
-    /// pane — maybe a remote listing of 50k entries — is not relisted for
-    /// it. Both the native watcher and the degraded poller say it.
+    /// #390: the event says WHICH directory changed, so another pane —
+    /// maybe a remote listing of 50k entries — is not relisted for it. Both
+    /// the native watcher and the degraded poller say it.
     #[tokio::test]
-    async fn a_change_names_the_pane_whose_dir_changed() {
+    async fn a_change_names_the_dir_that_changed() {
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
         let mut w = DirWatch::new_with(FAST_DEBOUNCE, std::time::Duration::from_hours(1));
-        w.rewatch(&[Some(a.path().to_path_buf()), Some(b.path().to_path_buf())]);
+        w.rewatch(&[a.path().to_path_buf(), b.path().to_path_buf()]);
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         std::fs::write(b.path().join("nuevo.txt"), b"x").expect("create");
         let got = tokio::time::timeout(std::time::Duration::from_secs(2), w.rx.recv())
             .await
             .expect("a write is seen");
-        assert_eq!(got, Some([false, true]), "only the second pane changed");
+        assert_eq!(got, Some(vec![b.path().to_path_buf()]), "only b changed");
 
         let mut p = DirWatch::new_with(FAST_DEBOUNCE, FAST_POLL);
         p.watcher = None;
         p.force_degraded();
-        p.rewatch(&[Some(a.path().to_path_buf()), Some(b.path().to_path_buf())]);
+        p.rewatch(&[a.path().to_path_buf(), b.path().to_path_buf()]);
         tokio::time::sleep(FAST_POLL * 4).await;
         std::fs::write(a.path().join("nuevo"), b"x").unwrap();
         let got = tokio::time::timeout(std::time::Duration::from_secs(5), p.rx.recv())
             .await
             .expect("the poller sees it");
-        assert_eq!(got, Some([true, false]), "only the first pane changed");
+        assert_eq!(got, Some(vec![a.path().to_path_buf()]), "only a changed");
+    }
+
+    /// The window watches ANY number of slots, not two panes: a third dir
+    /// is watched like the first.
+    #[tokio::test]
+    async fn more_than_two_dirs_are_watched() {
+        let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+        let mut w = DirWatch::new_with(FAST_DEBOUNCE, std::time::Duration::from_hours(1));
+        if w.watcher.is_none() {
+            return; // no inotify here: the poller has its own test
+        }
+        let paths: Vec<PathBuf> = dirs.iter().map(|d| d.path().to_path_buf()).collect();
+        w.rewatch(&paths);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        std::fs::write(paths[2].join("nuevo"), b"x").expect("create");
+        let got = tokio::time::timeout(std::time::Duration::from_secs(2), w.rx.recv())
+            .await
+            .expect("a write is seen");
+        assert_eq!(got, Some(vec![paths[2].clone()]));
+    }
+
+    /// An event with no path it recognises names EVERY watched dir; one in
+    /// a watched dir names that dir alone.
+    #[test]
+    fn an_unrecognised_event_names_every_dir() {
+        let dirs = vec![PathBuf::from("/a"), PathBuf::from("/b")];
+        let ev =
+            |p: &str| Ok(notify::Event::new(notify::EventKind::Any).add_path(PathBuf::from(p)));
+        assert_eq!(dirs_touched(&ev("/b/x"), &dirs), vec![PathBuf::from("/b")]);
+        assert_eq!(dirs_touched(&ev("/elsewhere/x"), &dirs), dirs);
+        assert_eq!(
+            dirs_touched(&Err(notify::Error::generic("lost")), &dirs),
+            dirs
+        );
+        assert_eq!(
+            normalized(&[
+                PathBuf::from("/b"),
+                PathBuf::from("/a"),
+                PathBuf::from("/b")
+            ]),
+            dirs
+        );
     }
 
     /// A burst of raw events = ONE debounced event (trailing edge) —
@@ -449,7 +529,7 @@ mod tests {
         // from a real inotify over the tempdir).
         w.watcher = None;
         w.force_degraded();
-        w.rewatch(&[Some(dir.path().to_path_buf()), None]);
+        w.rewatch(&[dir.path().to_path_buf()]);
         // Baseline: several poll passes WITHOUT touching the dir.
         tokio::time::sleep(FAST_POLL * 4).await;
         assert!(w.rx.try_recv().is_err(), "baseline with no event");
@@ -486,15 +566,30 @@ mod tests {
     async fn rewatch_with_fewer_dirs_updates_the_set() {
         let dir = tempfile::tempdir().unwrap();
         let mut w = DirWatch::new_with(FAST_DEBOUNCE, FAST_POLL);
-        w.rewatch(&[Some(dir.path().to_path_buf()), None]);
-        w.rewatch(&[None, None]);
-        assert_eq!(
-            *w.shared
+        w.rewatch(&[dir.path().to_path_buf()]);
+        w.rewatch(&[]);
+        assert!(
+            w.shared
                 .dirs
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            [None, None]
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
         );
+    }
+
+    /// A folder that is not there is not an inotify LIMIT: watching it
+    /// fails, and that failure must not drop the whole session to polling
+    /// with a notice blaming inotify. A slot can show a folder another
+    /// program just deleted.
+    #[tokio::test]
+    async fn a_missing_dir_does_not_degrade() {
+        let mut w = DirWatch::new_with(FAST_DEBOUNCE, FAST_POLL);
+        if w.watcher.is_none() {
+            return; // degraded from the start: nothing to tell apart
+        }
+        w.rewatch(&[PathBuf::from("/no/such/norte/dir")]);
+        assert!(!w.take_degraded_notice(), "no notice");
+        assert!(!w.shared.degraded.load(Ordering::Relaxed), "still native");
     }
 
     /// Review MINOR-7: the degradation notice is one-shot.
@@ -545,7 +640,7 @@ mod tests {
         let raw = w.raw_tx.clone();
         let storm = tokio::spawn(async move {
             for _ in 0..200 {
-                let _ = raw.send([true, true]);
+                let _ = raw.send(vec![PathBuf::from("/storm")]);
                 tokio::time::sleep(std::time::Duration::from_millis(2)).await;
             }
         });
@@ -577,7 +672,7 @@ mod tests {
     async fn rewatch_es_idempotente() {
         let dir = tempfile::tempdir().unwrap();
         let mut w = DirWatch::new_with(FAST_DEBOUNCE, FAST_POLL);
-        let t = [Some(dir.path().to_path_buf()), None];
+        let t = [dir.path().to_path_buf()];
         w.rewatch(&t);
         w.rewatch(&t);
         assert_eq!(*w.shared.dirs.lock().unwrap(), t);
@@ -594,7 +689,7 @@ mod tests {
         if w.watcher.is_none() {
             return; // environment with no inotify: covered by the poller
         }
-        w.rewatch(&[Some(dir.path().to_path_buf()), None]);
+        w.rewatch(&[dir.path().to_path_buf()]);
         std::fs::write(dir.path().join("nuevo"), b"x").unwrap();
         assert!(
             recv_within(&mut w.rx, std::time::Duration::from_secs(5)).await,

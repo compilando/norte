@@ -227,6 +227,15 @@ impl State {
             self.maps_measured_before(&dir);
         }
         self.lands_on(slot, dir, res);
+        // A re-list asked for while this one flew: it may have read the
+        // folder before that change. The snapshot below carries its state.
+        if self
+            .slots
+            .get_mut(&slot)
+            .is_some_and(|h| std::mem::take(&mut h.relist.again))
+        {
+            self.refresh(slot, backend, mailbox);
+        }
         self.request_capabilities(slot, backend, mailbox);
         self.probe(slot, backend, mailbox);
         self.adornar(slot, backend, mailbox);
@@ -537,20 +546,7 @@ impl State {
         let mut changes = Vec::new();
         for (slot, hidden) in slots {
             if hidden {
-                // A slot that is not visible does not request listings —
-                // what is not seen is not fetched — but it also cannot keep
-                // believing its listing is still true: it is marked LOADING,
-                // which is what `wake_visible` picks up as soon as it
-                // comes back to the screen. Without this, a background tab
-                // over the destination directory kept showing a listing from
-                // before the copy until someone navigated by hand.
-                if let Some(h) = self.slots.get_mut(&slot) {
-                    h.state = Self::loading_toward(None, None);
-                }
-                changes.push(ViewChange::SlotState {
-                    slot_id: slot,
-                    state: Self::loading_toward(None, None),
-                });
+                changes.extend(self.stale_while_hidden(slot));
                 continue;
             }
             changes.extend(self.refresh(slot, backend, mailbox));
@@ -558,11 +554,104 @@ impl State {
         changes
     }
 
+    /// A HIDDEN slot whose folder changed. It does not request listings —
+    /// what is not seen is not fetched — but it also cannot keep believing
+    /// its listing is still true: it is marked LOADING, which is what
+    /// `wake_visible` picks up as soon as it comes back to the screen.
+    /// Without this, a background tab over the destination directory kept
+    /// showing a listing from before the copy until someone navigated by
+    /// hand. And that re-list is a refresh, so it keeps the cursor and the
+    /// marks (`Relist::keep_on_land`); one already in flight re-reads after
+    /// it.
+    fn stale_while_hidden(&mut self, slot: u32) -> Option<ViewChange> {
+        let h = self.slots.get_mut(&slot)?;
+        h.state = Self::loading_toward(None, None);
+        h.relist.keep_on_land = true;
+        if h.in_flight.is_some() {
+            h.relist.again = true;
+        }
+        Some(ViewChange::SlotState {
+            slot_id: slot,
+            state: Self::loading_toward(None, None),
+        })
+    }
+
+    /// The folders a task still running is changing: its own end re-lists
+    /// them (`refresh_affected`), once, when the last one stops — the watch
+    /// re-listing them every second meanwhile is the storm that throttle
+    /// exists to prevent.
+    fn being_changed_by_a_task(&self, dir: &VPath) -> bool {
+        self.tasks
+            .values()
+            .any(|t| !Self::terminal(t.vista.state) && t.affected.contains(dir))
+    }
+
+    /// The local folders the listing slots show, for the folder watch
+    /// (#106) — and where one is GOING: the folder a navigation is entering
+    /// is watched from the request on, or a file landing between the
+    /// daemon's read and the landing would be missed.
+    ///
+    /// Hidden slots too: a change under a background tab marks it loading,
+    /// and `wake_visible` re-lists it when it comes back. (On Windows each
+    /// watch holds a directory handle, which keeps that folder's parents
+    /// from being renamed by other programs; the price of a background tab
+    /// that tells the truth.) A results tab shows no folder, and a remote
+    /// one has no inotify.
+    pub(super) fn watch_targets(&self) -> Vec<std::path::PathBuf> {
+        self.slots
+            .values()
+            .filter(|h| !h.pane.is_results())
+            .flat_map(|h| std::iter::once(h.pane.dir()).chain(h.dir_requested.as_ref()))
+            .filter_map(|d| norte_vfs::native::vpath_to_native(d).ok())
+            .collect()
+    }
+
+    /// Folders that changed on disk (#106): every slot showing one is
+    /// re-listed by [`Self::refresh`], which keeps the cursor and the marks
+    /// by path — a change nobody here made must not take them. A hidden
+    /// slot is marked loading instead, as `refresh_affected` does. A folder
+    /// a task of ours is still changing waits for that task's end.
+    pub(super) fn dirs_changed(
+        &mut self,
+        dirs: &[std::path::PathBuf],
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> Vec<BridgeEnvelope<UiUpdate>> {
+        let slots: Vec<(u32, bool)> = self
+            .slots
+            .iter()
+            .filter(|(_, h)| {
+                // Where it is going if something is in flight, else what it
+                // shows: both are "this pane's folder" (`refresh_affected`).
+                let dir = h.dir_requested.as_ref().unwrap_or_else(|| h.pane.dir());
+                !h.pane.is_results()
+                    && !self.being_changed_by_a_task(dir)
+                    && norte_vfs::native::vpath_to_native(dir).is_ok_and(|d| dirs.contains(&d))
+            })
+            .map(|(id, _)| (*id, self.hidden(*id)))
+            .collect();
+        let mut changes = Vec::new();
+        for (slot, hidden) in slots {
+            if hidden {
+                changes.extend(self.stale_while_hidden(slot));
+                continue;
+            }
+            changes.extend(self.refresh(slot, backend, mailbox));
+        }
+        if changes.is_empty() {
+            Vec::new()
+        } else {
+            vec![self.parche(changes)]
+        }
+    }
+
     /// Requests one SLOT's listing again, in its SAME directory.
     ///
     /// Not a navigation: it touches neither the trail nor the focus. What it
-    /// does do is keep what the reader had set, and both things are by
-    /// IDENTITY and not by index:
+    /// does do is keep what the reader has set, by IDENTITY and not by
+    /// index, and as it is when the listing LANDS (`Relist`, read in
+    /// `lands_on`) — not when it was asked for, or what the reader did in
+    /// between would be undone:
     ///
     /// - the CURSOR is anchored with `set_pending_focus`, i.e. by path. Per-
     ///   directory memory stores an index, and an index does not survive the
@@ -573,13 +662,12 @@ impl State {
     ///   clears them, which is correct for a `cd`). What the operation took
     ///   away is not marked again and nothing is invented.
     ///
-    /// With something IN FLIGHT it does nothing. It would reserve a new
-    /// token, so that navigation's answer would arrive with an old one and
-    /// get dropped: the pane would stay in the directory the reader had just
-    /// left, saying nothing. Losing a refresh is a slightly stale screen;
-    /// losing a navigation is the application moving on its own. And there
-    /// is nothing to lose: the listing about to land is newer than the
-    /// mutation, or it is going somewhere else.
+    /// With something IN FLIGHT it does not request: a new token would make
+    /// a navigation's answer arrive with an old one and get dropped, and the
+    /// pane would stay in the directory the reader had just left. But it is
+    /// not dropped either (`Relist::again`): what is in flight may have read
+    /// the folder before the change that asked for this one — the folder
+    /// watch makes that common — so it re-reads once that lands.
     pub(super) fn refresh(
         &mut self,
         slot: u32,
@@ -594,21 +682,14 @@ impl State {
         // A results tab has no directory to re-list: its `dir()` is the
         // search's root, and listing it would turn the tab into that folder.
         // `pane.refresh` re-runs its search instead (`rerun_visible_results`).
-        if target_slot.in_flight.is_some() || target_slot.pane.is_results() {
+        if target_slot.pane.is_results() {
             return Vec::new();
         }
-        if let Some(sel) = target_slot.pane.selected().map(|e| e.path.clone()) {
-            target_slot.pane.set_pending_focus(sel);
+        if target_slot.in_flight.is_some() {
+            target_slot.relist.again = true;
+            return Vec::new();
         }
-        target_slot.pane.remember_cursor();
-        // `marked_paths` falls back to the cursor when there are no marks,
-        // and restoring THAT would turn a refresh into a mark the reader
-        // never made.
-        target_slot.marks_to_restore = if target_slot.pane.marks_len() > 0 {
-            target_slot.pane.marked_paths()
-        } else {
-            Vec::new()
-        };
+        target_slot.relist.keep_on_land = true;
         let dir = target_slot.pane.dir().clone();
         target_slot.state = Self::loading_toward(None, None);
         target_slot.in_flight = Some(token);

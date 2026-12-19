@@ -354,7 +354,8 @@ pub async fn run(
     loop {
         // A user command a key, the box or a confirmation queued (ADR 0177).
         crate::user_cmd::start_pending(app, &mut work);
-        dir_watch.rewatch(&watch_targets(app));
+        let [a, b] = watch_targets(app);
+        dir_watch.rewatch(&a.into_iter().chain(b).collect::<Vec<_>>());
         if dir_watch.take_degraded_notice() {
             app.message = Some(t("status-watch-degraded"));
         }
@@ -792,7 +793,11 @@ pub async fn run(
                 // and Esc would change meaning — the precondition leaves the
                 // event QUEUED (capacity-1 channel) and fires once the
                 // overlay closes.
-                if let Some(which) = ev {
+                if let Some(changed) = ev {
+                    // Which panes show a changed dir NOW: a dir, not a
+                    // position, crossed the debounce.
+                    let which = watch_targets(app)
+                        .map(|t| t.is_some_and(|d| changed.contains(&d)));
                     // The disk map learns of it through `after_panes_refresh`
                     // below (`listings_refreshed`): only if the change is in
                     // the directory it measured, and without restarting a

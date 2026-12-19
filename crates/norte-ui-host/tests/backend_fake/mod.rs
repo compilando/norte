@@ -116,6 +116,12 @@ pub struct Fake {
     /// this knob exists to test lives. A `sleep` would work by coincidence;
     /// this does not depend on the clock.
     pub gate_drain: Option<Arc<Gate>>,
+    /// Holds the NEXT listing's first page until the test opens the gate:
+    /// taken by the first `list` after it is set, so the startup listing
+    /// (set before the host starts) or a later one can be held on purpose.
+    /// It is what puts a refresh IN FLIGHT while keys arrive, without
+    /// betting on the clock.
+    pub hold_next_list: std::sync::Mutex<Option<Arc<Gate>>>,
     /// The session the daemon returns, and whether this window owns it.
     pub session: std::sync::Mutex<(norte_proto::methods::Session, bool)>,
     /// The LAST thing written, to check what the host saves.
@@ -2293,11 +2299,15 @@ impl HostBackend for Fake {
         let delay = self.delay_ms;
         let skipped = self.skipped;
         let gate = self.gate_drain.clone();
+        let hold = self.hold_next_list.lock().expect("hold").take();
         let served = Arc::clone(&self.served);
         let pulse = Arc::clone(&self.pulse);
         Box::pin(async move {
             if delay > 0 {
                 tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            }
+            if let Some(h) = hold {
+                h.wait().await;
             }
             served.fetch_add(1, Ordering::SeqCst);
             pulse.notify_waiters();

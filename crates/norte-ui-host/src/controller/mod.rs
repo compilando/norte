@@ -715,6 +715,9 @@ enum Message {
     /// focus moved to the neighboring pane while it was in flight, landing
     /// "on the active one" would put a directory on the wrong screen.
     Listing(Box<ResponseListing>),
+    /// Local folders that changed on disk (#106), debounced. Never sent
+    /// through the mailbox: the actor's own watch produces it.
+    DirsChanged(Vec<std::path::PathBuf>),
     /// A scheme's attribute catalog, already resolved.
     Catalog(Box<(String, norte_proto::AttrCatalog)>),
     /// An agent op awaits a human decision.
@@ -1326,6 +1329,11 @@ impl UiHost {
         // depends on whether a human typed the directory.
         let typed_dir = state.dir_requested.is_some();
         state.pin_dir_requested();
+        // #106: the folders are watched BEFORE they are first read, so a
+        // file landing between the daemon's read and the actor's first turn
+        // is seen. The actor keeps the watch from here on.
+        let mut dir_watch = norte_frontend::watch::DirWatch::new();
+        dir_watch.rewatch(&state.watch_targets());
         // The first listing is requested BEFORE publishing anything:
         // snapshot 0 describes a screen that already exists, not a promise.
         state.list_initial(&backend, &tx2).await;
@@ -1393,7 +1401,7 @@ impl UiHost {
             instance,
         };
         state.desktop.native = Some(native);
-        tokio::spawn(actor(rx, state, backend, updates, tx2));
+        tokio::spawn(actor(rx, state, backend, updates, tx2, dir_watch));
         Ok((host, first_one))
     }
 
@@ -1507,9 +1515,37 @@ async fn actor(
     backend: Arc<dyn HostBackend>,
     updates: broadcast::Sender<BridgeEnvelope<UiUpdate>>,
     mailbox: mpsc::Sender<Message>,
+    // #106: the folders the slots show, kept by the actor because it is the
+    // one that knows which slot shows what. Dropped with the actor, which
+    // stops it (rule 3). Rule 2's exemption, the same the TUI's loop has:
+    // `watch()`/`unwatch()` block briefly on notify's own thread (inotify)
+    // or restart a stream (FSEvents), but only when the watched SET
+    // changes — a `cd`, a layout — never per key. `block_in_place` would
+    // panic on the tests' current-thread runtime.
+    mut dir_watch: norte_frontend::watch::DirWatch,
 ) {
-    while let Some(msg) = rx.recv().await {
+    loop {
+        // What is watched follows what the slots show: a `cd`, a layout or
+        // a closed tab all change it. Same set, zero syscalls.
+        dir_watch.rewatch(&state.watch_targets());
+        if dir_watch.take_degraded_notice() {
+            for u in state.say("status-watch-degraded") {
+                let _ = updates.send(u);
+            }
+        }
+        let msg = tokio::select! {
+            m = rx.recv() => match m {
+                Some(m) => m,
+                None => break,
+            },
+            Some(dirs) = dir_watch.rx.recv() => Message::DirsChanged(dirs),
+        };
         match msg {
+            Message::DirsChanged(dirs) => {
+                for u in state.dirs_changed(&dirs, &backend, &mailbox) {
+                    let _ = updates.send(u);
+                }
+            }
             Message::Action(action, answers) => {
                 let active_before = state.slot().pane.dir().clone();
                 let (ack, mut outputs) = state.apply(&action, &backend, &mailbox);
@@ -2085,6 +2121,22 @@ fn new_instance() -> String {
     format!("host-{}-{now}", std::process::id())
 }
 
+/// What a re-list of a slot's folder still owes it (#106). The folder watch
+/// re-lists whenever another program writes, so these two are what keep
+/// that from undoing the reader's work or dropping a change.
+#[derive(Debug, Default, Clone, Copy)]
+struct Relist {
+    /// The listing in flight re-reads the folder the slot already shows
+    /// (`refresh`): on landing, the cursor and marks are kept as they are
+    /// THEN, by path — not as they were when it was requested, which would
+    /// undo whatever the reader did while it flew.
+    keep_on_land: bool,
+    /// A re-list was asked for while another listing was in flight. That
+    /// one may have read the folder before the change that asked, so the
+    /// folder is read once more when it lands.
+    again: bool,
+}
+
 /// A listing open in a slot.
 ///
 /// The listing's state does NOT belong to this crate: it is
@@ -2159,6 +2211,8 @@ struct Slot {
     /// belong to another directory and a mark means nothing. Consumed on
     /// landing.
     marks_to_restore: Vec<VPath>,
+    /// What a re-list of this slot's folder still owes it (#106).
+    relist: Relist,
     /// The row the SESSION left under the cursor, until its listing arrives.
     ///
     /// Waits for the same reason as the marks: over an empty pane, putting
@@ -3358,6 +3412,7 @@ impl Slot {
             in_flight: None,
             dir_requested: None,
             marks_to_restore: Vec::new(),
+            relist: Relist::default(),
             cursor_to_restore: None,
             rows_to_publish: false,
             draining: None,
@@ -3942,6 +3997,9 @@ impl State {
         }
         target_slot.in_flight = None;
         target_slot.dir_requested = None;
+        // A re-read of the folder on screen keeps what the reader has NOW.
+        let keep =
+            std::mem::take(&mut target_slot.relist.keep_on_land) && target_slot.pane.dir() == &dir;
         // The listing is a DIFFERENT one: what was probed before says nothing
         // about these entries, which are born lazy all over again. Without
         // this clearing, returning to an already-visited directory left the
@@ -3966,11 +4024,24 @@ impl State {
                 if let Some(spec) = orden {
                     target_slot.pane.set_sort(spec);
                 }
+                // A refresh keeps the cursor and the marks by IDENTITY, read
+                // here and not when it was requested: what the reader moved
+                // or (un)marked while it flew stays. `marked_paths` falls
+                // back to the cursor with no marks, and restoring THAT would
+                // invent a mark.
+                let mut marks = std::mem::take(&mut target_slot.marks_to_restore);
+                if keep {
+                    if let Some(sel) = target_slot.pane.selected().map(|e| e.path.clone()) {
+                        target_slot.pane.set_pending_focus(sel);
+                    }
+                    target_slot.pane.remember_cursor();
+                    if target_slot.pane.marks_len() > 0 {
+                        marks = target_slot.pane.marked_paths();
+                    }
+                }
                 target_slot.pane.set_listing(dir, entries);
-                // A refresh keeps the selection; a `cd` has none to keep and
-                // arrives with an empty list. What the operation took away is
-                // not marked again.
-                let marks = std::mem::take(&mut target_slot.marks_to_restore);
+                // A `cd` has nothing to keep and arrives with an empty list.
+                // What the operation took away is not marked again.
                 target_slot.pane.restore_marks(&marks);
                 // And the cursor the session left, also AFTER `set_listing`:
                 // before that there are no rows and row 12 would be row 0.
@@ -3984,7 +4055,11 @@ impl State {
                 // saying entries are missing from a directory where they were
                 // missing from a different one.
                 target_slot.pane.set_skipped(skipped);
-                target_slot.first_visible = 0;
+                // The same folder re-read keeps the rows the reader is
+                // looking at; another folder starts at the top.
+                if !keep {
+                    target_slot.first_visible = 0;
+                }
                 target_slot.state = SlotState::Ready;
             }
             Err(e) => {
