@@ -17,7 +17,7 @@ xorriso -as mkisofs -quiet -J -r -V NORTEBOOT -o "$iso" \
   "$ROOT/scripts/platform/windows/check.ps1"
 setfacl -m "u:${NORTE_LIBVIRT_QEMU_USER:-libvirt-qemu}:r" "$iso"
 
-if virsh --connect qemu:///system dumpxml "$name" | grep -q "source file='$iso'"; then
+if grep -q "source file='$iso'" <<< "$(virsh --connect qemu:///system dumpxml "$name")"; then
   echo "bootstrap ISO already attached: $iso"
   exit 0
 fi
