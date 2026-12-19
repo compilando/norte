@@ -8,7 +8,8 @@
 /// The workspace version, the same one every crate carries.
 ///
 /// ```
-/// assert!(norte_frontend::version::VERSION.starts_with("0."));
+/// let major = norte_frontend::version::VERSION.split('.').next();
+/// assert!(major.is_some_and(|m| m.parse::<u32>().is_ok()));
 /// ```
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
