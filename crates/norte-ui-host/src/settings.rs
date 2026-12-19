@@ -115,6 +115,8 @@ pub(crate) enum Activation {
         /// row in a list that moves.
         id: &'static str,
     },
+    /// An AI row (ADR 0194): what the shared model says it does.
+    Ai(Box<norte_frontend::ai_settings::AiEffect>),
 }
 
 /// The open settings: the shared editor plus the locations.
@@ -138,6 +140,14 @@ pub(crate) struct Settings {
     host_paths: HostPaths,
     /// Which row the cursor is on, over the FLAT list.
     cursor: usize,
+    /// Settings → AI as `ai.status` last reported it; `None` until it
+    /// answers, and for good from a daemon that does not serve it. Its rows
+    /// sit between the catalog's and the locations.
+    pub(crate) ai: Option<norte_frontend::ai_settings::AiSection>,
+    /// What the last save asks of the reader, as a Fluent key.
+    pub(crate) ai_notice: Option<&'static str>,
+    /// The provider dialog, when open.
+    pub(crate) ai_dialog: Option<crate::settings_ai::AiDialogState>,
 }
 
 impl Settings {
@@ -157,6 +167,9 @@ impl Settings {
             paths: paths_of(paths, lang),
             host_paths: paths.clone(),
             cursor: 0,
+            ai: None,
+            ai_notice: None,
+            ai_dialog: None,
         }
     }
 
@@ -176,7 +189,23 @@ impl Settings {
     /// through, plus the locations, which are not filtered (they are
     /// diagnostics, not settings).
     fn total(&self) -> usize {
-        self.state.shown() + self.paths.len()
+        self.state.shown() + self.ai_len() + self.paths.len()
+    }
+
+    /// How many AI rows are listed. A search hides them all: they are not
+    /// catalog entries the query can match, and a section that ignored the
+    /// box would read as "matches everything".
+    fn ai_len(&self) -> usize {
+        match &self.ai {
+            Some(s) if self.state.query_display().is_empty() => s.rows().len(),
+            _ => 0,
+        }
+    }
+
+    /// The cursor's position among the AI rows, if it is on one.
+    fn ai_row(&self) -> Option<usize> {
+        let at = self.cursor.checked_sub(self.state.shown())?;
+        (at < self.ai_len()).then_some(at)
     }
 
     /// Flat row `row` as a position among the editor's VISIBLE ones, or
@@ -218,6 +247,12 @@ impl Settings {
             // The locations go behind everything and the editor does not
             // carry them.
             if !self.paths.is_empty() {
+                self.cursor = self.state.shown() + self.ai_len();
+            }
+            return;
+        }
+        if section == Section::Ai {
+            if self.ai_len() > 0 {
                 self.cursor = self.state.shown();
             }
             return;
@@ -283,6 +318,9 @@ impl Settings {
     /// The theme and preset lists arrive from outside and LIVE, as in the
     /// terminal: the effective theme may have changed hot.
     pub(crate) fn activate(&mut self, themes: &[String], presets: &[&str]) -> Activation {
+        if let (Some(at), Some(section)) = (self.ai_row(), self.ai.as_ref()) {
+            return Activation::Ai(Box::new(section.activate(at)));
+        }
         // From FLAT row to VISIBLE row: with the search box set, the
         // screen's third row is not the catalog's third.
         let Some(row) = self.visible_row(self.cursor) else {
@@ -443,6 +481,16 @@ impl Settings {
                 rows,
             });
         }
+        let ai_title = || clamp_display(norte_i18n::t_in(lang, Section::Ai.label_key()));
+        if let Some(ai) = &self.ai
+            && self.ai_len() > 0
+        {
+            sections.push(SettingsSectionView::Ai {
+                title: ai_title(),
+                notice: self.ai_notice.map(|k| norte_i18n::t_in(lang, k)),
+                rows: crate::settings_ai::rows_view(ai, lang),
+            });
+        }
         if !self.paths.is_empty() {
             sections.push(SettingsSectionView::Paths {
                 title: clamp_display(norte_i18n::t_in(lang, "settings-section-paths")),
@@ -451,13 +499,20 @@ impl Settings {
         }
         let mut index: Vec<SectionIndexView> = sections_list
             .iter()
-            .filter(|v| v.section != Section::Paths && v.total > 0)
+            .filter(|v| v.section != Section::Paths && v.section != Section::Ai && v.total > 0)
             .map(|v| SectionIndexView {
                 key: v.section.stable_key().to_owned(),
                 title: clamp_display(norte_i18n::t_in(lang, v.section.label_key())),
                 visible: v.visible as u64,
             })
             .collect();
+        if self.ai.is_some() {
+            index.push(SectionIndexView {
+                key: Section::Ai.stable_key().to_owned(),
+                title: ai_title(),
+                visible: self.ai_len() as u64,
+            });
+        }
         if !self.paths.is_empty() {
             index.push(SectionIndexView {
                 key: Section::Paths.stable_key().to_owned(),
@@ -477,6 +532,7 @@ impl Settings {
             query: clamp_display(self.state.query_display()),
             shown: self.state.shown() as u64,
             total: self.state.total() as u64,
+            ai_dialog: self.ai_dialog.as_ref().map(|d| d.view(lang)),
         }
     }
 }

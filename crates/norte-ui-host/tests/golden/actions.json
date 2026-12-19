@@ -14,6 +14,19 @@
     "generation": 4,
     "row": 1
   },
+  "ai_dialog": {
+    "action": "ai_dialog",
+    "form": {
+      "base_url": "http://127.0.0.1:11434",
+      "key": "",
+      "model": "llama3",
+      "name": "local"
+    },
+    "op": {
+      "index": 1,
+      "kind": "pick_model"
+    }
+  },
   "ai_rename_decide": {
     "action": "ai_rename_decide",
     "approve": true

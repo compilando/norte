@@ -15,6 +15,32 @@ use futures::future::BoxFuture;
 use norte_proto::{DeleteMode, Entry, EntryKind, Error, VPath};
 use norte_ui_host::backend::{HostBackend, HostTask};
 
+/// What Settings → AI asks of the daemon, recorded.
+#[derive(Default)]
+pub struct AiFake {
+    /// `ai.status`'s answer; `None` = `Unsupported`.
+    pub status: std::sync::Mutex<Option<norte_proto::methods::AiStatusResult>>,
+    /// The calls, in order: `ai_secret_set`, `ai_reload`… `ai_reload`
+    /// records `ai_reload+config` when `config` already holds a provider
+    /// table, which is how "written before reloading" is seen.
+    pub calls: std::sync::Mutex<Vec<String>>,
+    /// Where the window writes `norte.toml`, to look at on reload.
+    pub config: std::sync::Mutex<Option<std::path::PathBuf>>,
+    /// Holds `ai.provider_test` until opened.
+    pub gate_test: Option<Arc<Gate>>,
+    /// Set when the held test's future is dropped.
+    pub test_dropped: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Flips its flag when dropped: a future that holds it was abandoned.
+struct DropFlag(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 /// A one-way latch: it opens once and stays open.
 ///
 /// `notify_waiters` only wakes whoever is ALREADY waiting, so the flag is
@@ -520,6 +546,8 @@ pub struct Fake {
     pub ai_turn: Option<norte_proto::methods::AiChatTurn>,
     /// Holds `ai.chat`'s answer until opened: "still thinking" as a fact.
     pub gate_chat: Option<Arc<Gate>>,
+    /// Settings → AI (ADR 0194).
+    pub ai: AiFake,
     /// What a `stat` finds on something this fake CREATED (#303).
     ///
     /// `EntryKind::File` — the default — is normal life: the file the daemon
@@ -1425,6 +1453,82 @@ impl HostBackend for Fake {
             }
             turn.ok_or(Error::Unsupported)
         })
+    }
+
+    fn ai_status(&self) -> BoxFuture<'static, Result<norte_proto::methods::AiStatusResult, Error>> {
+        self.ai
+            .calls
+            .lock()
+            .expect("lock")
+            .push("ai_status".to_owned());
+        let s = self.ai.status.lock().expect("lock").clone();
+        Box::pin(async move { s.ok_or(Error::Unsupported) })
+    }
+
+    fn ai_provider_test(
+        &self,
+        _spec: norte_proto::methods::AiProviderSpec,
+        key: Option<String>,
+    ) -> BoxFuture<'static, Result<norte_proto::methods::AiProviderTestResult, Error>> {
+        self.ai.calls.lock().expect("lock").push(format!(
+            "ai_provider_test{}",
+            if key.is_some() { "+key" } else { "" }
+        ));
+        let gate = self.ai.gate_test.clone();
+        let flag = DropFlag(Arc::clone(&self.ai.test_dropped));
+        Box::pin(async move {
+            let _flag = flag;
+            if let Some(g) = gate {
+                g.wait().await;
+            }
+            Ok(norte_proto::methods::AiProviderTestResult::Ok {
+                models: vec![norte_proto::methods::AiModel {
+                    id: "m-1".to_owned(),
+                }],
+                reads_documents: true,
+                reads_images: false,
+                is_local: false,
+            })
+        })
+    }
+
+    fn ai_secret_set(
+        &self,
+        name: String,
+        _key: String,
+    ) -> BoxFuture<'static, Result<norte_proto::methods::AiKeyOrigin, Error>> {
+        self.ai
+            .calls
+            .lock()
+            .expect("lock")
+            .push(format!("ai_secret_set:{name}"));
+        Box::pin(async { Ok(norte_proto::methods::AiKeyOrigin::Keyring) })
+    }
+
+    fn ai_secret_forget(&self, name: String) -> BoxFuture<'static, Result<bool, Error>> {
+        self.ai
+            .calls
+            .lock()
+            .expect("lock")
+            .push(format!("ai_secret_forget:{name}"));
+        Box::pin(async { Ok(true) })
+    }
+
+    fn ai_reload(&self) -> BoxFuture<'static, Result<Vec<String>, Error>> {
+        let written = self
+            .ai
+            .config
+            .lock()
+            .expect("lock")
+            .as_ref()
+            .and_then(|d| std::fs::read_to_string(d.join("norte.toml")).ok())
+            .is_some_and(|t| t.contains("[ai.providers."));
+        self.ai.calls.lock().expect("lock").push(if written {
+            "ai_reload+config".to_owned()
+        } else {
+            "ai_reload".to_owned()
+        });
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn journal_list(

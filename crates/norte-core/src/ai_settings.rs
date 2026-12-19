@@ -22,6 +22,17 @@ use crate::ai::AiProviderConfig;
 /// How long `ai.provider_test` waits for a provider to list its models.
 pub const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Where AI keys resolve and are stored: the directory `[ai]` was equipped
+/// from, else `fallback()` (the daemon's or the process's config root).
+pub(crate) fn config_dir_for(
+    engine: &Engine,
+    fallback: impl FnOnce() -> std::path::PathBuf,
+) -> std::path::PathBuf {
+    engine
+        .ai_source()
+        .map_or_else(fallback, |s| s.config_dir().to_path_buf())
+}
+
 /// The keyring account (and `secrets.age` entry) of provider `name`.
 fn account(name: &str) -> String {
     format!("ai:{name}")

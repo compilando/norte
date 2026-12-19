@@ -70,7 +70,8 @@ async fn settings_show_the_shared_registry_with_its_value() {
         .iter()
         .filter_map(|s| match s {
             norte_ui_host::dto::SettingsSectionView::Settings { rows, .. } => Some(rows),
-            norte_ui_host::dto::SettingsSectionView::Paths { .. } => None,
+            norte_ui_host::dto::SettingsSectionView::Paths { .. }
+            | norte_ui_host::dto::SettingsSectionView::Ai { .. } => None,
         })
         .flatten()
         .collect();
@@ -160,7 +161,8 @@ async fn paths_are_said_and_whats_missing_is_marked() {
         .iter()
         .find_map(|s| match s {
             norte_ui_host::dto::SettingsSectionView::Paths { rows, .. } => Some(rows),
-            norte_ui_host::dto::SettingsSectionView::Settings { .. } => None,
+            norte_ui_host::dto::SettingsSectionView::Settings { .. }
+            | norte_ui_host::dto::SettingsSectionView::Ai { .. } => None,
         })
         .expect("there is a paths section");
     assert_eq!(paths.len(), 3, "two layers and the socket");
@@ -199,7 +201,8 @@ async fn a_hostile_path_arrives_masked_and_marked() {
         .iter()
         .find_map(|s| match s {
             norte_ui_host::dto::SettingsSectionView::Paths { rows, .. } => Some(rows),
-            norte_ui_host::dto::SettingsSectionView::Settings { .. } => None,
+            norte_ui_host::dto::SettingsSectionView::Settings { .. }
+            | norte_ui_host::dto::SettingsSectionView::Ai { .. } => None,
         })
         .expect("there is a paths section");
     assert!(
@@ -235,6 +238,7 @@ async fn the_cursor_stays_in_bounds_and_enter_says_so() {
         .map(|s| match s {
             norte_ui_host::dto::SettingsSectionView::Settings { rows, .. } => rows.len(),
             norte_ui_host::dto::SettingsSectionView::Paths { rows, .. } => rows.len(),
+            norte_ui_host::dto::SettingsSectionView::Ai { rows, .. } => rows.len(),
         })
         .sum();
     assert_eq!(

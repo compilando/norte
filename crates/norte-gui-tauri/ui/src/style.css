@@ -3892,6 +3892,242 @@ kbd.help-action-chord {
   unicode-bidi: isolate;
 }
 
+/* --- Settings → AI (ADR 0194) -------------------------------------------- */
+
+/* The question after a first save, beside the section's title. */
+.ai-notice {
+  color: var(--info-fg, var(--fg));
+  font-size: 0.75em;
+  font-weight: normal;
+}
+
+/* A role or the output cap: the value IS the button that cycles it. */
+.ai-cycle,
+.ai-add-button {
+  height: 28px;
+  padding: 0 10px;
+  color: var(--fg);
+  font: inherit;
+  background: var(--widget-bg, var(--panel-bg));
+  border: 1px solid var(--input-border, var(--border));
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.ai-cycle:hover,
+.ai-add-button:hover {
+  border-color: var(--border-focus);
+}
+
+.ai-add-button {
+  color: var(--button-fg, var(--fg));
+  background: var(--button-bg, var(--widget-bg));
+  border-color: transparent;
+}
+
+.ai-detail {
+  color: var(--muted, var(--fg));
+  unicode-bidi: isolate;
+}
+
+.ai-badge {
+  padding: 0 6px;
+  color: var(--badge-fg, var(--fg));
+  font-size: 0.8em;
+  white-space: nowrap;
+  background: var(--badge-bg, var(--widget-bg));
+  border-radius: 999px;
+}
+
+/* Where the key lives. One that cannot be used says so in words; the color
+   only repeats it. */
+.ai-key {
+  color: var(--muted, var(--fg));
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
+.ai-key[data-ok="false"] {
+  color: var(--warning-fg, var(--hostile-fg));
+}
+
+/* The provider dialog, over the settings list. */
+.ai-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 35%);
+}
+
+.settings {
+  position: relative;
+}
+
+.ai-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(520px, 92%);
+  max-height: 90%;
+  padding: 20px 24px;
+  overflow: auto;
+  color: var(--fg);
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px var(--widget-shadow, rgb(0 0 0 / 40%));
+}
+
+.ai-dialog[data-busy="true"] {
+  cursor: progress;
+}
+
+.ai-title {
+  margin: 0;
+  font-size: 1.1em;
+  font-weight: 600;
+}
+
+.ai-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-preset,
+.ai-tri,
+.ai-model {
+  height: 28px;
+  padding: 0 12px;
+  color: var(--fg);
+  font: inherit;
+  background: var(--widget-bg, var(--panel-bg));
+  border: 1px solid var(--input-border, var(--border));
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ai-preset[aria-checked="true"],
+.ai-model[aria-pressed="true"] {
+  color: var(--selection-fg, var(--fg));
+  background: var(--selection-bg, var(--panel-focus-bg));
+  border-color: var(--border-focus);
+}
+
+.ai-fields {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 14px;
+  align-items: center;
+}
+
+/* A label is two grid cells: its text and its control. */
+.ai-label {
+  display: contents;
+}
+
+.ai-label > span {
+  color: var(--muted, var(--fg));
+}
+
+.ai-label > .ai-tri {
+  justify-self: start;
+}
+
+.ai-input {
+  height: 30px;
+  padding: 0 10px;
+  color: var(--fg);
+  font: inherit;
+  background-color: var(--input-bg, var(--bg));
+  border: 1px solid var(--input-border, var(--border));
+  border-radius: 5px;
+  appearance: none;
+}
+
+.ai-input:focus-visible,
+.ai-dialog button:focus-visible {
+  outline: 1px solid var(--focus-border, var(--border-focus));
+  outline-offset: 1px;
+}
+
+.ai-input:disabled {
+  opacity: 0.6;
+}
+
+.ai-test-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.ai-test-message {
+  color: var(--muted, var(--fg));
+}
+
+.ai-test-message[data-state="passed"] {
+  color: var(--info-fg, var(--fg));
+}
+
+.ai-test-message[data-state="failed"],
+.ai-error {
+  color: var(--error-fg, var(--hostile-fg));
+}
+
+.ai-error {
+  margin: 0;
+}
+
+.ai-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-foot {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.ai-spacer {
+  flex: 1;
+}
+
+.ai-test,
+.ai-cancel,
+.ai-save,
+.ai-remove {
+  height: 30px;
+  padding: 0 14px;
+  color: var(--fg);
+  font: inherit;
+  background: var(--widget-bg, var(--panel-bg));
+  border: 1px solid var(--input-border, var(--border));
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.ai-save {
+  color: var(--button-fg, var(--fg));
+  background: var(--button-bg, var(--widget-bg));
+  border-color: transparent;
+}
+
+/* Removing forgets the key: the second press is the one that does it, and
+   it looks like it. */
+.ai-remove[data-confirm="true"] {
+  color: var(--error-fg, var(--hostile-fg));
+  border-color: currentcolor;
+}
+
+.ai-dialog button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
 /* In a section header the pill is a note beside the title, not a second
    title: the header's 1.2em made it as loud as the section's name. */
 .settings-group .settings-badge {

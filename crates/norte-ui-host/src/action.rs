@@ -580,6 +580,17 @@ pub enum UiAction {
         /// The value, as text. A boolean travels as `true`/`false`.
         value: String,
     },
+    /// Something done in the AI provider dialog (ADR 0194).
+    ///
+    /// The fields travel WHOLE with every step, not keystroke by keystroke:
+    /// the inputs are the renderer's until a button is pressed, and a key
+    /// typed in a password field crosses once, on Test or Save.
+    AiDialog {
+        /// What was pressed.
+        op: AiDialogOp,
+        /// The fields as they are on screen.
+        form: AiDialogForm,
+    },
     /// Brings this slot's tab to the front (a click).
     SelectTab {
         /// The slot inside the chosen tab.
@@ -1230,6 +1241,67 @@ pub enum UiAction {
     /// [`crate::dto::NativeEffect::CloseWindow`]. The host process does not
     /// decide this: it is configuration.
     RequestQuit,
+}
+
+/// What was pressed in the AI provider dialog ([`UiAction::AiDialog`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum AiDialogOp {
+    /// A preset chosen, by its stable key (`anthropic`, `openai`…).
+    Preset {
+        /// The preset's key.
+        preset: String,
+    },
+    /// "Reads PDF" cycled: the kind decides → yes → no.
+    Documents,
+    /// "Reads images" cycled, the same way.
+    Vision,
+    /// Reach the provider and list its models.
+    Test,
+    /// A model from the test's list, by position in that list.
+    PickModel {
+        /// Its position.
+        index: u32,
+    },
+    /// Store the key, write the table, reload.
+    Save,
+    /// Remove the provider being edited: the first press asks, the second
+    /// removes it and forgets its key.
+    Remove,
+    /// Close the dialog; a test on its way is withdrawn.
+    Cancel,
+}
+
+/// The dialog's fields as they are on screen.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AiDialogForm {
+    /// The provider's name.
+    pub name: String,
+    /// Its endpoint.
+    pub base_url: String,
+    /// Its model.
+    pub model: String,
+    /// The key typed; empty = keep the stored one.
+    pub key: String,
+}
+
+impl std::fmt::Debug for AiDialogForm {
+    /// The key never reaches a log, whoever prints the action.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiDialogForm")
+            .field("name", &self.name)
+            .field("base_url", &self.base_url)
+            .field("model", &self.model)
+            .field(
+                "key",
+                &if self.key.is_empty() {
+                    ""
+                } else {
+                    "<redacted>"
+                },
+            )
+            .finish()
+    }
 }
 
 /// What [`UiAction::ExtensionGovern`] changes about an extension (bridge

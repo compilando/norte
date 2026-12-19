@@ -1033,6 +1033,33 @@
   "settings": {
     "change": "settings",
     "settings": {
+      "ai_dialog": {
+        "base_url": "",
+        "confirm_remove": false,
+        "documents": null,
+        "editing": false,
+        "error": null,
+        "key_dots": "••••••••",
+        "key_stored": false,
+        "model": "",
+        "models": [
+          "claude-x",
+          "claude-y"
+        ],
+        "name": "anthropic",
+        "presets": [
+          {
+            "chosen": true,
+            "key": "anthropic",
+            "label": "Anthropic"
+          }
+        ],
+        "saving": false,
+        "test": "passed",
+        "test_message": "Ha respondido: 2 modelos",
+        "title": "Nuevo proveedor de IA",
+        "vision": false
+      },
       "cursor": 0,
       "focus": "index",
       "index": [
@@ -1099,6 +1126,38 @@
           ],
           "section": "settings",
           "title": "Apariencia"
+        },
+        {
+          "notice": "¿Activar la IA ahora?",
+          "rows": [
+            {
+              "label": "IA activada",
+              "on": false,
+              "row": "toggle"
+            },
+            {
+              "label": "El asistente usa",
+              "row": "choice",
+              "value": "ninguno"
+            },
+            {
+              "badges": [
+                "PDF",
+                "imágenes"
+              ],
+              "detail": "anthropic · claude-x",
+              "key": "clave en el llavero",
+              "key_ok": true,
+              "name": "anthropic",
+              "row": "provider"
+            },
+            {
+              "label": "Añadir un proveedor…",
+              "row": "add"
+            }
+          ],
+          "section": "ai",
+          "title": "IA"
         },
         {
           "rows": [

@@ -30,6 +30,15 @@ impl AiToggle {
             Self::LocalOnly => "local_only",
         }
     }
+
+    /// Its label's Fluent key.
+    #[must_use]
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Enabled => "ai-row-enabled",
+            Self::LocalOnly => "ai-row-local-only",
+        }
+    }
 }
 
 /// A role a provider plays.

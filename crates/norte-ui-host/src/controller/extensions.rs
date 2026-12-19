@@ -63,6 +63,9 @@ impl State {
             }
             Background::SettingWritten(done) => self.setting_written(*done, backend, mailbox),
             Background::SettingRestored(done) => self.setting_restored(*done, backend, mailbox),
+            Background::AiStatus(res) => self.ai_status_arrived(*res),
+            Background::AiTested(seq, res) => self.ai_tested(seq, res),
+            Background::AiApplied(done) => self.ai_applied(&done),
             Background::PlanIa(epoch, res) => self.apply_plan_ia(epoch, *res, backend, mailbox),
             // Phase 8: the organize tree needs no second trip, so it carries
             // neither `backend` nor `mailbox`.

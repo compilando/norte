@@ -4404,6 +4404,7 @@ describe("settings", () => {
       query: "tema",
       shown: 2,
       total: 34,
+      ai_dialog: null,
       focus: "list",
       sections: [
         {

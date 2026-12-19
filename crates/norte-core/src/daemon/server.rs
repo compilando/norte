@@ -6161,15 +6161,12 @@ fn handle_rename_batch_report(
 /// Where `ai.*` resolves and stores keys: the directory `[ai]` was equipped
 /// from, else this daemon's config root.
 fn ai_config_dir(shared: &Shared) -> PathBuf {
-    shared.engine.ai_source().map_or_else(
-        || {
-            shared
-                .connections_dir
-                .clone()
-                .unwrap_or_else(crate::connect::config_dir)
-        },
-        |s| s.config_dir().to_path_buf(),
-    )
+    crate::ai_settings::config_dir_for(&shared.engine, || {
+        shared
+            .connections_dir
+            .clone()
+            .unwrap_or_else(crate::connect::config_dir)
+    })
 }
 
 /// `INVALID_PARAMS` with `why` as its message.

@@ -992,6 +992,103 @@ pub struct SettingsView {
     /// figures in "7 of 33": without the second, "there is nothing" and "I
     /// hid it with a letter" read the same.
     pub total: u64,
+    /// The AI provider dialog, when open (ADR 0194). Inside settings
+    /// because it only exists over them, and closing settings closes it.
+    pub ai_dialog: Option<AiDialogView>,
+}
+
+/// A row of Settings → AI (ADR 0194), already translated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "row")]
+pub enum AiRowView {
+    /// `enabled` / `local_only`: a switch.
+    Toggle {
+        /// Its label.
+        label: String,
+        /// Whether it is on.
+        on: bool,
+    },
+    /// A role or the output cap: Enter cycles through its values.
+    Choice {
+        /// Its label.
+        label: String,
+        /// The current value, translated when it is "none".
+        value: String,
+    },
+    /// A configured provider. Enter opens it in the dialog.
+    Provider {
+        /// Its name: the config table and the keyring account.
+        name: String,
+        /// `kind · model`.
+        detail: String,
+        /// Where its key lives, translated (`keyring`, `env`, none…).
+        /// NEVER the key.
+        key: String,
+        /// Whether that place has a usable key (`missing`/`unreadable` are
+        /// not).
+        key_ok: bool,
+        /// What it reads besides text, translated ("PDF", "images").
+        badges: Vec<String>,
+    },
+    /// "+ Add provider".
+    Add {
+        /// Its label.
+        label: String,
+    },
+}
+
+/// The provider dialog (ADR 0194). The key it carries is DOTS: what was
+/// typed stays in the host and goes only to `ai.secret_set` /
+/// `ai.provider_test`.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts the renderer paints, not a state machine"
+)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiDialogView {
+    /// Its title.
+    pub title: String,
+    /// The presets, in order; empty when editing (the kind is fixed then).
+    pub presets: Vec<AiPresetView>,
+    /// The provider's name.
+    pub name: String,
+    /// Its endpoint; empty = the kind's default.
+    pub base_url: String,
+    /// Its model.
+    pub model: String,
+    /// One dot per typed character, at most eight.
+    pub key_dots: String,
+    /// Whether a key is already stored for it (editing).
+    pub key_stored: bool,
+    /// Reads PDFs: `None` = the kind decides.
+    pub documents: Option<bool>,
+    /// Reads images: `None` = the kind decides.
+    pub vision: Option<bool>,
+    /// `idle`, `running`, `passed` or `failed`.
+    pub test: String,
+    /// What the test said, translated ("4 models", why it failed).
+    pub test_message: String,
+    /// The models the test listed, to pick from.
+    pub models: Vec<String>,
+    /// Why Save was refused, translated.
+    pub error: Option<String>,
+    /// Whether a Save is on its way (the buttons wait).
+    pub saving: bool,
+    /// Editing an existing provider (it can be removed then).
+    pub editing: bool,
+    /// The second press of Remove is what removes: the key goes with it.
+    pub confirm_remove: bool,
+}
+
+/// One preset in the dialog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiPresetView {
+    /// Its stable key: `anthropic`, `openai`, `ollama`, `other`.
+    pub key: String,
+    /// Its label.
+    pub label: String,
+    /// Whether it is the chosen one.
+    pub chosen: bool,
 }
 
 /// A section in the settings index.
@@ -1030,6 +1127,16 @@ pub enum SettingsSectionView {
         title: String,
         /// Its rows.
         rows: Vec<SettingRowView>,
+    },
+    /// Settings → AI (ADR 0194): what `ai.status` reports.
+    Ai {
+        /// Its title, already translated.
+        title: String,
+        /// What the last save asks of the reader ("enable AI?"), if
+        /// anything.
+        notice: Option<String>,
+        /// Its rows.
+        rows: Vec<AiRowView>,
     },
     /// Where each thing lives.
     Paths {

@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 122;
+export const BRIDGE_VERSION = 123;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -1394,7 +1394,71 @@ export interface PathRowView {
 export type SettingsSectionView =
   /** `key` is the STABLE key: pairs the section with its index row. */
   | { section: "settings"; key: string; title: string; rows: SettingRowView[] }
-  | { section: "paths"; title: string; rows: PathRowView[] };
+  | { section: "paths"; title: string; rows: PathRowView[] }
+  /** Settings → AI (ADR 0194). */
+  | { section: "ai"; title: string; notice: string | null; rows: AiRowView[] };
+
+/** A row of Settings → AI, already translated. */
+export type AiRowView =
+  | { row: "toggle"; label: string; on: boolean }
+  | { row: "choice"; label: string; value: string }
+  | {
+      row: "provider";
+      name: string;
+      detail: string;
+      /** Where its key lives — never the key. */
+      key: string;
+      key_ok: boolean;
+      badges: string[];
+    }
+  | { row: "add"; label: string };
+
+/** One preset of the provider dialog. */
+export interface AiPresetView {
+  key: string;
+  label: string;
+  chosen: boolean;
+}
+
+/** The provider dialog. The key is DOTS: what is typed stays in its input
+ *  until a button sends it. */
+export interface AiDialogView {
+  title: string;
+  presets: AiPresetView[];
+  name: string;
+  base_url: string;
+  model: string;
+  key_dots: string;
+  key_stored: boolean;
+  documents: boolean | null;
+  vision: boolean | null;
+  test: "idle" | "running" | "passed" | "failed";
+  test_message: string;
+  models: string[];
+  error: string | null;
+  saving: boolean;
+  editing: boolean;
+  confirm_remove: boolean;
+}
+
+/** A step in the provider dialog (`ai_dialog`). */
+export type AiDialogOp =
+  | { kind: "preset"; preset: string }
+  | { kind: "documents" }
+  | { kind: "vision" }
+  | { kind: "test" }
+  | { kind: "pick_model"; index: number }
+  | { kind: "save" }
+  | { kind: "remove" }
+  | { kind: "cancel" };
+
+/** The dialog's fields as they are on screen. */
+export interface AiDialogForm {
+  name: string;
+  base_url: string;
+  model: string;
+  key: string;
+}
 
 /** A section in the left-hand index. */
 export interface SectionIndexView {
@@ -1417,6 +1481,8 @@ export interface SettingsView {
   query: string;
   shown: number;
   total: number;
+  /** The AI provider dialog, when open (ADR 0194). */
+  ai_dialog: AiDialogView | null;
 }
 
 export interface ExtensionRowView {
@@ -2068,6 +2134,7 @@ export type UiAction =
   | { action: "settings_reset"; row: number }
   /** Sets a specific value: what a toggle or a dropdown sends. */
   | { action: "settings_set"; id: string; value: string }
+  | { action: "ai_dialog"; op: AiDialogOp; form: AiDialogForm }
   | { action: "extension_select_row"; row: number }
   /**
    * A manager BUTTON on a row (bridge 61): points to it and does what the
