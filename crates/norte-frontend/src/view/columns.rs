@@ -1924,8 +1924,8 @@ impl ColumnsSettings {
     }
 
     /// Does `id` have a `width` in some spec (global or the scheme's)? It
-    /// is what dragging an edge writes, so it means "the user touched it",
-    /// and [`fitted_columns`] does not move it.
+    /// is what dragging an edge writes, so it means "the user touched it":
+    /// [`fitted_columns`] does not compact it, though it may still hide it.
     #[must_use]
     pub fn width_pinned(&self, scheme: &str, id: &ColumnId) -> bool {
         self.spec_field(scheme, id, |s| s.width.is_some())
@@ -2537,11 +2537,12 @@ const LADDER: [(Yields, Rung); 6] = [
 /// short date, short size, hide the date, hide the size— and it stops as
 /// soon as it arrives: a wide pane loses nothing.
 ///
-/// It only yields what the user has not touched: a column with `width` in
-/// its spec neither compacts nor hides, one with `format` does not compact,
-/// and a name with a fixed width disables the whole ladder. `attr:` and
-/// `plugin:` columns are not on the ladder: someone requested them on
-/// purpose.
+/// What the user chose is kept while the column shows: one with `width` or
+/// `format` in its spec does not compact. But it still HIDES when the name
+/// cannot be read (ADR 0195, amending 0124): a dragged edge is a width, not
+/// a promise to stay. A name with a fixed width disables the whole ladder,
+/// and `attr:` and `plugin:` columns are not on it: someone requested them
+/// on purpose.
 #[must_use]
 pub fn fitted_columns(
     settings: &ColumnsSettings,
@@ -2612,13 +2613,19 @@ pub fn fitted_columns(
             let Some(i) = set.iter().position(|(c, _)| *c == id) else {
                 continue;
             };
-            if !alive[i] || settings.width_pinned(scheme, &id) {
+            if !alive[i] {
                 continue;
             }
             match rung {
+                // A fixed width (a dragged edge) does not exempt a column
+                // from HIDING: it says how wide, not that it must stay while
+                // the name cannot be read (ADR 0195).
                 Rung::Hide => alive[i] = false,
                 Rung::Compact => {
-                    if short[i] || settings.format_pinned(scheme, &id) {
+                    if short[i]
+                        || settings.width_pinned(scheme, &id)
+                        || settings.format_pinned(scheme, &id)
+                    {
                         continue;
                     }
                     short[i] = true;
@@ -3808,10 +3815,11 @@ mod fit_tests {
         assert_eq!(summary(&f), ["name", "size", "mtime", "kind"]);
     }
 
-    /// A column with a width the user fixed neither hides nor compacts; the
-    /// ladder skips to the next rung.
+    /// A width the user fixed (a dragged edge) is a WIDTH, not a promise
+    /// to stay: the column never compacts, but it still hides when the name
+    /// cannot be read (ADR 0195).
     #[test]
-    fn what_the_user_fixed_does_not_yield() {
+    fn a_fixed_width_hides_but_never_compacts() {
         let s = with_spec(
             "kind",
             norte_config::ColumnSpec {
@@ -3820,7 +3828,41 @@ mod fit_tests {
             },
         );
         let f = fitted_columns(&s, "file", false, 46, 20, None);
-        assert_eq!(summary(&f), ["name", "size", "mtime~", "kind"]);
+        assert_eq!(summary(&f), ["name", "size", "mtime"]);
+    }
+
+    /// The screenshot behind ADR 0195: size, date and class all dragged
+    /// once (16/9/9 in the user's file), a pane narrowed by the assistant,
+    /// and the name stuck at its ten-cell floor — `Applicati…` — beside a
+    /// date column with room to spare. The fixed ones hide, in the ladder's
+    /// order, until the name reads.
+    #[test]
+    fn dragged_columns_still_give_way_to_the_name() {
+        let mut cfg = norte_config::ColumnsConfig {
+            default_columns: Some(
+                ["name", "size", "mtime", "kind"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ),
+            ..Default::default()
+        };
+        for (id, w) in [("mtime", 16), ("size", 9), ("kind", 9)] {
+            cfg.specs.insert(
+                id.to_owned(),
+                norte_config::ColumnSpec {
+                    width: Some(norte_config::WidthChoice::Fixed(w)),
+                    ..Default::default()
+                },
+            );
+        }
+        let s = ColumnsSettings::resolve(&cfg);
+        let f = fitted_columns(&s, "file", false, 40, 30, None);
+        assert_eq!(summary(&f), ["name", "size"]);
+        // Target capped at 3/5 of 40 = 24.
+        assert!(name_width(&f) >= 24, "{f:?}");
+        // And the size it kept is the width the user gave it.
+        let size = f.iter().find(|c| c.id == ColumnId::Builtin(Builtin::Size));
+        assert_eq!(size.map(|c| c.width), Some(9));
     }
 
     /// A chosen format is not swapped for the short one either.

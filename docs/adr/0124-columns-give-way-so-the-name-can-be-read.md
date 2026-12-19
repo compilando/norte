@@ -42,7 +42,9 @@ A wide pane climbs no rungs. The short formats (`SizeFormat::Short`,
 `TimeFormat::Short`) fit in five cells and are not configuration words: only
 the fitting puts them there.
 
-**3. What the user touched does not move.** A column with a `width` in its
+**3. What the user touched does not move.** *(Amended by ADR 0195: a
+`width` now only stops the column from being shortened; it still hides.)*
+A column with a `width` in its
 spec (what dragging a border writes) is not hidden or shortened. A column with
 a `format` is not shortened. A name with a fixed width switches the whole
 ladder off. `attr:` and `plugin:` columns are not on the ladder, because

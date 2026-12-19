@@ -9,6 +9,15 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **Names read first, even beside a column you once resized.** Dragging a
+  column's edge saved its width, and a saved width kept that column on
+  screen however narrow the pane got — so names stopped at ten cells
+  (`Applicati…`) next to a date with room to spare. A resized column now
+  keeps its width while it shows but hides, like any other, when the name
+  needs the room; it comes back at your width when the pane widens (ADR
+  0195). Both frontends.
+- **The assistant's help breaks its lines.** Its "AI is off" text showed
+  `�` where each line should end, in the window and the terminal.
 - **The window's cursor keeps up with a held arrow.** Rows faded their
   highlight over 80 ms, longer than a key repeat, so the cursor trailed the
   key. It now moves instantly (ADR 0193).
