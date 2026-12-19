@@ -44,7 +44,8 @@ pub use load::{
     PersistSort, QuickSearch, SchemeColumns, SortChoice, SortColumnKey, StatusItem, StatusItems,
     Titlebar, UiChrome, WidthChoice, load, persist_column_format, persist_column_width,
     persist_columns, persist_hotlist_add, persist_hotlist_remove, persist_keymap_bind,
-    persist_keymap_unbind, persist_set, persist_ui_theme, persist_ui_theme_to, persist_unset,
+    persist_keymap_unbind, persist_remove_table, persist_set, persist_set_at, persist_ui_theme,
+    persist_ui_theme_to, persist_unset,
 };
 pub use profiles::{
     Loaded, PROFILE_LAYOUT_NAME, ProfileError, ProfileLoad, ProfileSnapshot, ProfileSource,
