@@ -193,3 +193,4 @@ edits.
 | [0190](0190-the-panes-path-is-edited-in-place-as-text-that-names-the-same-folder.md) | The pane's path is edited in place, as text that names the same folder | accepted |
 | [0191](0191-the-gate-pays-for-what-it-checks-not-for-how-tests-are-laid-out.md) | The gate pays for what it checks, not for how tests are laid out | accepted |
 | [0192](0192-on-x11-the-window-turns-off-webkitgtks-dma-buf-renderer.md) | On X11 the window turns off WebKitGTK's DMA-BUF renderer | accepted |
+| [0193](0193-the-listing-cursor-moves-without-a-transition.md) | The listing cursor moves without a transition | accepted |
