@@ -9,6 +9,9 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **The window's cursor keeps up with a held arrow.** Rows faded their
+  highlight over 80 ms, longer than a key repeat, so the cursor trailed the
+  key. It now moves instantly (ADR 0193).
 - **A norte started from the window's own terminal fixes its window too.**
   It inherited the window's "already restarted" mark and skipped the
   X11 and `AppImage` fixes, so it could open grey.

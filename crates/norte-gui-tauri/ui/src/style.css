@@ -1407,13 +1407,10 @@ body {
   opacity: 0.9;
 }
 
-/* A cursor or mark change slides over 80ms; nothing if the desktop or
-   `[ui] reduce_motion` ask for stillness (see the block at the end). */
-.row {
-  transition:
-    background-color 80ms ease-out,
-    box-shadow 80ms ease-out;
-}
+/* No transition on `.row`, on purpose: a held arrow repeats every ~33ms, and
+   an 80ms fade never reached full color — the cursor trailed the key, with
+   its text already flipped over a background still fading in
+   (tests/cursor-motion.test.ts). */
 
 /* The name and what decorates it. It is the one that GROWS, so the name
    inside ellipsis-truncates without pushing the hostile △ or a plugin's
@@ -6509,7 +6506,6 @@ kbd.help-action-chord {
     animation: none;
   }
 
-  .row,
   .resize-handle,
   .tree-twisty {
     transition: none;
@@ -6524,10 +6520,6 @@ kbd.help-action-chord {
 :root[data-reduce-motion="true"] .slot-busy {
   opacity: 1;
   animation: none;
-}
-
-:root[data-reduce-motion="true"] .row {
-  transition: none;
 }
 
 :root[data-reduce-motion="true"] ::-webkit-scrollbar-thumb {
