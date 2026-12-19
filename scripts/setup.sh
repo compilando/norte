@@ -62,7 +62,7 @@ info "verifying the setup"
 for c in cargo rustc rustfmt just cargo-nextest cargo-deny; do
   command -v "$c" >/dev/null 2>&1 && ok "$c" || { echo "  ✗ missing $c"; exit 1; }
 done
-rustup component list --installed | grep -q clippy && ok "clippy" || {
+grep -q clippy <<< "$(rustup component list --installed)" && ok "clippy" || {
   info "adding clippy"; rustup component add clippy; }
 
 echo

@@ -27,7 +27,7 @@ tag="v$version"
 for tool in bwrap sqlite3 cpio; do
     command -v "$tool" > /dev/null || { echo "freeze: needs $tool" >&2; exit 1; }
 done
-"$binary" --version | grep -qF "norte $version " || {
+grep -qF "norte $version " <<< "$("$binary" --version)" || {
     echo "freeze: $binary is not norte $version: $("$binary" --version)" >&2
     exit 1
 }
