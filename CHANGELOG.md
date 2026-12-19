@@ -7,6 +7,16 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Security
+
+- **russh 0.65.4** (GHSA-9264-jvgf-6w2f, GHSA-736f-c93q-9fwx), the SSH
+  client under connections. Neither touched norte: one needs a client that
+  overrides `kex_done`, the other an SSH agent server, and norte has
+  neither.
+- **rsa 0.10.0**, which fixes the Marvin timing side channel
+  (RUSTSEC-2023-0071) on the RSA signing path a connection with
+  `allow_rsa = true` takes. RSA keys stay refused unless a connection asks.
+
 ## [1.0.0-beta.1] - 2026-12-19
 
 ### Added
