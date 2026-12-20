@@ -147,6 +147,11 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
     frame.render_widget(Paragraph::new(line), at);
 }
 
+/// A run's steps folded to one line.
+fn steps_line(rows: &[norte_frontend::assistant::StepRow], ms: u64) -> String {
+    norte_frontend::assistant::steps_summary(rows, ms, norte_i18n::active())
+}
+
 /// The conversation's lines, and where the selected turn starts.
 fn conversation(
     app: &App,
@@ -234,6 +239,7 @@ fn conversation(
                 }
             }
             Turn::Failed(s) => push("! ", s, Role::Warning),
+            Turn::Steps { rows, ms, .. } => push("· ", &steps_line(rows, *ms), Role::Info),
         }
     }
     if a.pending() {

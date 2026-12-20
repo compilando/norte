@@ -860,6 +860,13 @@ assistant-placeholder = Pide en palabras y pulsa Intro
 assistant-thinking = pensando…
 assistant-thinking-esc = Esc cancela
 assistant-cancelled = cancelado
+assistant-no-skill = no hay ninguna skill llamada { $name }: escribe / para verlas
+assistant-steps = { $n ->
+    [one] 1 paso
+   *[other] { $n } pasos
+} · { $secs } s
+assistant-see-found = Ver los { $n }
+assistant-at-least = al menos { $n }
 assistant-cancel = Cancelar
 assistant-unparsable = esta orden no se entiende aquí; escríbela con : para ver por qué
 assistant-empty = Pide en palabras: «copia los PDF de este mes al otro panel», «¿qué ocupa más aquí?». Cada orden que proponga te espera.

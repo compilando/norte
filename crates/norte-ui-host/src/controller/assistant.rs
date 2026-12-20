@@ -41,6 +41,12 @@ impl State {
                         ("command", line.clone(), why.clone(), String::new())
                     }
                     Turn::Failed(s) => ("failed", s.clone(), String::new(), String::new()),
+                    Turn::Steps { rows, ms, .. } => (
+                        "steps",
+                        norte_frontend::assistant::steps_summary(rows, *ms, self.lang),
+                        String::new(),
+                        String::new(),
+                    ),
                 };
                 // An order or a command is ONE line the reader applies: a
                 // break in it stays visible as `�`. Prose keeps its lines.
@@ -93,8 +99,20 @@ impl State {
         let other = self.directory_dest().ok();
         // `ask`, not the input buffer: the window's field is the renderer's,
         // so parked text would be invisible and glued onto the next message.
-        let Some(params) = self.assistant.ask(text, &here, other.as_ref()) else {
-            return self.say("assistant-busy");
+        let Some(run) = self.assistant.ask(text, &here, other.as_ref()) else {
+            // Busy, or refused with a turn that says why (an unknown skill).
+            return if self.assistant.pending() {
+                self.say("assistant-busy")
+            } else {
+                self.repaint_assistant()
+            };
+        };
+        // Until the window drives `ai.run` (Task 7): the same conversation as
+        // one `ai.chat` turn.
+        let params = norte_proto::methods::AiChatParams {
+            messages: run.messages,
+            here: run.here,
+            other: run.other,
         };
         let generation = self.assistant.generation();
         let backend = Arc::clone(backend);

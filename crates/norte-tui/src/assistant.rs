@@ -52,7 +52,14 @@ pub fn ask(app: &mut App, backend: &Backend, work: &mut InFlight, text: &str) {
     }
 }
 
-fn send(backend: &Backend, work: &mut InFlight, params: norte_proto::methods::AiChatParams) {
+fn send(backend: &Backend, work: &mut InFlight, run: norte_proto::methods::AiRunParams) {
+    // Until the terminal drives `ai.run` (Task 6): the same conversation as
+    // one `ai.chat` turn.
+    let params = norte_proto::methods::AiChatParams {
+        messages: run.messages,
+        here: run.here,
+        other: run.other,
+    };
     let b = backend.clone();
     let handle = tokio::spawn(async move { b.ai_chat(&params).await });
     if let Some(old) = work.assistant.replace(handle) {
@@ -174,7 +181,8 @@ pub async fn apply(
             }
             return;
         }
-        None => return,
+        // Opening a results tab arrives with the terminal's `ai.run` (Task 6).
+        Some(Actionable::Found(_)) | None => return,
     };
     let Ok(order) = norte_orders::parse(&text) else {
         // Vetted by the core's grammar; only a core newer than this

@@ -6,11 +6,35 @@
 //! it runs through the box's own executor (ADR 0185) — nothing here runs
 //! anything.
 
+use std::collections::BTreeSet;
+
 use norte_proto::VPath;
 use norte_proto::methods::{
-    AI_CHAT_MAX_MESSAGES, AI_CHAT_MAX_TEXT_BYTES, AiChatMessage, AiChatParams, AiChatRole,
-    AiChatTurn,
+    AI_CHAT_MAX_MESSAGES, AI_CHAT_MAX_TEXT_BYTES, AI_SKILL_NAME_MAX, AiChatMessage, AiChatRole,
+    AiChatTurn, AiFindQuery, AiRunEvent, AiRunParams, AiSkillInfo,
 };
+
+/// One tool call of a run, as the panel lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepRow {
+    /// The tool (`list`, `find`, `skill`…).
+    pub tool: String,
+    /// What it looked at, if anything.
+    pub path: Option<VPath>,
+    /// How many entries a `find` counted.
+    pub count: Option<u64>,
+    /// The count stopped at its cap: "at least".
+    pub at_least: bool,
+    /// The core refused the call (outside the panes, through a link…).
+    pub refused: bool,
+    /// How long it took; 0 while it runs.
+    pub ms: u64,
+    /// The skill a `skill` step followed.
+    pub skill: Option<String>,
+}
+
+/// A run's `find` with hits: its query, the count and whether it is a floor.
+pub type Found = (AiFindQuery, u64, bool);
 
 /// One turn of the conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +64,16 @@ pub enum Turn {
     },
     /// Why there was no turn, already translated; never sent back.
     Failed(String),
+    /// What a run did before its answer (ADR 0199): folded to one line,
+    /// unfolded to a row per step. Never sent back.
+    Steps {
+        /// One per tool call, in order.
+        rows: Vec<StepRow>,
+        /// The steps' time added up.
+        ms: u64,
+        /// The last `find`, if it counted anything: "See the N".
+        find: Option<Found>,
+    },
 }
 
 /// What Apply acts on: an order runs in the panes, a command opens in a
@@ -50,6 +84,8 @@ pub enum Actionable<'a> {
     Order(&'a str),
     /// A system command line.
     Command(&'a str),
+    /// What a `find` found: opened as a results tab.
+    Found(&'a AiFindQuery),
 }
 
 /// The most turns the conversation keeps; older ones fall off. Only the
@@ -70,6 +106,27 @@ pub struct Assistant {
     /// How many turns the cap has dropped: what turns an index into a
     /// stable name, since a turn dropping shifts every index after it.
     dropped: usize,
+    /// The run in flight's steps so far.
+    live: Vec<StepRow>,
+    /// Its last `find` with hits.
+    live_find: Option<Found>,
+    /// What `ai.skills` listed.
+    skills: Vec<AiSkillInfo>,
+    /// The `Steps` turns shown unfolded, by absolute number.
+    unfolded: BTreeSet<usize>,
+}
+
+/// `/name rest` → the name and the rest, when the name could be a skill's
+/// (`[a-z0-9-]`): `/home/x …` is a path, not a skill.
+fn skill_prefix(text: &str) -> Option<(&str, &str)> {
+    let rest = text.strip_prefix('/')?;
+    let (name, body) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let shaped = !name.is_empty()
+        && name.len() <= AI_SKILL_NAME_MAX
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    shaped.then_some((name, body.trim()))
 }
 
 /// `text` cut to at most `max` bytes, on a char boundary.
@@ -142,7 +199,7 @@ impl Assistant {
     /// flight or there is nothing typed. The history is the newest turns
     /// that fit [`AI_CHAT_MAX_MESSAGES`]; an order goes back as its line,
     /// a failure not at all.
-    pub fn submit(&mut self, here: &VPath, other: Option<&VPath>) -> Option<AiChatParams> {
+    pub fn submit(&mut self, here: &VPath, other: Option<&VPath>) -> Option<AiRunParams> {
         if self.pending.is_some() || self.input.trim().is_empty() {
             return None;
         }
@@ -153,14 +210,35 @@ impl Assistant {
     /// A message that does not come from the input (`@` in the box, the
     /// window's own field): the request, or `None` while a turn is in flight
     /// or there is nothing to say. The input is left as it is.
-    pub fn ask(&mut self, text: &str, here: &VPath, other: Option<&VPath>) -> Option<AiChatParams> {
+    ///
+    /// `/name rest` follows skill `name` with `rest` as the message; a name
+    /// no usable skill has is refused here, and nothing is sent.
+    pub fn ask(&mut self, text: &str, here: &VPath, other: Option<&VPath>) -> Option<AiRunParams> {
         let text = capped(text.trim(), AI_CHAT_MAX_TEXT_BYTES);
         if self.pending.is_some() || text.is_empty() {
             return None;
         }
+        let (skill, body) = match skill_prefix(&text) {
+            Some((name, body)) => {
+                if !self.usable_skills().any(|s| s.name == name) {
+                    let why = norte_i18n::ta_in(
+                        norte_i18n::active(),
+                        "assistant-no-skill",
+                        &[("name", name)],
+                    );
+                    self.push(Turn::Failed(why));
+                    return None;
+                }
+                let body = if body.is_empty() { text.as_str() } else { body };
+                (Some(name.to_owned()), body.to_owned())
+            }
+            None => (None, text.clone()),
+        };
         self.push(Turn::Reader(text));
         self.pending = Some(here.clone());
         self.generation += 1;
+        self.live.clear();
+        self.live_find = None;
         let mut messages: Vec<AiChatMessage> = self
             .turns
             .iter()
@@ -170,7 +248,7 @@ impl Assistant {
                     Turn::Order { text, .. } => (AiChatRole::Assistant, text.as_str()),
                     Turn::Answer(s) => (AiChatRole::Assistant, s.as_str()),
                     Turn::Command { line, .. } => (AiChatRole::Assistant, line.as_str()),
-                    Turn::Failed(_) => return None,
+                    Turn::Failed(_) | Turn::Steps { .. } => return None,
                 };
                 Some(AiChatMessage {
                     role,
@@ -178,13 +256,128 @@ impl Assistant {
                 })
             })
             .collect();
+        // The skill's name is the request's, not the message's.
+        if let Some(last) = messages.last_mut() {
+            last.text = body;
+        }
         let skip = messages.len().saturating_sub(AI_CHAT_MAX_MESSAGES);
         messages.drain(..skip);
-        Some(AiChatParams {
+        Some(AiRunParams {
             messages,
             here: here.clone(),
             other: other.cloned(),
+            skill,
         })
+    }
+
+    /// The skills `ai.skills` listed, for `/` and Tab.
+    pub fn set_skills(&mut self, skills: Vec<AiSkillInfo>) {
+        self.skills = skills;
+    }
+
+    fn usable_skills(&self) -> impl Iterator<Item = &AiSkillInfo> {
+        self.skills.iter().filter(|s| s.broken.is_none())
+    }
+
+    /// While the input is `/` and part of a name: the usable skills it
+    /// could be. Empty once a space follows the name.
+    #[must_use]
+    pub fn skill_matches(&self) -> Vec<&AiSkillInfo> {
+        let Some(typed) = self.input.strip_prefix('/') else {
+            return Vec::new();
+        };
+        if typed.contains(char::is_whitespace) {
+            return Vec::new();
+        }
+        self.usable_skills()
+            .filter(|s| s.name.starts_with(typed))
+            .collect()
+    }
+
+    /// Tab: the input becomes `/<name> ` when exactly one skill matches.
+    pub fn complete_skill(&mut self) -> bool {
+        let only = match self.skill_matches().as_slice() {
+            [one] => one.name.clone(),
+            _ => return false,
+        };
+        self.input = format!("/{only} ");
+        true
+    }
+
+    /// The run in flight's events: its steps as they happen, and its turn.
+    /// Events of an earlier run, or of a cancelled one, are dropped.
+    pub fn on_events(&mut self, generation: u64, events: &[AiRunEvent]) {
+        if generation != self.generation || self.pending.is_none() {
+            return;
+        }
+        for event in events {
+            match event {
+                AiRunEvent::Step { tool, path, .. } => self.live.push(StepRow {
+                    tool: tool.clone(),
+                    path: path.clone(),
+                    count: None,
+                    at_least: false,
+                    refused: false,
+                    ms: 0,
+                    skill: None,
+                }),
+                AiRunEvent::StepDone {
+                    step,
+                    count,
+                    at_least,
+                    refused,
+                    ms,
+                    find,
+                    ..
+                } => {
+                    let index = usize::try_from(*step).unwrap_or(usize::MAX).wrapping_sub(1);
+                    if let Some(row) = self.live.get_mut(index) {
+                        row.count = *count;
+                        row.at_least = *at_least;
+                        row.refused = *refused;
+                        row.ms = *ms;
+                    }
+                    if let (Some(q), Some(n)) = (find, count)
+                        && *n > 0
+                    {
+                        self.live_find = Some((q.clone(), *n, *at_least));
+                    }
+                }
+                AiRunEvent::Skill { name } => {
+                    if let Some(row) = self.live.iter_mut().rev().find(|r| r.tool == "skill") {
+                        row.skill = Some(name.clone());
+                    }
+                }
+                AiRunEvent::Turn { turn } => self.land_for(generation, Ok(turn.clone())),
+                // A later daemon's event: nothing this panel can show.
+                _ => {}
+            }
+        }
+    }
+
+    /// The run in flight's steps so far.
+    #[must_use]
+    pub fn live_steps(&self) -> &[StepRow] {
+        &self.live
+    }
+
+    /// Folds or unfolds the `Steps` turn numbered `abs`; `false` if that is
+    /// not a `Steps` turn still kept.
+    pub fn toggle_unfold(&mut self, abs: usize) -> bool {
+        let is_steps = abs
+            .checked_sub(self.dropped)
+            .and_then(|i| self.turns.get(i))
+            .is_some_and(|t| matches!(t, Turn::Steps { .. }));
+        if is_steps && !self.unfolded.remove(&abs) {
+            self.unfolded.insert(abs);
+        }
+        is_steps
+    }
+
+    /// Whether the turn numbered `abs` is shown unfolded.
+    #[must_use]
+    pub fn unfolded(&self, abs: usize) -> bool {
+        self.unfolded.contains(&abs)
     }
 
     /// The answer to the request in flight: a turn, or why there is none.
@@ -193,6 +386,13 @@ impl Assistant {
         let Some(written_for) = self.pending.take() else {
             return;
         };
+        // What the run did goes before what it said.
+        let rows = std::mem::take(&mut self.live);
+        let find = self.live_find.take();
+        if !rows.is_empty() {
+            let ms = rows.iter().map(|r| r.ms).sum();
+            self.push(Turn::Steps { rows, ms, find });
+        }
         let turn = match res {
             Ok(AiChatTurn::Order { text, note }) => Turn::Order {
                 text,
@@ -231,6 +431,8 @@ impl Assistant {
             return false;
         }
         self.generation += 1;
+        self.live.clear();
+        self.live_find = None;
         self.push(Turn::Failed(norte_i18n::t_in(lang, "assistant-cancelled")));
         true
     }
@@ -274,6 +476,10 @@ impl Assistant {
         match self.turns.get(i) {
             Some(Turn::Order { text, .. }) => Some(Actionable::Order(text)),
             Some(Turn::Command { line, .. }) => Some(Actionable::Command(line)),
+            Some(Turn::Steps {
+                find: Some((q, _, _)),
+                ..
+            }) => Some(Actionable::Found(q)),
             _ => None,
         }
     }
@@ -341,6 +547,15 @@ pub fn failure_text(e: &norte_proto::Error, lang: norte_i18n::Lang) -> String {
     }
 }
 
+/// A `Steps` turn folded to one line: `3 steps · 1.2 s`.
+#[must_use]
+pub fn steps_summary(rows: &[StepRow], ms: u64, lang: norte_i18n::Lang) -> String {
+    let n = rows.len().to_string();
+    #[expect(clippy::cast_precision_loss, reason = "a duration shown to a tenth")]
+    let secs = format!("{:.1}", ms as f64 / 1000.0);
+    norte_i18n::ta_in(lang, "assistant-steps", &[("n", &n), ("secs", &secs)])
+}
+
 /// What the panel shows with AI off: where to turn it on (Settings → AI,
 /// ADR 0194) and what that means for the reader's files.
 #[must_use]
@@ -354,6 +569,7 @@ pub fn setup_help(lang: norte_i18n::Lang) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use norte_proto::methods::{AiFindKind, AiSkillContent, AiSkillSource};
 
     fn here() -> VPath {
         VPath::parse("file:///home").expect("vpath")
@@ -672,5 +888,224 @@ mod tests {
             a.ask("q", &here(), None).expect("request");
         }
         assert_eq!(a.actionable_numbered(abs), None, "dropped: found nothing");
+    }
+
+    fn skill_info(name: &str, broken: Option<&str>) -> AiSkillInfo {
+        AiSkillInfo {
+            name: name.into(),
+            title: name.into(),
+            description: "d".into(),
+            family: "basic".into(),
+            content: AiSkillContent::None,
+            source: AiSkillSource::Builtin,
+            broken: broken.map(str::to_owned),
+        }
+    }
+
+    fn with_skills() -> Assistant {
+        let mut a = Assistant::default();
+        a.set_skills(vec![
+            skill_info("count", None),
+            skill_info("copy-list", None),
+            skill_info("find", None),
+            skill_info("bad", Some("bad.md: no front matter")),
+        ]);
+        a
+    }
+
+    fn step(n: u32, tool: &str) -> AiRunEvent {
+        AiRunEvent::Step {
+            step: n,
+            tool: tool.into(),
+            path: Some(here()),
+        }
+    }
+
+    fn done(n: u32, ms: u64, find: Option<(u64, bool)>) -> AiRunEvent {
+        AiRunEvent::StepDone {
+            step: n,
+            count: find.map(|(c, _)| c),
+            at_least: find.is_some_and(|(_, l)| l),
+            unreadable: None,
+            refused: false,
+            ms,
+            find: find.map(|_| query()),
+        }
+    }
+
+    fn query() -> AiFindQuery {
+        AiFindQuery {
+            root: here(),
+            name: "*.pdf".into(),
+            min_bytes: None,
+            max_bytes: None,
+            days: None,
+            recursive: true,
+            kind: AiFindKind::File,
+        }
+    }
+
+    fn answer(text: &str) -> AiRunEvent {
+        AiRunEvent::Turn {
+            turn: AiChatTurn::Answer { text: text.into() },
+        }
+    }
+
+    #[test]
+    fn a_slash_name_picks_the_skill_and_sends_the_rest() {
+        let mut a = with_skills();
+        let p = a.ask("/count pdfs here", &here(), None).expect("request");
+        assert_eq!(p.skill.as_deref(), Some("count"));
+        assert_eq!(
+            p.messages.last().map(|m| m.text.as_str()),
+            Some("pdfs here")
+        );
+        assert!(matches!(a.turns().last(), Some(Turn::Reader(t)) if t == "/count pdfs here"));
+    }
+
+    #[test]
+    fn an_unknown_skill_is_refused_without_a_request() {
+        let mut a = with_skills();
+        assert!(a.ask("/nope pdfs", &here(), None).is_none());
+        assert!(!a.pending());
+        assert!(matches!(a.turns().last(), Some(Turn::Failed(why)) if why.contains("nope")));
+        assert!(a.ask("/bad pdfs", &here(), None).is_none(), "broken");
+        assert!(matches!(a.turns().last(), Some(Turn::Failed(why)) if why.contains("bad")));
+    }
+
+    /// A path typed first is a message, not a skill name.
+    #[test]
+    fn a_path_is_not_a_skill() {
+        let mut a = with_skills();
+        let p = a.ask("/home/x what is it", &here(), None).expect("request");
+        assert_eq!(p.skill, None);
+        assert_eq!(p.messages[0].text, "/home/x what is it");
+    }
+
+    #[test]
+    fn live_steps_follow_the_events_of_the_current_run_only() {
+        let mut a = Assistant::default();
+        a.ask("x", &here(), None).expect("request");
+        let generation = a.generation();
+        a.on_events(generation - 1, &[step(1, "list")]);
+        assert!(a.live_steps().is_empty(), "an earlier run's event");
+        a.on_events(generation, &[step(1, "list"), done(1, 7, None)]);
+        assert_eq!(a.live_steps().len(), 1);
+        assert_eq!(a.live_steps()[0].tool, "list");
+        assert_eq!(a.live_steps()[0].ms, 7);
+    }
+
+    #[test]
+    fn landing_files_the_steps_before_the_answer() {
+        let mut a = Assistant::default();
+        a.ask("pdfs?", &here(), None).expect("request");
+        let generation = a.generation();
+        a.on_events(
+            generation,
+            &[
+                step(1, "list"),
+                done(1, 5, None),
+                step(2, "find"),
+                done(2, 10, Some((3, false))),
+            ],
+        );
+        a.on_events(generation, &[answer("3 pdf")]);
+        assert!(!a.pending());
+        assert!(a.live_steps().is_empty());
+        let kinds: Vec<&str> = a
+            .turns()
+            .iter()
+            .map(|t| match t {
+                Turn::Reader(_) => "reader",
+                Turn::Steps { .. } => "steps",
+                Turn::Answer(_) => "answer",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["reader", "steps", "answer"]);
+        let Turn::Steps { rows, ms, find } = &a.turns()[1] else {
+            panic!()
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(*ms, 15);
+        assert_eq!(find.as_ref().map(|(_, n, l)| (*n, *l)), Some((3, false)));
+    }
+
+    #[test]
+    fn a_find_with_hits_is_actionable_and_one_without_is_not() {
+        for (count, actionable) in [(3, true), (0, false)] {
+            let mut a = Assistant::default();
+            a.ask("pdfs?", &here(), None).expect("request");
+            let generation = a.generation();
+            a.on_events(
+                generation,
+                &[
+                    step(1, "find"),
+                    done(1, 1, Some((count, false))),
+                    answer("ok"),
+                ],
+            );
+            let q = query();
+            let found = a.actionable_at(1);
+            assert_eq!(
+                found,
+                actionable.then_some(Actionable::Found(&q)),
+                "count {count}"
+            );
+        }
+    }
+
+    #[test]
+    fn steps_are_not_sent_back_to_the_model() {
+        let mut a = Assistant::default();
+        a.ask("pdfs?", &here(), None).expect("request");
+        let generation = a.generation();
+        a.on_events(
+            generation,
+            &[step(1, "list"), done(1, 1, None), answer("ok")],
+        );
+        let p = a.ask("more", &here(), None).expect("request");
+        let roles: Vec<AiChatRole> = p.messages.iter().map(|m| m.role).collect();
+        assert_eq!(
+            roles,
+            [AiChatRole::User, AiChatRole::Assistant, AiChatRole::User]
+        );
+    }
+
+    #[test]
+    fn tab_completes_the_only_matching_skill() {
+        let mut a = with_skills();
+        a.push_str("/co");
+        let names: Vec<&str> = a.skill_matches().iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["count", "copy-list"]);
+        assert!(!a.complete_skill(), "two match");
+        a.push_str("u");
+        assert!(a.complete_skill());
+        assert_eq!(a.input(), "/count ");
+        assert!(a.skill_matches().is_empty(), "past the name");
+        let mut b = with_skills();
+        b.push_str("/ba");
+        assert!(
+            b.skill_matches().is_empty(),
+            "a broken skill is not offered"
+        );
+    }
+
+    #[test]
+    fn only_a_steps_turn_unfolds() {
+        let mut a = Assistant::default();
+        a.ask("x", &here(), None).expect("request");
+        let generation = a.generation();
+        a.on_events(
+            generation,
+            &[step(1, "list"), done(1, 1, None), answer("ok")],
+        );
+        let first = a.first();
+        assert!(!a.toggle_unfold(first), "a reader's turn");
+        assert!(a.toggle_unfold(first + 1));
+        assert!(a.unfolded(first + 1));
+        assert!(a.toggle_unfold(first + 1));
+        assert!(!a.unfolded(first + 1));
+        assert!(!a.toggle_unfold(first + 2), "an answer");
     }
 }
