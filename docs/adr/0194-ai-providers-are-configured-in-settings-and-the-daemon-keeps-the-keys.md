@@ -6,8 +6,10 @@
   key; the pure-Rust keyring), with the rest chosen by the implementer
 - Protocol: 1.0.0 → 1.1.0, additive — five human-only methods
   (`ai.status`, `ai.provider_test`, `ai.secret_set`, `ai.secret_forget`,
-  `ai.reload`). Bridge: 122 → 123 (`SettingsSectionView::Ai`,
-  `SettingsView.ai_dialog`, the `ai_dialog` action).
+  `ai.reload`). The same unreleased 1.1.0 also carries `fs.list { sized }`
+  (every entry's size and date, for sorting by them), unrelated to AI.
+  Bridge: 122 → 123 (`SettingsSectionView::Ai`, `SettingsView.ai_dialog`,
+  the `ai_dialog` action).
 - Spec: `docs/superpowers/specs/2026-12-19-assistant-skills-design.md`,
   §2 and phase 1 of §10.
 
@@ -105,8 +107,10 @@ Option 3.
   picks up the change at once.
 - Good: a remote frontend configures the daemon it talks to, keyring
   included.
-- Bad: a daemon at protocol 1.0.0 answers "method not found"; Settings says
-  "this daemon does not offer AI settings" and offers nothing.
+- Bad: a 1.1 client does not connect to a 1.0 daemon left running across
+  the upgrade (`VERSION_MISMATCH`, as for any newer client). A daemon that
+  answers `ai.status` with "unsupported" gets "this daemon does not offer
+  AI settings" in Settings, and nothing more.
 - Bad, deferred: `ai.status` reports roles already resolved, so an implicit
   fallback and an explicit choice look alike; a keyless local provider reads
   "no key"; a keyring call stuck on an unlock prompt is not bounded; an old

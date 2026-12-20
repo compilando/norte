@@ -96,10 +96,18 @@ impl PaneState {
     /// hydrating what is visible. Indices outside the listing are ignored.
     #[must_use]
     pub fn needs_stat_at(&self, indices: impl IntoIterator<Item = usize>) -> Vec<VPath> {
+        // The `..` row is not an entry: its date is not this listing's.
+        let skip = usize::from(self.has_parent_row());
         indices
             .into_iter()
+            .filter(|i| *i >= skip)
             .filter_map(|i| self.entries.get(i))
-            .filter(|e| e.kind == EntryKind::File && e.size.is_none())
+            .filter(|e| match e.kind {
+                EntryKind::File => e.size.is_none(),
+                // A lazy listing (#52) leaves every folder's Date blank.
+                EntryKind::Dir => e.mtime_ms.is_none(),
+                _ => false,
+            })
             .map(|e| e.path.clone())
             .collect()
     }

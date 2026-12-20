@@ -583,6 +583,12 @@
     "limit": 500,
     "path": "file:///home/user"
   },
+  "fs_list_params_sized": {
+    "cursor": null,
+    "limit": 500,
+    "path": "file:///home/user",
+    "sized": true
+  },
   "fs_list_params_paginado": {
     "cursor": "3",
     "limit": 1000,

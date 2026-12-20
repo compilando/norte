@@ -99,10 +99,14 @@ pub trait HostBackend: Send + Sync + 'static {
     /// than there are, and without saying so the screen lies by omission.
     /// `None` = the provider does not keep count, which is NOT the same as
     /// zero.
+    ///
+    /// `sized` asks every entry's size and mtime (`fs.list`, 1.1.0): what an
+    /// order by date or size needs, since a plain listing may be lazy.
     fn list(
         &self,
         dir: VPath,
         attrs: Vec<String>,
+        sized: bool,
     ) -> BoxFuture<'static, Result<(EntryStream, Option<u64>), Error>>;
 
     /// The capabilities of ONE LOCATION (#215): the mount answers them, not
@@ -978,9 +982,10 @@ impl HostBackend for norte_client::RemoteBackend {
         &self,
         dir: VPath,
         attrs: Vec<String>,
+        sized: bool,
     ) -> BoxFuture<'static, Result<(EntryStream, Option<u64>), Error>> {
         let backend = self.clone();
-        Box::pin(async move { backend.list_stream(&dir, attrs).await })
+        Box::pin(async move { backend.list_stream_sized(&dir, attrs, sized).await })
     }
 
     fn stat(&self, path: VPath, attrs: Vec<String>) -> BoxFuture<'static, Result<Entry, Error>> {

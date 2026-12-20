@@ -421,6 +421,42 @@ pub async fn refresh_panes(
     refresh_panes_where(app, backend, events, [true, true]).await
 }
 
+/// After a re-sort: the focused pane is listed again `sized` when its new
+/// order needs a date or a size its lazy listing (#52) lacks. `[false; 2]`
+/// when nothing was missing.
+pub async fn relist_for_sort(
+    app: &mut App,
+    backend: &Backend,
+    events: &mut crate::console::Console<'_>,
+) -> [bool; 2] {
+    if !app.focused().lacks_sort_metadata() {
+        return [false; 2];
+    }
+    let mut which = [false; 2];
+    if let Some(w) = which.get_mut(app.focus()) {
+        *w = true;
+    }
+    refresh_panes_where(app, backend, events, which).await
+}
+
+/// At startup, after the session restored each pane's order: a pane
+/// ordered by date or size was listed lazily before its order was known,
+/// so it is listed again `sized` here. No painted wait: the loop has not
+/// started, and a failure leaves the listing it had.
+pub async fn sized_for_restored_sort(app: &mut App, backend: &Backend) {
+    for i in 0..app.panes.len() {
+        if app.panes[i].is_results() || !app.panes[i].lacks_sort_metadata() {
+            continue;
+        }
+        let dir = app.panes[i].dir().clone();
+        let attrs = app.columns.attr_ids_for(dir.scheme());
+        if let Ok((entries, skipped)) = listing(backend, &dir, &attrs, true).await {
+            app.panes[i].refresh_listing(entries);
+            app.panes[i].set_skipped(skipped);
+        }
+    }
+}
+
 /// [`refresh_panes`] for only the panes `which` names: the watcher says
 /// whose directory changed, and relisting the other one — maybe a remote
 /// with 50k entries — froze the keyboard for nothing (#390).
@@ -450,6 +486,7 @@ pub async fn refresh_panes_where(
         // #117: same attrs as a cd to this dir — the refresh must not leave
         // the attr cells blank (values only if requested).
         let attrs = app.columns.attr_ids_for(dir.scheme());
+        let sized = app.panes[i].sort().needs_metadata();
         // #323: this is also a wait that eats the loop, and it also froze
         // the screen — worse than navigation, because the reader did not ask
         // for it: it fires when a task finishes and on every watcher notice,
@@ -458,9 +495,13 @@ pub async fn refresh_panes_where(
         // while with nobody having touched a key.
         let started = std::time::Instant::now();
         app.busy = Some(Busy::new(BusyKind::Listing, Some(dir.clone()), Some(i)));
-        let waited =
-            crate::console::wait_painting(events, app, started, listing(backend, &dir, &attrs))
-                .await;
+        let waited = crate::console::wait_painting(
+            events,
+            app,
+            started,
+            listing(backend, &dir, &attrs, sized),
+        )
+        .await;
         app.busy = None;
         match waited {
             // The listing is COMPLETE: if it came from a cd paginated

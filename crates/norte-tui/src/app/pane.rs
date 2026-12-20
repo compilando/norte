@@ -720,6 +720,13 @@ impl Pane {
         self.state.set_sort(spec);
     }
 
+    /// The order needs dates or sizes this (lazy) listing lacks. Pure
+    /// delegate.
+    #[must_use]
+    pub fn lacks_sort_metadata(&self) -> bool {
+        self.state.lacks_sort_metadata()
+    }
+
     /// Turns the `..` row on or off (`[ui] parent_entry`). Pure delegate.
     pub fn set_parent_row(&mut self, on: bool) {
         self.state.set_parent_row(on);

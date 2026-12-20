@@ -153,7 +153,7 @@ impl State {
             // No attributes: the tree shows directory names and nothing
             // else, and requesting sizes or permissions per branch would be
             // paying for them on every folder someone expands.
-            let children = match backend.list(dir.clone(), Vec::new()).await {
+            let children = match backend.list(dir.clone(), Vec::new(), false).await {
                 Ok((stream, _)) => Some(Self::listing_branches(stream).await),
                 // A branch that cannot be read: the shared model decides
                 // (`Tree::branch_unreadable`).

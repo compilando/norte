@@ -16,6 +16,7 @@ async fn fs_list_and_stat_answer_over_the_socket() {
                 limit: None,
                 cursor: None,
                 attrs: Vec::new(),
+                sized: false,
             },
         )
         .await
@@ -92,6 +93,7 @@ async fn fs_list_malformed_or_over_cap_attrs_is_invalid_params() {
                 limit: None,
                 cursor: None,
                 attrs: vec!["MAYUS.no".into()],
+                sized: false,
             },
         )
         .await
@@ -106,6 +108,7 @@ async fn fs_list_malformed_or_over_cap_attrs_is_invalid_params() {
                 limit: None,
                 cursor: None,
                 attrs: (0..17).map(|i| format!("a.b{i}")).collect(),
+                sized: false,
             },
         )
         .await
@@ -127,6 +130,7 @@ async fn fs_list_paginated_keeps_the_start_up_attrs() {
                 limit: Some(1),
                 cursor: None,
                 attrs: vec!["mem.mode".into()],
+                sized: false,
             },
         )
         .await
@@ -167,6 +171,7 @@ async fn fs_list_limit_zero_is_invalid_params() {
                 limit: Some(0),
                 cursor: None,
                 attrs: Vec::new(),
+                sized: false,
             },
         )
         .await
@@ -189,6 +194,7 @@ async fn fs_list_unknown_cursor_is_cursor_expired() {
                     limit: Some(1),
                     cursor: Some(cur.to_string()),
                     attrs: Vec::new(),
+                    sized: false,
                 },
             )
             .await
@@ -223,6 +229,7 @@ async fn fs_list_cursor_from_another_path_is_invalid_params() {
                 limit: Some(1),
                 cursor: Some(cur),
                 attrs: Vec::new(),
+                sized: false,
             },
         )
         .await
@@ -252,6 +259,7 @@ async fn fs_list_lru_evicts_the_oldest() {
                 limit: Some(1),
                 cursor: Some(cursors[0].clone()),
                 attrs: Vec::new(),
+                sized: false,
             },
         )
         .await
@@ -294,6 +302,7 @@ async fn fs_list_ttl_expires_the_listing() {
                 limit: Some(1),
                 cursor: Some(cur),
                 attrs: Vec::new(),
+                sized: false,
             },
         )
         .await
@@ -341,6 +350,7 @@ async fn a_call_after_closing_does_not_hang() {
                 limit: None,
                 cursor: None,
                 attrs: Vec::new(),
+                sized: false,
             },
         ),
     )
@@ -393,6 +403,7 @@ async fn closing_a_connection_frees_its_retained_listings() {
         limit: Some(1),
         cursor: None,
         attrs: Vec::new(),
+        sized: false,
     };
 
     // Saturates the GLOBAL cap (256): 32 connections × 8 retained listings.
@@ -459,6 +470,7 @@ async fn fs_search_invalid_params_create_no_task() {
                 limit: None,
                 cursor: None,
                 attrs: Vec::new(),
+                sized: false,
             },
         )
         .await
@@ -487,6 +499,7 @@ async fn fs_list_valid_id_over_an_empty_catalogue_is_not_an_error() {
                 limit: None,
                 cursor: None,
                 attrs: vec!["posix.mode".into()],
+                sized: false,
             },
         )
         .await
@@ -495,4 +508,60 @@ async fn fs_list_valid_id_over_an_empty_catalogue_is_not_an_error() {
     for e in &list.entries {
         assert!(e.attrs.is_empty(), "empty catalogue = bare entries");
     }
+}
+
+/// `fs.list { sized }` (1.1.0) reaches the provider through the socket: over
+/// the LOCAL provider — whose plain listing is lazy (#52), unlike the mem
+/// one — a folder has a date only when the listing was asked `sized`.
+#[tokio::test]
+async fn a_sized_fs_list_brings_a_folders_date_over_the_socket() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("root");
+    std::fs::create_dir_all(root.join("folder")).expect("folder");
+    let socket = dir.path().join("d.sock");
+    let engine = Arc::new(Engine::new());
+    engine.register_provider(
+        Arc::new(norte_vfs_local::LocalProvider::rooted(&root)) as Arc<dyn Provider>
+    );
+    let daemon = Daemon::bind(
+        engine,
+        DaemonConfig {
+            socket_path: Some(socket.clone()),
+            idle_timeout: None,
+            listing_ttl: Duration::from_mins(2),
+            plugins_dir: Some(dir.path().to_path_buf()),
+            state_dir: None,
+        },
+    )
+    .await
+    .expect("bind");
+    let run = tokio::spawn(daemon.run());
+    let mut c = Client::connect(&socket).await.expect("connect");
+    c.initialize(client_info()).await.expect("initialize");
+    let folder_date = |sized: bool| {
+        let c = &c;
+        async move {
+            let list: FsListResult = c
+                .call(
+                    methods::FS_LIST,
+                    &FsListParams {
+                        path: vp("file:///"),
+                        limit: None,
+                        cursor: None,
+                        attrs: Vec::new(),
+                        sized,
+                    },
+                )
+                .await
+                .expect("lists");
+            list.entries
+                .iter()
+                .find(|e| e.kind == EntryKind::Dir)
+                .expect("the folder")
+                .mtime_ms
+        }
+    };
+    assert_eq!(folder_date(false).await, None, "the premise: lazy");
+    assert!(folder_date(true).await.is_some(), "sized carries the date");
+    run.abort();
 }

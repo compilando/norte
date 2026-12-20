@@ -73,6 +73,8 @@ mod engine_gc;
 mod engine_journal;
 #[path = "engine_leaf_confined.rs"]
 mod engine_leaf_confined;
+#[path = "engine_list_sized.rs"]
+mod engine_list_sized;
 #[path = "engine_local_kernel_copy.rs"]
 mod engine_local_kernel_copy;
 #[path = "engine_local_lazy_list.rs"]

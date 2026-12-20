@@ -578,8 +578,10 @@ impl PaneState {
         // The `..` row comes out BEFORE partitioning and comes back
         // afterwards: it is not an entry of the listing, so it is neither
         // hidden nor saved to the stash.
-        self.remove_parent_row();
+        // The anchor BEFORE `..` comes out: after, `self.cursor` indexes one
+        // row further down and names the next entry.
         let anchor = self.entries.get(self.cursor).map(|e| e.path.clone());
+        self.remove_parent_row();
         let quick_prev = self.quick_selected_path();
         let mut kept = Vec::with_capacity(self.entries.len());
         let mut kept_keys = Vec::with_capacity(self.sort_keys.len());
@@ -618,6 +620,21 @@ impl PaneState {
         self.sort.clone()
     }
 
+    /// The order needs a size or a date some entry of this listing does not
+    /// have: it was listed lazily (#52), and sorting it is only as right as
+    /// what was already probed. A frontend lists again `sized` then.
+    #[must_use]
+    pub fn lacks_sort_metadata(&self) -> bool {
+        use crate::sort::SortColumn;
+        let skip = usize::from(self.has_parent_row());
+        let mut real = self.entries.iter().skip(skip);
+        match self.sort.column {
+            SortColumn::Mtime => real.any(|e| e.mtime_ms.is_none()),
+            SortColumn::Size => real.any(|e| e.kind == EntryKind::File && e.size.is_none()),
+            _ => false,
+        }
+    }
+
     /// Changes the listing's sort order (#108 L7): re-sorts IN PLACE (#54
     /// keys kept — only the comparator changes), re-anchors the cursor to
     /// the selected PATH, and re-applies the live quick search. Marks are
@@ -632,8 +649,10 @@ impl PaneState {
         // it does not take part in the order, it always goes first. Sorting
         // it with the rest would send it to the middle of the listing the
         // moment someone sorts by size.
-        self.remove_parent_row();
+        // The anchor BEFORE `..` comes out: after, `self.cursor` indexes one
+        // row further down and names the next entry.
         let anchor = self.entries.get(self.cursor).map(|e| e.path.clone());
+        self.remove_parent_row();
         let quick_prev = self.quick_selected_path();
         // Same anti-truncation guard as merge_keyed_spec (review m1): a zip
         // of out-of-sync parallel vecs would LOSE entries silently.

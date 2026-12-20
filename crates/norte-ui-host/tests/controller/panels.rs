@@ -452,6 +452,62 @@ async fn a_lazy_listing_gets_probed_and_cells_fill_up() {
     panic!("the cells are still blank: the probe never arrived");
 }
 
+/// Sorting a LAZY listing by date lists it again `sized` (`fs.list`,
+/// 1.1.0): without it directories never had a date and an unseen file
+/// sorted last, so "by date" was "by name" in practice.
+#[tokio::test]
+async fn sorting_a_lazy_listing_by_date_lists_it_again_sized() {
+    let mut f = Fake {
+        lazy: true,
+        ..Fake::default()
+    };
+    f.put(
+        "mem:///casa",
+        vec![(b"dir".to_vec(), true), (b"a.txt".to_vec(), false)],
+    );
+    let backend = Arc::new(f);
+    let (h, _snap) = host_tree(Arc::clone(&backend)).await;
+    assert_eq!(
+        *backend.sized_requests.lock().expect("sized"),
+        [false],
+        "by name, the fast listing"
+    );
+    h.dispatch(UiAction::SortBy {
+        slot_id: 1,
+        column: "mtime".to_owned(),
+    })
+    .await
+    .expect("host alive");
+    let mut sub = h.subscribe();
+    // The folder's date cell fills: only the sized listing carries one.
+    snapshot_until(&h, &mut sub, "the folder has a date", |s| {
+        listing(s)
+            .rows
+            .iter()
+            .find(|r| r.kind == norte_ui_host::dto::RowKind::Dir)?
+            .cells
+            .iter()
+            .find(|c| c.column == "mtime")?
+            .text
+            .clone()
+    })
+    .await;
+    // Sorting again by date reverses it and does not list a third time.
+    h.dispatch(UiAction::SortBy {
+        slot_id: 1,
+        column: "mtime".to_owned(),
+    })
+    .await
+    .expect("host alive");
+    h.dispatch(UiAction::Resync).await.expect("host alive");
+    let _ = next_snapshot(&mut sub).await;
+    assert_eq!(
+        *backend.sized_requests.lock().expect("sized"),
+        [false, true],
+        "once sized, a re-sort needs no listing"
+    );
+}
+
 /// Whatever was already probed is not probed again: a `stat` per repaint
 /// would be a loop against the daemon, and a failing one would be forever.
 #[tokio::test]

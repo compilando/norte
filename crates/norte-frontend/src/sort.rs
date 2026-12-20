@@ -50,6 +50,14 @@ impl SortSpec {
             }
         }
     }
+
+    /// Whether this order needs every entry's size or mtime — which a lazy
+    /// listing (#52) does not carry, so it has to be listed `sized`
+    /// (`fs.list`, 1.1.0).
+    #[must_use]
+    pub fn needs_metadata(&self) -> bool {
+        matches!(self.column, SortColumn::Size | SortColumn::Mtime)
+    }
 }
 
 /// Sort column (#108): the built-ins and, since ADR 0144, any provider

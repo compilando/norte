@@ -430,8 +430,8 @@ mod tests {
     /// #52: `needs_stat_window` hydrates what's VISIBLE, not just what's
     /// focused — the Size/Date columns came out blank in every row except
     /// the cursor's. Both panes get painted at once, so both contribute
-    /// candidates (the focused one first); out of radius, no; a Dir, never;
-    /// already hydrated, not either.
+    /// candidates (the focused one first); out of radius, no; a Dir with no
+    /// date, yes (its Date column); already hydrated, not either.
     #[test]
     fn needs_stat_window_covers_both_panes_within_the_radius() {
         let lazy = |n: &str| {
@@ -466,8 +466,8 @@ mod tests {
             "out of radius doesn't get probed: {names:?}"
         );
         assert!(
-            !names.iter().any(|n| n.contains("z-dir")),
-            "a Dir is never probed: {names:?}"
+            names.iter().any(|n| n.contains("z-dir")),
+            "a Dir with no date is probed, for its Date column: {names:?}"
         );
         assert!(
             names
@@ -482,7 +482,7 @@ mod tests {
         assert_eq!(window[0].0, 0, "the focused pane goes first");
 
         // A generous radius reaches both panes' whole listing.
-        assert_eq!(app.needs_stat_window(64).len(), 4);
+        assert_eq!(app.needs_stat_window(64).len(), 5);
     }
 
     /// #52: `focused_needs_stat` flags the focused File entry with NO

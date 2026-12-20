@@ -1263,10 +1263,11 @@ fn golden_methods() {
     // 232 → 236 in 0.87.0: `ai.chat` — the params with both roles, the
     // result once per turn kind, and one of a kind a later daemon may add.
     // 236 → 249 in 1.1.0: Settings → AI. Every key origin and every test
-    // reason appears, plus the shapes a later daemon may send.
+    // reason appears, plus the shapes a later daemon may send. 249 → 250:
+    // `fs.list { sized }`.
     assert_eq!(
         fixtures.len(),
-        249,
+        250,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -3775,6 +3776,7 @@ fn check_methods_fs_params(fixtures: &BTreeMap<String, Value>) {
             limit: None,
             cursor: None,
             attrs: Vec::new(),
+            sized: false,
         },
     );
     check_one(
@@ -3785,6 +3787,7 @@ fn check_methods_fs_params(fixtures: &BTreeMap<String, Value>) {
             limit: Some(1000),
             cursor: Some("3".to_owned()),
             attrs: Vec::new(),
+            sized: false,
         },
     );
     check_one(
@@ -3795,6 +3798,20 @@ fn check_methods_fs_params(fixtures: &BTreeMap<String, Value>) {
             limit: Some(500),
             cursor: None,
             attrs: vec!["posix.mode".to_owned(), "posix.uid".to_owned()],
+            sized: false,
+        },
+    );
+    // 1.1.0: `sized` travels only when set — the cases above, without it,
+    // are the proof that an ordinary listing's JSON did not change.
+    check_one(
+        fixtures,
+        "fs_list_params_sized",
+        &FsListParams {
+            path: vpath("file:///home/user"),
+            limit: Some(500),
+            cursor: None,
+            attrs: Vec::new(),
+            sized: true,
         },
     );
     check_one(

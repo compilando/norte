@@ -564,6 +564,9 @@ pub enum After {
     /// A context-menu verb was picked (`App::pending_context_verb`): the
     /// run loop runs it, since opening a place is a `cd`.
     ContextVerb,
+    /// A header click sorted the focused pane by date or size and its lazy
+    /// listing (#52) lacks them: the run loop lists it again `sized`.
+    Resorted,
     /// Double click on a row: dispatches `nav.enter`, THE SAME command as
     /// the keyboard's (never a second path that enters directories on its
     /// own).
@@ -1305,6 +1308,10 @@ fn sort_by_title(app: &mut App, col: u16, row: u16) -> Option<After> {
     app.set_focus(pane);
     if let Some(column) = norte_frontend::columns::sort_column_id(&id) {
         app.sort_focused_by(column);
+        // Listing again is async and needs the backend: the run loop does it.
+        if app.focused().lacks_sort_metadata() {
+            return Some(After::Resorted);
+        }
     }
     Some(After::Nothing)
 }
@@ -2572,6 +2579,7 @@ pub async fn on_mouse(
                 run_context_verb(app, backend, events, work, picked).await;
             }
         }
+        self::After::Resorted => relist_after_sort(app, backend, events, work).await,
     }
 }
 
@@ -2599,6 +2607,26 @@ fn subject_still_there(app: &crate::app::App, subject: &crate::context_menu::Sub
 /// A side panel's row is re-checked first: drives landing or a branch
 /// unfolding move the rows, and a verb must not act on whatever now sits
 /// at that index.
+/// After a re-sort by date or size: the focused pane's lazy listing is
+/// listed again `sized`, and the drainers released as after any refresh.
+async fn relist_after_sort(
+    app: &mut crate::app::App,
+    backend: &norte_core::backend::Backend,
+    events: &mut crate::console::Console<'_>,
+    work: &mut crate::jobs::InFlight,
+) {
+    let refreshed = crate::refresh::relist_for_sort(app, backend, events).await;
+    crate::refresh::after_panes_refresh(
+        app,
+        backend,
+        refreshed,
+        &mut work.fill,
+        &mut work.decorate,
+        &mut work.probed,
+        &mut work.search,
+    );
+}
+
 pub(crate) async fn run_context_verb(
     app: &mut crate::app::App,
     backend: &norte_core::backend::Backend,
@@ -2629,6 +2657,7 @@ pub(crate) async fn run_context_verb(
                 .and_then(|c| norte_frontend::columns::sort_column_id(&c))
             {
                 app.sort_focused_by(column);
+                relist_after_sort(app, backend, events, work).await;
             }
         }
         (Verb::HideColumn, Subject::Column { pane, id }) => {

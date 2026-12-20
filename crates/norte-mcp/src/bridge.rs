@@ -302,6 +302,8 @@ impl Bridge {
                     // The bridge does not expose provider attrs (ADR 0039,
                     // block 1 = wire only): empty = none delivered.
                     attrs: Vec::new(),
+                    // An agent does not sort a screen: lazy, as before.
+                    sized: false,
                 },
             )
             .await?;

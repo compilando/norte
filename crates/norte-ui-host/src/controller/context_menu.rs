@@ -540,7 +540,9 @@ impl State {
     ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         let index = |row: usize| u32::try_from(row).unwrap_or(u32::MAX);
         match (verb, subject) {
-            (Verb::SortByColumn, Subject::Column(c)) => self.sort_by(self.active(), &c),
+            (Verb::SortByColumn, Subject::Column(c)) => {
+                self.sort_by(self.active(), &c, backend, mailbox)
+            }
             (Verb::HideColumn, Subject::Column(c)) => self.hide_column(&c, backend, mailbox),
             // What a click on the row does: `activate_place` /
             // `TreeActivateRow`, generation check included.

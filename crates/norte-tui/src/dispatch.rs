@@ -882,8 +882,22 @@ pub async fn dispatch(
         // belongs to a listing, like the cursor.
         Command::PaneSortName => app.sort_focused_by(norte_frontend::SortColumn::Name),
         Command::PaneSortExt => app.sort_focused_by(norte_frontend::SortColumn::Extension),
-        Command::PaneSortSize => app.sort_focused_by(norte_frontend::SortColumn::Size),
-        Command::PaneSortTime => app.sort_focused_by(norte_frontend::SortColumn::Mtime),
+        // By size or date a lazy listing (#52) has nothing to sort by: it is
+        // listed again `sized`, the same refresh a mutation gets.
+        Command::PaneSortSize => {
+            app.sort_focused_by(norte_frontend::SortColumn::Size);
+            let refreshed = crate::refresh::relist_for_sort(app, backend, events).await;
+            if refreshed != [false; 2] {
+                cd_outcome = Cd::Refreshed(refreshed);
+            }
+        }
+        Command::PaneSortTime => {
+            app.sort_focused_by(norte_frontend::SortColumn::Mtime);
+            let refreshed = crate::refresh::relist_for_sort(app, backend, events).await;
+            if refreshed != [false; 2] {
+                cd_outcome = Cd::Refreshed(refreshed);
+            }
+        }
         // The "sort menu" is the columns dialog: that is where the column,
         // the direction and `dirs_first` are, and `dialog.sort` sorts by the
         // row under the cursor. A second screen for the same thing would be

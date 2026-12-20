@@ -3969,7 +3969,9 @@ impl State {
                 h.draining = Some(token);
             }
             self.request_catalog(&dir, backend_arc, mailbox);
-            let stream = backend.list(dir.clone(), self.attrs_de(&dir)).await;
+            // A restored session may open sorted by date or size (#52).
+            let sized = self.slots[&id].pane.sort().needs_metadata();
+            let stream = backend.list(dir.clone(), self.attrs_de(&dir), sized).await;
             let res = Self::first_page(stream, id, token, mailbox.clone()).await;
             self.lands_on(id, dir, res);
             // The footer's free space (spec 2026-09-10): also on startup,
@@ -4158,7 +4160,9 @@ impl State {
                 self.adornar(slot_id, backend, mailbox);
                 (self.applied(), vec![self.patch_rows_of(slot_id)])
             }
-            UiAction::SortBy { slot_id, column } => self.sort_by(*slot_id, column),
+            UiAction::SortBy { slot_id, column } => {
+                self.sort_by(*slot_id, column, backend, mailbox)
+            }
             UiAction::ResizeColumn {
                 slot_id,
                 column,

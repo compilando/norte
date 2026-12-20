@@ -2861,6 +2861,10 @@
         "path": {
           "$ref": "#/$defs/VPath",
           "description": "Directory to list. MANDATORY when continuing too (validates that the\n`cursor` corresponds to THIS listing)."
+        },
+        "sized": {
+          "description": "Every entry with its size and mtime (1.1.0). A listing is LAZY by\ndefault (#52): a fast provider leaves both `None` and the client\nasks for the visible rows afterwards — so sorting by date or size\ncannot be right, directories never get a date and an unseen file\nsorts last. A client sorting by one of those sets this and pays one\n`lstat` per entry on the open directory. A 1.0 client never sends it\nand keeps the lazy listing it had. Only a NEW listing reads it; a\ncontinuation keeps the listing's own. A provider with no cheaper way\nlists as it always does — its entries may still carry `None`. Alone,\nan entry whose `lstat` fails comes back without metadata; with\n`attrs` it ends the listing, as an attribute listing always has.",
+          "type": "boolean"
         }
       },
       "required": [

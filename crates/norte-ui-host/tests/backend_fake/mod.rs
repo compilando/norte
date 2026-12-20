@@ -165,8 +165,10 @@ pub struct Fake {
     /// The write fails with a conflict: another window wrote in between.
     pub conflict: bool,
     /// The listing comes LAZY, like the local provider's: no size, no date.
-    /// Whoever wants them can probe.
+    /// Whoever wants them can probe — or list `sized`.
     pub lazy: bool,
+    /// `sized` of every `list`, in order (`fs.list { sized }`, 1.1.0).
+    pub sized_requests: std::sync::Mutex<Vec<bool>>,
     /// `stat` answers with the name in UPPERCASE: another spelling of the
     /// same thing, like a case-insensitive server or an HFS+ in NFD.
     pub stat_grita: bool,
@@ -2318,8 +2320,10 @@ impl HostBackend for Fake {
         &self,
         dir: VPath,
         attrs: Vec<String>,
+        sized: bool,
     ) -> BoxFuture<'static, Result<(norte_client::EntryStream, Option<u64>), Error>> {
         self.attrs_requests.lock().expect("attrs").push(attrs);
+        self.sized_requests.lock().expect("sized").push(sized);
         self.listed_dirs.lock().expect("listed").push(dir.clone());
         self.listings.fetch_add(1, Ordering::SeqCst);
         self.heartbeat();
@@ -2340,7 +2344,8 @@ impl HostBackend for Fake {
         }
         // Counted AFTER the `NotFound`: what does not fly is not waited for.
         self.requests.fetch_add(1, Ordering::SeqCst);
-        let lazy = self.lazy;
+        // `sized` is what a lazy provider answers with an `lstat` per entry.
+        let lazy = self.lazy && !sized;
         // The directory the provider hangs its entries under. With
         // `padre_different`, ANOTHER spelling of the same place.
         let padre = if self.padre_different {
@@ -2387,7 +2392,11 @@ impl HostBackend for Fake {
                     // provider's listing (#52), where the size gets probed
                     // separately.
                     size: if es_dir || lazy { None } else { Some(1) },
-                    mtime_ms: None,
+                    // A listing that stats (not `lazy`, or `sized`) has a
+                    // date on every entry, folders included — as a real
+                    // provider does; a lazy one has none, and the probe
+                    // asks for it.
+                    mtime_ms: (!lazy).then_some(1_700_000_000_000),
                     attrs: {
                         let mut m = std::collections::BTreeMap::new();
                         // 0o100644: what a real POSIX provider actually
