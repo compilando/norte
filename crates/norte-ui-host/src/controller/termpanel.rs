@@ -53,6 +53,9 @@ impl TerminalShell for Pty {
     fn exit_code(&mut self) -> Option<i32> {
         self.0.exit_code()
     }
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
 }
 
 /// Cells the instance list takes on the right, when it shows.

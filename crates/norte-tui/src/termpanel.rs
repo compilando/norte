@@ -84,6 +84,9 @@ impl norte_frontend::terminals::TerminalShell for Pty {
     fn exit_code(&mut self) -> Option<i32> {
         self.0.exit_code()
     }
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
 }
 
 /// The panel's shells (spec 2026-10-09): the same model and rules as the

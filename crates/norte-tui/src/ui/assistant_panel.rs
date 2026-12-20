@@ -137,6 +137,7 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
                 }
             }
             Turn::Answer(s) => push("  ", s, Role::Regular),
+            Turn::Command { line, .. } => push("$ ", line, Role::Match),
             Turn::Failed(s) => push("! ", s, Role::Warning),
         }
     }

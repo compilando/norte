@@ -29,8 +29,27 @@ pub enum Turn {
     },
     /// Prose.
     Answer(String),
+    /// A system command the reader runs themselves, in a new terminal tab.
+    Command {
+        /// The shell it was written for (`sh`, `powershell`).
+        shell: String,
+        /// The line, already vetted by the daemon.
+        line: String,
+        /// Why, in the model's words.
+        why: String,
+    },
     /// Why there was no turn, already translated; never sent back.
     Failed(String),
+}
+
+/// What Apply acts on: an order runs in the panes, a command opens in a
+/// new terminal tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Actionable<'a> {
+    /// A `:` order.
+    Order(&'a str),
+    /// A system command line.
+    Command(&'a str),
 }
 
 /// The most turns the conversation keeps; older ones fall off. Only the
@@ -150,6 +169,7 @@ impl Assistant {
                     Turn::Reader(s) => (AiChatRole::User, s.as_str()),
                     Turn::Order { text, .. } => (AiChatRole::Assistant, text.as_str()),
                     Turn::Answer(s) => (AiChatRole::Assistant, s.as_str()),
+                    Turn::Command { line, .. } => (AiChatRole::Assistant, line.as_str()),
                     Turn::Failed(_) => return None,
                 };
                 Some(AiChatMessage {
@@ -180,7 +200,8 @@ impl Assistant {
                 written_for,
             },
             Ok(AiChatTurn::Answer { text }) => Turn::Answer(plain(&text)),
-            Ok(AiChatTurn::Unknown | AiChatTurn::Command { .. }) => Turn::Failed(norte_i18n::t_in(
+            Ok(AiChatTurn::Command { shell, line, why }) => Turn::Command { shell, line, why },
+            Ok(AiChatTurn::Unknown) => Turn::Failed(norte_i18n::t_in(
                 norte_i18n::active(),
                 "assistant-newer-kind",
             )),
@@ -221,12 +242,12 @@ impl Assistant {
         self.dropped
     }
 
-    /// The order of the turn numbered `abs` (see [`Self::first`]), if it is
-    /// still kept and is one: a click that names a dropped turn finds
-    /// nothing rather than its neighbour.
+    /// What Apply acts on in the turn numbered `abs` (see [`Self::first`]),
+    /// if it is still kept and is actionable: a click that names a dropped
+    /// turn finds nothing rather than its neighbour.
     #[must_use]
-    pub fn order_numbered(&self, abs: usize) -> Option<&str> {
-        self.order_at(abs.checked_sub(self.dropped)?)
+    pub fn actionable_numbered(&self, abs: usize) -> Option<Actionable<'_>> {
+        self.actionable_at(abs.checked_sub(self.dropped)?)
     }
 
     /// Appends a turn under the cursor, dropping the oldest beyond
@@ -239,17 +260,20 @@ impl Assistant {
         self.cursor = self.turns.len() - 1;
     }
 
-    /// The order under the cursor, if the cursor is on one: what Apply runs.
+    /// What Apply acts on under the cursor, if the cursor is on an order or
+    /// a command.
     #[must_use]
-    pub fn selected_order(&self) -> Option<&str> {
-        self.order_at(self.cursor)
+    pub fn selected_actionable(&self) -> Option<Actionable<'_>> {
+        self.actionable_at(self.cursor)
     }
 
-    /// The order of turn `i`, if that turn is one (a click on its button).
+    /// What Apply acts on in turn `i`, if that turn is an order or a
+    /// command (a click on its button).
     #[must_use]
-    pub fn order_at(&self, i: usize) -> Option<&str> {
+    pub fn actionable_at(&self, i: usize) -> Option<Actionable<'_>> {
         match self.turns.get(i) {
-            Some(Turn::Order { text, .. }) => Some(text),
+            Some(Turn::Order { text, .. }) => Some(Actionable::Order(text)),
+            Some(Turn::Command { line, .. }) => Some(Actionable::Command(line)),
             _ => None,
         }
     }
@@ -382,10 +406,13 @@ mod tests {
             text: "sel *.pdf | cp >other".into(),
             note: "n".into(),
         }));
-        assert_eq!(a.selected_order(), Some("sel *.pdf | cp >other"));
+        assert_eq!(
+            a.selected_actionable(),
+            Some(Actionable::Order("sel *.pdf | cp >other"))
+        );
         a.up();
         assert_eq!(
-            a.selected_order(),
+            a.selected_actionable(),
             None,
             "the reader's turn is not an order"
         );
@@ -597,17 +624,53 @@ mod tests {
             note: String::new(),
         }));
         let abs = a.first() + 1;
-        assert_eq!(a.order_numbered(abs), Some("sel *"));
+        assert_eq!(a.actionable_numbered(abs), Some(Actionable::Order("sel *")));
         for _ in 0..MAX_TURNS / 2 - 1 {
             a.ask("q", &here(), None).expect("request");
             a.land(Ok(AiChatTurn::Answer { text: "a".into() }));
         }
         assert_eq!(a.first(), 0, "nothing dropped yet");
-        assert_eq!(a.order_numbered(abs), Some("sel *"));
+        assert_eq!(a.actionable_numbered(abs), Some(Actionable::Order("sel *")));
         a.ask("q", &here(), None).expect("request");
         a.land(Ok(AiChatTurn::Answer { text: "a".into() }));
         assert_eq!(a.first(), 2);
-        assert_eq!(a.order_numbered(abs), None, "dropped: found nothing");
-        assert_eq!(a.order_numbered(0), None);
+        assert_eq!(a.actionable_numbered(abs), None, "dropped: found nothing");
+        assert_eq!(a.actionable_numbered(0), None);
+    }
+
+    /// A command turn is what Apply acts on, goes back to the model as its
+    /// line (so it knows what it proposed), and is numbered like an order:
+    /// once dropped by the cap, its number finds nothing.
+    #[test]
+    fn a_command_turn_is_actionable_and_goes_back_as_its_line() {
+        let mut a = Assistant::default();
+        a.ask("disk?", &here(), None).expect("request");
+        a.land(Ok(AiChatTurn::Command {
+            shell: "sh".into(),
+            line: "df -h".into(),
+            why: "Disk use.".into(),
+        }));
+        assert_eq!(
+            a.turns().last(),
+            Some(&Turn::Command {
+                shell: "sh".into(),
+                line: "df -h".into(),
+                why: "Disk use.".into(),
+            })
+        );
+        assert_eq!(a.selected_actionable(), Some(Actionable::Command("df -h")));
+        let abs = a.first() + 1;
+        assert_eq!(
+            a.actionable_numbered(abs),
+            Some(Actionable::Command("df -h"))
+        );
+        let p = a.ask("thanks", &here(), None).expect("request");
+        assert_eq!(p.messages[1].role, AiChatRole::Assistant);
+        assert_eq!(p.messages[1].text, "df -h");
+        for _ in 0..MAX_TURNS {
+            a.land(Ok(AiChatTurn::Answer { text: "a".into() }));
+            a.ask("q", &here(), None).expect("request");
+        }
+        assert_eq!(a.actionable_numbered(abs), None, "dropped: found nothing");
     }
 }

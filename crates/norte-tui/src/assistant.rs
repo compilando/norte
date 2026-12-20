@@ -4,6 +4,7 @@
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use norte_core::backend::Backend;
+use norte_frontend::assistant::Actionable;
 use norte_proto::Error;
 use norte_proto::methods::AiChatTurn;
 
@@ -128,8 +129,9 @@ pub async fn apply(
     events: &mut Console<'_>,
     work: &mut InFlight,
 ) {
-    let Some(text) = app.assistant.selected_order().map(str::to_owned) else {
-        return;
+    let text = match app.assistant.selected_actionable() {
+        Some(Actionable::Order(text)) => text.to_owned(),
+        Some(Actionable::Command(_)) | None => return,
     };
     let Ok(order) = norte_orders::parse(&text) else {
         // Vetted by the core's grammar; only a core newer than this

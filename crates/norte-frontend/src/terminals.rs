@@ -136,6 +136,15 @@ pub trait TerminalShell {
     fn take_title(&mut self) -> Option<String>;
     /// `Some(code)` once the shell ended.
     fn exit_code(&mut self) -> Option<i32>;
+    /// Writes to the shell's input, as if typed.
+    fn write(&mut self, bytes: &[u8]);
+}
+
+/// Can `line` be typed into a shell without running anything? One line, no
+/// control character at all. The core's `vet_command` applies the same rule
+/// before the line leaves it; this is the second check, at the pty.
+fn pasteable(line: &str) -> bool {
+    !line.trim().is_empty() && !line.chars().any(char::is_control)
 }
 
 /// What one [`Terminals::tick`] changed, so the frontend repaints only
@@ -173,6 +182,9 @@ pub struct Instance<S> {
     /// The shell. Kept after a non-zero exit: dead, it still holds the last
     /// screen the reader has to see.
     pub shell: S,
+    /// A line to type once the shell first prints (see
+    /// [`Terminals::queue_paste`]).
+    paste: Option<String>,
 }
 
 /// How many finished command-bar entries stay with their output.
@@ -264,9 +276,32 @@ impl<S> Terminals<S> {
             unseen: false,
             keep: false,
             shell,
+            paste: None,
         });
         self.active = Some(id);
         id
+    }
+
+    /// Types `line` into instance `id` — without Enter — once its shell
+    /// first prints: before that it may not be reading yet, and its start-up
+    /// can clear what was typed. It goes inside a bracketed paste, so a
+    /// shell that knows the mode does not act on it until the reader
+    /// presses Enter. Meant for a NEW instance only: an existing shell may
+    /// hold half a line, and typing onto it is ADR 0153's bug.
+    ///
+    /// `false`, and nothing queued, for a line with a control character
+    /// or an unknown instance.
+    pub fn queue_paste(&mut self, id: InstanceId, line: &str) -> bool {
+        if !pasteable(line) {
+            return false;
+        }
+        match self.get_mut(id) {
+            Some(i) if i.exited.is_none() => {
+                i.paste = Some(line.to_owned());
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Removes an instance (dropping its shell kills it). If it was in
@@ -367,6 +402,9 @@ impl<S> Terminals<S> {
     /// other code keeps it, without a shell, so the reader sees how it
     /// ended.
     pub fn on_exit(&mut self, id: InstanceId, code: i32) {
+        if let Some(i) = self.get_mut(id) {
+            i.paste = None;
+        }
         let kept = self.get_mut(id).is_some_and(|i| i.keep);
         if code == 0 && kept {
             if let Some(i) = self.get_mut(id) {
@@ -455,6 +493,12 @@ impl<S> Terminals<S> {
             // Pumped BEFORE asking for the exit, so the last screen holds
             // the last thing the shell said.
             if shell.pump() {
+                if let Some(line) = i.paste.take() {
+                    let mut bytes = b"\x1b[200~".to_vec();
+                    bytes.extend_from_slice(line.as_bytes());
+                    bytes.extend_from_slice(b"\x1b[201~");
+                    shell.write(&bytes);
+                }
                 if Some(i.id) == front {
                     report.active_output = true;
                 } else if !i.unseen {
@@ -739,12 +783,16 @@ mod tests {
         code: Option<i32>,
         size: Option<(u16, u16)>,
         pumped: u32,
+        written: Vec<u8>,
     }
 
     impl TerminalShell for Fake {
         fn pump(&mut self) -> bool {
             self.pumped += 1;
             std::mem::take(&mut self.output)
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            self.written.extend_from_slice(bytes);
         }
         fn resize(&mut self, size: (u16, u16)) {
             self.size = Some(size);
@@ -770,6 +818,55 @@ mod tests {
             .find(|i| i.id == id)
             .expect("an instance")
             .shell
+    }
+
+    /// The paste waits for the shell's first output (before it, the shell
+    /// may not be reading yet, and its start-up could clear what was typed),
+    /// goes in ONCE inside a bracketed paste, and never carries a newline.
+    #[test]
+    fn a_paste_waits_for_the_first_output_and_never_carries_a_newline() {
+        let (mut t, [a, _]) = fakes();
+        assert!(t.queue_paste(a, "df -h"));
+        t.tick(None);
+        assert!(shell(&mut t, a).written.is_empty(), "no output yet");
+        shell(&mut t, a).output = true;
+        t.tick(None);
+        assert_eq!(shell(&mut t, a).written, b"\x1b[200~df -h\x1b[201~");
+        shell(&mut t, a).output = true;
+        t.tick(None);
+        assert_eq!(
+            shell(&mut t, a).written,
+            b"\x1b[200~df -h\x1b[201~",
+            "written once"
+        );
+    }
+
+    /// A line with any control character is refused, not cleaned: it would
+    /// submit itself, or end the paste and drive the line editor.
+    #[test]
+    fn a_line_with_a_control_character_is_never_pasted() {
+        let (mut t, [a, _]) = fakes();
+        for bad in ["a\nb", "a\rb", "a\u{1b}[201~b", "a\u{7f}", "a\u{9b}b", ""] {
+            assert!(!t.queue_paste(a, bad), "{bad:?}");
+        }
+        shell(&mut t, a).output = true;
+        t.tick(None);
+        assert!(shell(&mut t, a).written.is_empty());
+    }
+
+    /// A shell that ends before saying anything takes its paste with it:
+    /// nothing is written to a dead pty, nor later to another instance.
+    #[test]
+    fn an_exited_shell_drops_its_paste() {
+        let (mut t, [a, b]) = fakes();
+        assert!(t.queue_paste(a, "df -h"));
+        shell(&mut t, a).code = Some(1);
+        t.tick(None);
+        shell(&mut t, b).output = true;
+        t.tick(None);
+        assert!(shell(&mut t, a).written.is_empty());
+        assert!(shell(&mut t, b).written.is_empty());
+        assert!(!t.queue_paste(InstanceId(99), "df -h"), "no such instance");
     }
 
     /// A quiet tick reports nothing: the renderer is not woken.

@@ -185,7 +185,7 @@ async fn the_selected_order_is_scrolled_into_view() {
         ask(&mut app, &backend, &mut work, &format!("q{i}")).await;
     }
     app.open_assistant();
-    while app.assistant.selected_order().is_none() {
+    while app.assistant.selected_actionable().is_none() {
         app.assistant.up();
     }
     let screen = painted(&app, 120, 16);
