@@ -42,6 +42,9 @@ const NO_SON_COLOR: &[&str] = &[
     "font-mono",
     "font-ui",
     "dialog-backdrop",
+    // A WIDTH: the assistant panel's prompt gutter, the indent its answers
+    // and orders hang from.
+    "assistant-gutter",
     // An OPACITY, not a color: how much the content of the pane without the
     // keyboard dims (ADR 0115). Asking the theme for a role would be asking
     // it to choose a color for something that paints none.

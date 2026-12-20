@@ -1,13 +1,24 @@
 // The assistant panel's painter (bridge 116, ADR 0186). The host sends the
 // turns already sanitized; this paints them with `textContent` only — model
-// text is never HTML — and keeps its own input across repaints, so a turn
+// text is never HTML — and keeps its own composer across repaints, so a turn
 // landing while the reader types does not steal the caret.
+//
+// It reads as a console: the reader's lines behind a prompt, the model's
+// answers indented under them, an order as a command block with its own
+// Apply, and the composer docked at the foot like a shell's prompt line.
 
 import type { Screen } from "../render";
 import type { AssistantSlotView } from "../types";
 import type { SlotDom } from "./dom";
 
-const inputs = new WeakMap<SlotDom, HTMLInputElement>();
+/** The docked prompt line: its field, the hint under it. */
+interface Composer {
+  root: HTMLElement;
+  input: HTMLInputElement;
+  hint: HTMLElement;
+}
+
+const composers = new WeakMap<SlotDom, Composer>();
 const wasActive = new WeakMap<SlotDom, boolean>();
 /** The latest view of each panel: the field's handlers outlive the paint
  *  that created them. */
@@ -41,6 +52,90 @@ function followTheKeyboard(dom: SlotDom, input: HTMLInputElement): void {
   }
 }
 
+/** `<kbd>` for a key the hint names. */
+function kbd(label: string): HTMLElement {
+  const k = document.createElement("kbd");
+  k.className = "assistant-key";
+  k.textContent = label;
+  return k;
+}
+
+/** A prompt mark: typographic, part of the console, hidden from readers. */
+function promptMark(text: string): HTMLElement {
+  const p = document.createElement("span");
+  p.className = "assistant-prompt";
+  p.setAttribute("aria-hidden", "true");
+  p.textContent = text;
+  return p;
+}
+
+function buildComposer(this: Screen, dom: SlotDom): Composer {
+  const root = document.createElement("div");
+  root.className = "assistant-composer";
+  const line = document.createElement("label");
+  line.className = "assistant-line";
+  const field = document.createElement("input");
+  field.type = "text";
+  field.className = "assistant-input";
+  field.spellcheck = false;
+  field.autocomplete = "off";
+  field.addEventListener("keydown", (e) => {
+    const now = views.get(dom);
+    if (now === undefined) {
+      return;
+    }
+    // Esc while a turn is in flight cancels it; otherwise it goes on and
+    // gives the keys back, as in the terminal.
+    if (e.key === "Escape" && now.pending) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.send({ action: "assistant_cancel", slot_id: now.slot_id });
+      return;
+    }
+    // Enter, the arrows and Tab belong to the field: let through, an
+    // empty Enter would open the entry under the LISTING's cursor.
+    if (!["Enter", "ArrowUp", "ArrowDown", "Tab"].includes(e.key)) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key !== "Enter" || now.pending) {
+      return;
+    }
+    if (field.value.trim() === "") {
+      // An empty Enter applies the newest order, as in the terminal; the
+      // usual confirmation still asks.
+      const index = lastOrder(now);
+      if (index >= 0) {
+        const turn = (now.first ?? 0) + index;
+        this.send({ action: "assistant_apply", slot_id: now.slot_id, turn });
+      }
+      return;
+    }
+    sent.set(dom, field.value);
+    this.send({ action: "assistant_submit", slot_id: now.slot_id, text: field.value });
+  });
+  line.append(promptMark("›"), field);
+  const hint = document.createElement("div");
+  hint.className = "assistant-hint";
+  root.append(line, hint);
+  return { root, input: field, hint };
+}
+
+/** The keys that apply right now, under the prompt line. */
+function paintHint(this: Screen, hint: HTMLElement, slot: AssistantSlotView): void {
+  const parts: (string | HTMLElement)[] = [];
+  if (slot.pending) {
+    parts.push(kbd("Esc"), " ", this.t("assistant-hint-cancel"));
+  } else {
+    parts.push(kbd("Enter"), " ", this.t("assistant-hint-send"));
+    if (lastOrder(slot) >= 0) {
+      parts.push("  ·  ", kbd("Enter"), " ", this.t("assistant-hint-apply"));
+    }
+  }
+  hint.replaceChildren(...parts);
+}
+
 export function paintAssistant(
   this: Screen,
   dom: SlotDom,
@@ -52,12 +147,17 @@ export function paintAssistant(
 
   const list = document.createElement("ol");
   list.className = "assistant-turns";
+  list.setAttribute("aria-live", "polite");
   if (slot.turns.length === 0 && !slot.pending) {
     const empty = document.createElement("li");
     empty.className = "assistant-empty";
-    empty.textContent = slot.empty;
+    empty.append(promptMark("›"));
+    const text = document.createElement("span");
+    text.textContent = slot.empty;
+    empty.append(text);
     list.append(empty);
   }
+  const newestOrder = lastOrder(slot);
   slot.turns.forEach((turn, i) => {
     const item = document.createElement("li");
     item.className = "assistant-turn";
@@ -65,7 +165,29 @@ export function paintAssistant(
     const text = document.createElement("div");
     text.className = "assistant-text";
     text.textContent = turn.text;
-    item.append(text);
+    if (turn.kind === "reader") {
+      item.append(promptMark("›"), text);
+    } else if (turn.kind === "order") {
+      const block = document.createElement("div");
+      block.className = "assistant-command";
+      const apply = document.createElement("button");
+      apply.type = "button";
+      apply.className = "assistant-apply";
+      if (i === newestOrder) {
+        apply.append(kbd("↵"), " ");
+      }
+      apply.append(this.t("assistant-apply"));
+      apply.addEventListener("click", () => {
+        // The turn's number, which the cap dropping older turns does not
+        // shift.
+        const turn = (slot.first ?? 0) + i;
+        this.send({ action: "assistant_apply", slot_id: slot.slot_id, turn });
+      });
+      block.append(promptMark(":"), text, apply);
+      item.append(block);
+    } else {
+      item.append(text);
+    }
     if (turn.note !== "") {
       const note = document.createElement("div");
       note.className = "assistant-note";
@@ -78,25 +200,16 @@ export function paintAssistant(
       w.textContent = turn.written_for;
       item.append(w);
     }
-    if (turn.kind === "order") {
-      const apply = document.createElement("button");
-      apply.type = "button";
-      apply.className = "assistant-apply";
-      apply.textContent = this.t("assistant-apply");
-      apply.addEventListener("click", () => {
-        // The turn's number, which the cap dropping older turns does not
-        // shift.
-        const turn = (slot.first ?? 0) + i;
-        this.send({ action: "assistant_apply", slot_id: slot.slot_id, turn });
-      });
-      item.append(apply);
-    }
     list.append(item);
   });
   if (slot.pending) {
     const thinking = document.createElement("li");
     thinking.className = "assistant-thinking";
-    thinking.textContent = this.t("assistant-thinking");
+    const cursor = document.createElement("span");
+    cursor.className = "assistant-cursor";
+    cursor.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = this.t("assistant-thinking");
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.className = "assistant-cancel";
@@ -104,55 +217,17 @@ export function paintAssistant(
     cancel.addEventListener("click", () => {
       this.send({ action: "assistant_cancel", slot_id: slot.slot_id });
     });
-    thinking.append(" ", cancel);
+    thinking.append(cursor, label, cancel);
     list.append(thinking);
   }
 
   views.set(dom, slot);
-  let input = inputs.get(dom);
-  if (input === undefined) {
-    const field = document.createElement("input");
-    field.type = "text";
-    field.className = "assistant-input";
-    field.addEventListener("keydown", (e) => {
-      const now = views.get(dom);
-      if (now === undefined) {
-        return;
-      }
-      // Esc while a turn is in flight cancels it; otherwise it goes on and
-      // gives the keys back, as in the terminal.
-      if (e.key === "Escape" && now.pending) {
-        e.preventDefault();
-        e.stopPropagation();
-        this.send({ action: "assistant_cancel", slot_id: now.slot_id });
-        return;
-      }
-      // Enter, the arrows and Tab belong to the field: let through, an
-      // empty Enter would open the entry under the LISTING's cursor.
-      if (!["Enter", "ArrowUp", "ArrowDown", "Tab"].includes(e.key)) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key !== "Enter" || now.pending) {
-        return;
-      }
-      if (field.value.trim() === "") {
-        // An empty Enter applies the newest order, as in the terminal; the
-        // usual confirmation still asks.
-        const index = lastOrder(now);
-        if (index >= 0) {
-          const turn = (now.first ?? 0) + index;
-          this.send({ action: "assistant_apply", slot_id: now.slot_id, turn });
-        }
-        return;
-      }
-      sent.set(dom, field.value);
-      this.send({ action: "assistant_submit", slot_id: now.slot_id, text: field.value });
-    });
-    inputs.set(dom, field);
-    input = field;
+  let composer = composers.get(dom);
+  if (composer === undefined) {
+    composer = buildComposer.call(this, dom);
+    composers.set(dom, composer);
   }
+  const input = composer.input;
   // The host took what was sent once a paint shows a turn in flight (the
   // field cannot send while one is): until then the text stays, so a
   // refused send loses nothing. Not by counting turns — at the cap the
@@ -168,13 +243,16 @@ export function paintAssistant(
   // drops the caret and hears no Esc.
   input.readOnly = slot.pending;
   input.placeholder = this.t("assistant-placeholder");
+  input.setAttribute("aria-label", this.t("assistant-placeholder"));
+  composer.root.dataset["pending"] = String(slot.pending);
+  paintHint.call(this, composer.hint, slot);
   // Only the list is replaced: taking the field out of the DOM, even to put
   // it back, drops its focus and the caret in the middle of a word.
   const old = dom.scroller.querySelector(":scope > .assistant-turns");
-  if (input.parentElement === dom.scroller && old !== null) {
+  if (composer.root.parentElement === dom.scroller && old !== null) {
     old.replaceWith(list);
   } else {
-    dom.scroller.replaceChildren(list, input);
+    dom.scroller.replaceChildren(list, composer.root);
   }
   list.lastElementChild?.scrollIntoView({ block: "end" });
   followTheKeyboard(dom, input);
