@@ -199,3 +199,4 @@ edits.
 | [0196](0196-files-are-dragged-out-of-the-window-by-the-desktops-own-drag.md) | Files are dragged out of the window by the desktop's own drag | accepted |
 | [0197](0197-more-ai-providers-vertex-by-gcloud-and-keyless-local-servers.md) | More AI providers: Vertex AI by gcloud, keyless local servers | accepted |
 | [0198](0198-the-assistant-proposes-system-commands-the-reader-runs-in-a-new-tab.md) | The assistant proposes system commands; the reader runs them in a new tab | accepted |
+| [0199](0199-the-assistant-runs-as-a-task-and-follows-skills.md) | The assistant runs as a task and follows skills | accepted |

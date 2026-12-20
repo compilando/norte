@@ -220,3 +220,35 @@ It is off until you turn it on in `norte.toml` (`[ai] enabled = true` and a
 provider). It never changes anything itself. To answer, it reads names, sizes,
 dates and your recent operations — never the contents of a file — and only
 under the folders of your two panes, minus the paths you deny in `[ai]`.
+
+### Steps and skills
+
+To answer, the assistant looks: it lists a folder, adds up sizes, finds by
+name. While it works, each step shows under your question ("find /d … 212").
+When it is done they fold into one line, "3 steps · 1.2 s": Space on an empty
+line (or a click in the window) unfolds them. If a step found files, the
+answer offers **See the N**: Enter on an empty line opens a results tab
+running that same search, so you can check the answer against the files.
+After 12 steps it stops and says it did not finish.
+
+A **skill** is a written recipe for a recurring question. Type `/` on an
+empty line to list them, Tab to complete a name, then `/largest`, `/count
+pdf` or `/find invoices` and Enter. Without a `/`, the assistant may follow a
+skill on its own, but only one that sends no file content.
+
+Your own skills are Markdown files in `<config>/skills/*.md`; one with the
+name of a built-in replaces it. A file starts with TOML between `+++` lines:
+
+```
++++
+name = "largest"          # what you type after /: a-z, 0-9 and -
+title = "What takes the most space"
+description = "Finds the biggest folders and files here."
+family = "basic"
+tools = ["list", "sizes", "find", "stat"]   # also "log"
+content = "none"          # "send" runs only when you name it
++++
+```
+
+followed by the instructions, in plain words. A file norte cannot use still
+appears in the list, marked broken, with the reason.
