@@ -15,6 +15,8 @@ mod ai_chat;
 mod ai_rename;
 #[path = "ai_run.rs"]
 mod ai_run;
+#[path = "ai_text.rs"]
+mod ai_text;
 #[path = "backend_embedded.rs"]
 mod backend_embedded;
 #[path = "backend_embedded_anchor.rs"]

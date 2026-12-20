@@ -96,6 +96,9 @@ serde_json.workspace = true
 # Transactional journal (M3-1, ADR 0023): storage + hash chain.
 sha2.workspace = true
 hmac.workspace = true
+# What the assistant reads (ADR 0200): PDF text, and DOCX/ODT XML.
+lopdf.workspace = true
+quick-xml.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 # Pure fs.search matchers (M4 live search, see the justification in the
