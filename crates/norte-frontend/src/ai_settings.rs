@@ -273,6 +273,19 @@ impl AiSection {
             .collect()
     }
 
+    /// A setting that makes the AI refuse every request, as a Fluent key:
+    /// "local models only" with the assistant's provider in the cloud.
+    #[must_use]
+    pub fn conflict(&self) -> Option<&'static str> {
+        let chat = self.current(AiRole::Chat)?;
+        let cloud = self
+            .status
+            .providers
+            .iter()
+            .any(|p| &p.name == chat && !p.is_local);
+        (self.status.local_only && cloud).then_some("ai-conflict-local-only")
+    }
+
     fn current(&self, role: AiRole) -> Option<&String> {
         match role {
             AiRole::Chat => self.status.chat.as_ref(),
@@ -1100,6 +1113,22 @@ mod tests {
         assert_eq!(provider_key_label(&p), ("ai-key-origin-not-needed", true));
         p.key = AiKeyOrigin::Keyring;
         assert_eq!(provider_key_label(&p), ("ai-key-origin-keyring", true));
+    }
+
+    /// "Local models only" with the assistant on a cloud provider: every
+    /// request is refused, and the section says so before the chat does.
+    #[test]
+    fn local_only_with_a_cloud_assistant_is_flagged() {
+        let mut s = status(&["cloud"]);
+        s.chat = Some("cloud".into());
+        assert_eq!(AiSection::from_status(&s).conflict(), None);
+        s.local_only = true;
+        assert_eq!(
+            AiSection::from_status(&s).conflict(),
+            Some("ai-conflict-local-only")
+        );
+        s.providers[0].is_local = true;
+        assert_eq!(AiSection::from_status(&s).conflict(), None);
     }
 
     #[test]
