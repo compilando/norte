@@ -124,8 +124,9 @@ fn system_prompt(here: &VPath, other: Option<&VPath>) -> String {
          {{\"kind\":\"order\"|\"answer\"|\"tool\",\"text\":...,\"note\":...,\
          \"tool\":\"\"|\"list\"|\"stat\"|\"sizes\"|\"log\",\"path\":...,\"n\":...}}. \
          For an order, `text` is the line and `note` one sentence on what it \
-         does. For an answer, `text` is the prose. For a tool, set `tool`, \
-         `path` and/or `n`.",
+         does. For an answer, `text` is the prose: plain text for a terminal, \
+         no Markdown (no `**`, no `#` headings, no backticks); a list is lines \
+         starting with `- `. For a tool, set `tool`, `path` and/or `n`.",
         here = show(here),
     )
 }

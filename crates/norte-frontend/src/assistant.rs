@@ -179,7 +179,7 @@ impl Assistant {
                 note,
                 written_for,
             },
-            Ok(AiChatTurn::Answer { text }) => Turn::Answer(text),
+            Ok(AiChatTurn::Answer { text }) => Turn::Answer(plain(&text)),
             Ok(AiChatTurn::Unknown) => Turn::Failed(norte_i18n::t_in(
                 norte_i18n::active(),
                 "assistant-newer-kind",
@@ -253,6 +253,29 @@ impl Assistant {
             _ => None,
         }
     }
+}
+
+/// An answer as a console shows it: the Markdown a model writes even when
+/// asked not to (`**bold**`, `# heading`, `* bullet`) reduced to plain text.
+/// Only `**` and line-leading marks go: a lone `*` or `_` can be part of a
+/// name (`__init__.py`).
+fn plain(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            let line = line.replace("**", "");
+            let indent = line.len() - line.trim_start().len();
+            let (lead, rest) = line.split_at(indent);
+            let hashes = rest.chars().take_while(|c| *c == '#').count();
+            if (1..=6).contains(&hashes) && rest[hashes..].starts_with(' ') {
+                format!("{lead}{}", &rest[hashes + 1..])
+            } else if let Some(item) = rest.strip_prefix("* ") {
+                format!("{lead}- {item}")
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Why a turn did not come, as the panel says it: with AI off or no
@@ -452,6 +475,25 @@ mod tests {
         let path = failure_text(&denied("ai-denied-path"), lang);
         assert!(path.contains("never leave"), "{path}");
         assert_ne!(local, path);
+    }
+
+    /// Markdown a model writes anyway reads as clutter in a console panel:
+    /// `**` and heading hashes go, `* ` bullets become `- `. Names keep their
+    /// underscores (`__init__.py`).
+    #[test]
+    fn an_answer_drops_markdown_emphasis() {
+        let mut a = Assistant::default();
+        typed(&mut a, "x");
+        a.submit(&here(), None).expect("request");
+        a.land(Ok(AiChatTurn::Answer {
+            text: "## Files\n- **Dónde cabe Zen**: a page\n* __init__.py".into(),
+        }));
+        assert_eq!(
+            a.turns().last(),
+            Some(&Turn::Answer(
+                "Files\n- Dónde cabe Zen: a page\n- __init__.py".into()
+            ))
+        );
     }
 
     /// A provider's refusal shows its status and its own words: "internal
