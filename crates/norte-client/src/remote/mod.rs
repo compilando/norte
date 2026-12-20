@@ -1316,9 +1316,10 @@ impl RemoteBackend {
     ///
     /// # Errors
     /// `NotFound` when the run is gone or was started by another
-    /// connection; `InvalidParams` for an ask that is not the pending one,
-    /// nothing pending, or `always` to a cap; `Unsupported` from a daemon
-    /// without it.
+    /// connection; `Internal` (the daemon's `INVALID_PARAMS`) for an ask
+    /// that is not the pending one, nothing pending, or `always` to a cap
+    /// — a card the run already moved past, which a frontend ignores;
+    /// `Unsupported` from a daemon without it.
     pub async fn ai_answer(
         &self,
         params: &methods::AiAnswerParams,

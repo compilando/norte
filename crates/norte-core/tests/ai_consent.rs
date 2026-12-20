@@ -106,6 +106,36 @@ fn revoke_forgets_it() {
     assert!(!store(&dir).covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
 }
 
+/// A revoke that could not be written keeps the grant where it was, in
+/// memory too: a retry must not read "nothing to remove" while the file
+/// still holds it for the next start.
+#[test]
+fn a_revoke_that_cannot_be_saved_keeps_the_grant() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let blocker = dir.path().join("not-a-dir");
+    std::fs::write(&blocker, b"x").expect("write");
+    let mut s = ConsentStore::open(blocker.join("ai-consent.json"));
+    let _ = s.grant(key("h1", "claude", "file:///casa"), 1);
+    assert!(s.revoke("read", "claude", &vp("file:///casa")).is_err());
+    assert!(s.covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
+}
+
+/// The file names granted folders: only its owner reads it.
+#[cfg(unix)]
+#[test]
+fn the_store_is_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().expect("tmp");
+    store(&dir)
+        .grant(key("h1", "claude", "file:///casa"), 1)
+        .expect("grant");
+    let mode = std::fs::metadata(dir.path().join("ai-consent.json"))
+        .expect("meta")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o077, 0, "{mode:o}");
+}
+
 #[test]
 fn a_grant_survives_reopening() {
     let dir = tempfile::tempdir().expect("tmp");

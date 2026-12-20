@@ -198,7 +198,7 @@ impl Backend {
                     return Err(Error::Internal { panic: false });
                 }
                 let limits = crate::ai_run::AiRunLimits::default();
-                // Answers are wired with `ai.answer` (Task 6 of plan 4a).
+                // The engine keeps the answer side: `Self::ai_answer`.
                 let (handle, rx, _answers) =
                     engine.ai_run_as(params, skills, limits, crate::journal::Actor::User)?;
                 Ok((TaskRef::from_handle(&handle), rx))
@@ -219,6 +219,60 @@ impl Backend {
         match self {
             Self::Embedded(engine) => Ok(load_skills(engine).await?.to_wire().skills),
             Self::Remote(r) => r.ai_skills().await.map(|res| res.skills),
+        }
+    }
+
+    /// The reader's answer to question `ask` of run `task_id` (ADR 0200).
+    ///
+    /// # Errors
+    /// `NotFound` for no such run of this connection; `Internal`, embedded
+    /// or remote, for an answer that is not to the pending question (a
+    /// card the run moved past: a frontend ignores it); `Unsupported` from
+    /// a daemon without it.
+    pub async fn ai_answer(
+        &self,
+        task_id: norte_proto::TaskId,
+        ask: u32,
+        answer: norte_proto::methods::AiRunAnswer,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Embedded(engine) => engine.ai_answer(task_id, ask, answer).map_err(|e| match e {
+                crate::ai_read::AnswerError::NoRun => Error::NotFound,
+                _ => Error::Internal { panic: false },
+            }),
+            Self::Remote(r) => r
+                .ai_answer(&norte_proto::methods::AiAnswerParams {
+                    task_id,
+                    ask,
+                    answer,
+                })
+                .await
+                .map(|_| ()),
+        }
+    }
+
+    /// The standing "always" grants that still apply (ADR 0200).
+    ///
+    /// # Errors
+    /// `Unsupported` from a daemon without it.
+    pub async fn ai_consents(&self) -> Result<Vec<norte_proto::methods::AiConsentInfo>, Error> {
+        match self {
+            Self::Embedded(engine) => Ok(engine.ai_consents(&load_skills(engine).await?)),
+            Self::Remote(r) => r.ai_consents().await.map(|res| res.consents),
+        }
+    }
+
+    /// Takes a standing grant back; `false` when there was none.
+    ///
+    /// # Errors
+    /// `Io` writing the store; `Unsupported` from a daemon without it.
+    pub async fn ai_consent_revoke(
+        &self,
+        params: &norte_proto::methods::AiConsentRevokeParams,
+    ) -> Result<bool, Error> {
+        match self {
+            Self::Embedded(engine) => engine.ai_consent_revoke(params).await,
+            Self::Remote(r) => r.ai_consent_revoke(params).await.map(|res| res.removed),
         }
     }
 

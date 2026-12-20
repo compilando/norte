@@ -34,6 +34,9 @@ struct Pending {
 /// Why an answer was not taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AnswerError {
+    /// No live run has that task id.
+    #[error("no run with that id")]
+    NoRun,
     /// The run is not waiting on that question.
     #[error("no question with that id is waiting")]
     NotPending,

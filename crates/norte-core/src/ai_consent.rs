@@ -119,12 +119,15 @@ impl ConsentStore {
     /// # Errors
     /// Writing the file.
     pub fn revoke(&mut self, skill: &str, provider: &str, root: &VPath) -> io::Result<bool> {
-        let before = self.grants.len();
+        let before = self.grants.clone();
         self.grants.retain(|g| !same(&g.key, skill, provider, root));
-        if self.grants.len() == before {
+        if self.grants.len() == before.len() {
             return Ok(false);
         }
-        self.save()?;
+        // Not saved, not forgotten: a retry must find it again, or it
+        // reads "nothing to remove" while the file keeps it for the next
+        // start.
+        self.save().inspect_err(|_| self.grants = before)?;
         Ok(true)
     }
 
@@ -162,7 +165,15 @@ impl ConsentStore {
             std::process::id(),
             SEQ.fetch_add(1, Ordering::Relaxed)
         ));
-        std::fs::write(&tmp, body)?;
+        // A new file, never one planted at that name, and the owner's
+        // only: it lists the folders the reader let go.
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+        io::Write::write_all(&mut open.open(&tmp)?, &body).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
         std::fs::rename(&tmp, path).inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
         })
