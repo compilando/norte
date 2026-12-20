@@ -108,8 +108,57 @@ fn form(name: &str, model: &str, key: &str) -> AiDialogForm {
         name: name.to_owned(),
         base_url: String::new(),
         model: model.to_owned(),
-        key: key.to_owned(),
+        secret: key.to_owned(),
     }
+}
+
+/// With a profile set, `[ai]` still goes to the user layer: it is carved
+/// out of profiles (the daemon loads it without one), so written into the
+/// profile the reload would never see it.
+#[tokio::test]
+async fn with_a_profile_set_ai_is_still_written_to_the_user_layer() {
+    let root = tempfile::tempdir().expect("temp");
+    let photos = root.path().join("profiles").join("fotos");
+    std::fs::create_dir_all(&photos).expect("mkdir");
+    std::fs::write(photos.join("norte.toml"), "[profile]\ntitle = \"Fotos\"\n").expect("write");
+    let mut f = Fake::default();
+    *f.ai.status.get_mut().expect("lock") = Some(empty_status());
+    let fake = Arc::new(f);
+    let h = host_ai(Arc::clone(&fake), root.path()).await;
+    let mut sub = h.subscribe();
+    super::search::run_by_palette(&h, &mut sub, "profile.pick").await;
+    snapshot_until(&h, &mut sub, "the profile picker with its list", |s| {
+        s.profiles
+            .as_ref()
+            .filter(|p| !p.rows.is_empty())
+            .map(|_| ())
+    })
+    .await;
+    h.dispatch(press("Enter")).await.expect("host alive");
+    snapshot_until(&h, &mut sub, "the profile set", |s| {
+        s.profiles.is_none().then_some(())
+    })
+    .await;
+
+    open_add_dialog(&h, &mut sub).await;
+    h.dispatch(UiAction::AiDialog {
+        op: AiDialogOp::Save,
+        form: form("anthropic", "claude-x", "sk-typed"),
+    })
+    .await
+    .expect("host alive");
+    let user = snapshot_until(&h, &mut sub, "the table in the user layer", |_| {
+        std::fs::read_to_string(root.path().join("norte.toml"))
+            .ok()
+            .filter(|s| s.contains("[ai.providers.anthropic]"))
+    })
+    .await;
+    assert!(user.contains("claude-x"), "{user}");
+    let profile = std::fs::read_to_string(photos.join("norte.toml")).expect("read");
+    assert!(
+        !profile.contains("[ai"),
+        "the profile is untouched: {profile}"
+    );
 }
 
 /// Save stores the key, THEN writes the table, THEN reloads — and the

@@ -205,15 +205,6 @@ pub struct AiScreen {
     pub notice: Option<&'static str>,
 }
 
-/// `None` → yes → no → `None`.
-fn cycle_tri(v: Option<bool>) -> Option<bool> {
-    match v {
-        None => Some(true),
-        Some(true) => Some(false),
-        Some(false) => None,
-    }
-}
-
 impl AiScreen {
     /// A screen still asking `ai.status`.
     #[must_use]
@@ -378,8 +369,8 @@ impl AiScreen {
                             d.dialog.pick_model(next);
                         }
                     }
-                    Field::Documents => d.dialog.documents = cycle_tri(d.dialog.documents),
-                    Field::Vision => d.dialog.vision = cycle_tri(d.dialog.vision),
+                    Field::Documents => d.dialog.cycle_documents(),
+                    Field::Vision => d.dialog.cycle_vision(),
                     _ => {}
                 }
             }
@@ -404,8 +395,8 @@ impl AiScreen {
                 _ => {}
             },
             KeyCode::Enter => match d.field {
-                Field::Documents => d.dialog.documents = cycle_tri(d.dialog.documents),
-                Field::Vision => d.dialog.vision = cycle_tri(d.dialog.vision),
+                Field::Documents => d.dialog.cycle_documents(),
+                Field::Vision => d.dialog.cycle_vision(),
                 Field::Test => {
                     d.dialog.test = TestState::Running;
                     let (spec, key) = d.dialog.test_request();
@@ -572,7 +563,9 @@ pub async fn run_job(ops: Arc<dyn AiOps>, job: AiJob, dir: PathBuf) -> Applied {
     let result = async {
         let err = |e: Error| norte_frontend::error::error_key(&e);
         if let Some((name, key)) = secret {
-            ops.secret_set(name, key).await.map_err(err)?;
+            ops.secret_set(name, key)
+                .await
+                .map_err(|e| norte_frontend::ai_settings::key_store_error_key(&e))?;
         }
         if let Some(name) = forget {
             ops.secret_forget(name).await.map_err(err)?;
@@ -641,7 +634,9 @@ pub fn on_key(
             );
         }
         Act::Run(job) => {
-            let Some(dir) = app.config_write_dir() else {
+            // The user layer, never the active profile: the daemon reads
+            // `[ai]` without one (ADR 0194).
+            let Some(dir) = norte_config::user_config_dir() else {
                 if let Some(d) = app.ai_screen.as_mut().and_then(|s| s.dialog.as_mut()) {
                     d.saving = false;
                 }

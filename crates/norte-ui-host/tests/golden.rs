@@ -711,7 +711,7 @@ fn settings_actions() -> Vec<(&'static str, UiAction)> {
                     name: "local".to_owned(),
                     base_url: "http://127.0.0.1:11434".to_owned(),
                     model: "llama3".to_owned(),
-                    key: String::new(),
+                    secret: String::new(),
                 },
             },
         ),

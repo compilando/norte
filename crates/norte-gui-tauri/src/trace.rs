@@ -127,4 +127,23 @@ mod tests {
         assert_eq!(other["input_secret"], true, "a flag is not a secret");
         assert_eq!(other["nested"][0]["Password"], "<redacted>");
     }
+
+    /// Settings → AI's dialog sends the API key with every button (ADR
+    /// 0194); the trace must never hold it.
+    #[test]
+    fn an_ai_key_never_reaches_the_trace() {
+        let action = norte_ui_host::UiAction::AiDialog {
+            op: norte_ui_host::action::AiDialogOp::Test,
+            form: norte_ui_host::action::AiDialogForm {
+                name: "work".to_owned(),
+                base_url: String::new(),
+                model: "m".to_owned(),
+                secret: "sk-ant-hunter2".to_owned(),
+            },
+        };
+        let mut v = serde_json::to_value(&action).expect("json");
+        redact(&mut v);
+        let text = v.to_string();
+        assert!(!text.contains("hunter2"), "{text}");
+    }
 }

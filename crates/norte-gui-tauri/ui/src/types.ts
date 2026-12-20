@@ -1457,7 +1457,8 @@ export interface AiDialogForm {
   name: string;
   base_url: string;
   model: string;
-  key: string;
+  /** The API key typed; `secret` so the window's trace redacts it. */
+  secret: string;
 }
 
 /** A section in the left-hand index. */

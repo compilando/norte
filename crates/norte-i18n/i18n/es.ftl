@@ -1053,6 +1053,7 @@ ai-removed = Proveedor quitado y su clave olvidada
 ai-reload-notice = IA: { $notice }
 ai-unavailable = Este daemon no ofrece los ajustes de IA; actualízalo.
 ai-loading = Preguntando al daemon…
+ai-key-store-failed = No se pudo guardar la clave: no hay llavero del sistema y secrets.age no tiene contraseña. Define NORTE_SECRETS_KEY o crea secrets.key en la carpeta de configuración de norte, y vuelve a guardar.
 ai-screen-hint = [↑/↓] mover · [enter] cambiar · [←/→] rol · [esc] volver
 ai-dialog-hint = [tab] siguiente · [←/→] elegir · [enter] actuar · [ctrl+d] quitar · [esc] cancelar
 ai-dialog-error-bad-name = Un nombre tiene de 1 a 32 minúsculas, dígitos, - o _.

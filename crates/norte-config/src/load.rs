@@ -294,6 +294,19 @@ pub struct ConfigWrite {
 /// [`std::io::Error`] if the existing TOML does not parse, if `[section]`
 /// exists with a non-table shape, or if the I/O fails.
 pub fn persist_unset(dir: &Path, section: &str, key: &str) -> std::io::Result<ConfigWrite> {
+    persist_unset_at(dir, &[section], key)
+}
+
+/// [`persist_unset`] at a nested table: removes `key` from
+/// `[ai.providers.work]` when `table` is `["ai", "providers", "work"]`. A
+/// missing file, level or key is the same documented no-op; a level that is
+/// not a table is the same error, named by its dotted path.
+///
+/// BLOCKING, like [`persist_unset`]: `spawn_blocking` in async code (rule 2).
+///
+/// # Errors
+/// As [`persist_unset`], for any level of `table`.
+pub fn persist_unset_at(dir: &Path, table: &[&str], key: &str) -> std::io::Result<ConfigWrite> {
     use std::io::{Error, ErrorKind};
     let declared = dir.join(NORTE_TOML);
     // With no file there is nothing to remove, and the lock must not create it.
@@ -329,28 +342,29 @@ pub fn persist_unset(dir: &Path, section: &str, key: &str) -> std::io::Result<Co
         }
         Err(e) => return Err(e),
     };
-    // The same shape guard as `persist_set`, and for the same reason: a
-    // `[section]` that is not a table would index into a panic.
-    let Some(existing) = doc.as_table().get(section) else {
-        return Ok(ConfigWrite {
-            path,
-            changed: false,
-        });
-    };
-    if !existing.is_table_like() {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            format!(
-                "{}: [{section}] is not a table (unexpected shape); fix it or delete it",
-                path.display()
-            ),
-        ));
+    // The same shape guard as `persist_set`, at every level, and for the
+    // same reason: a level that is not a table would index into a panic.
+    let mut level: &mut dyn toml_edit::TableLike = doc.as_table_mut();
+    for (depth, name) in table.iter().enumerate() {
+        let Some(item) = level.get_mut(name) else {
+            return Ok(ConfigWrite {
+                path,
+                changed: false,
+            });
+        };
+        let Some(next) = item.as_table_like_mut() else {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "{}: [{}] is not a table (unexpected shape); fix it or delete it",
+                    path.display(),
+                    table[..=depth].join(".")
+                ),
+            ));
+        };
+        level = next;
     }
-    let removed = doc
-        .as_table_mut()
-        .get_mut(section)
-        .and_then(toml_edit::Item::as_table_like_mut)
-        .is_some_and(|t| t.remove(key).is_some());
+    let removed = level.remove(key).is_some();
     if removed {
         write_config_file(&lock, &doc)?;
     }
@@ -4514,6 +4528,31 @@ format = "exact"
         assert_eq!(doc["ai"]["enabled"].as_bool(), Some(true));
         let again = persist_remove_table(dir.path(), &["ai", "providers", "a"]).unwrap();
         assert!(!again.changed, "removing what is not there is a no-op");
+    }
+
+    #[test]
+    fn persist_unset_at_removes_one_nested_key() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("norte.toml"),
+            "[ai.providers.a]\nkind = \"ollama\"\nvision = true\n",
+        )
+        .unwrap();
+        let at = ["ai", "providers", "a"];
+        assert!(persist_unset_at(dir.path(), &at, "vision").unwrap().changed);
+        let text = std::fs::read_to_string(dir.path().join("norte.toml")).unwrap();
+        assert!(!text.contains("vision"), "{text}");
+        assert!(text.contains("kind = \"ollama\""), "{text}");
+        assert!(!persist_unset_at(dir.path(), &at, "vision").unwrap().changed);
+        assert!(
+            !persist_unset_at(dir.path(), &["ai", "providers", "zz"], "vision")
+                .unwrap()
+                .changed,
+            "a missing level is a no-op"
+        );
+        std::fs::write(dir.path().join("norte.toml"), "ai = 3\n").unwrap();
+        let err = persist_unset_at(dir.path(), &at, "vision").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     }
 
     #[test]

@@ -586,12 +586,7 @@ impl State {
     /// "saved" and with no effect, silently.
     pub(super) fn write_dir(&self) -> Option<std::path::PathBuf> {
         use crate::settings::ConfigLayer;
-        let user = self
-            .paths
-            .config_layers
-            .iter()
-            .find(|(layer, _)| matches!(layer, ConfigLayer::User))
-            .map(|(_, p)| p.path.clone());
+        let user = self.user_write_dir();
         match (&self.profile_active, user) {
             (Some(profile), Some(user)) => Some(user.join("profiles").join(profile)),
             (None, user) => user,
@@ -604,6 +599,17 @@ impl State {
                 .rfind(|(layer, _)| matches!(layer, ConfigLayer::Profile))
                 .map(|(_, p)| p.path.clone()),
         }
+    }
+
+    /// The user layer's directory, whatever profile is set: where what the
+    /// core reads without a profile (`[ai]`, ADR 0194) has to be written.
+    pub(super) fn user_write_dir(&self) -> Option<std::path::PathBuf> {
+        use crate::settings::ConfigLayer;
+        self.paths
+            .config_layers
+            .iter()
+            .find(|(layer, _)| matches!(layer, ConfigLayer::User))
+            .map(|(_, p)| p.path.clone())
     }
 
     /// Asks for a new favorite's NAME pointing to the pane's directory

@@ -66,8 +66,8 @@ impl AiDialogState {
         }
         d.base_url = form.base_url;
         d.model = form.model;
-        if !form.key.is_empty() {
-            d.set_key(form.key);
+        if !form.secret.is_empty() {
+            d.set_key(form.secret);
             d.test = TestState::Idle;
         }
     }
@@ -138,15 +138,6 @@ pub(crate) fn preset_key(p: Preset) -> &'static str {
 /// The preset a bridge key names.
 pub(crate) fn preset_of(key: &str) -> Option<Preset> {
     Preset::ALL.iter().copied().find(|p| preset_key(*p) == key)
-}
-
-/// `None` → yes → no → `None`.
-pub(crate) fn cycle_tri(v: Option<bool>) -> Option<bool> {
-    match v {
-        None => Some(true),
-        Some(true) => Some(false),
-        Some(false) => None,
-    }
 }
 
 /// The section's rows, translated.

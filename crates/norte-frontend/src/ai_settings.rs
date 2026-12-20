@@ -124,6 +124,13 @@ pub enum AiWrite {
         /// The table path.
         table: Vec<String>,
     },
+    /// Remove `key` from the table at `table` (a provider's field).
+    UnsetAt {
+        /// The table path.
+        table: Vec<String>,
+        /// The key.
+        key: &'static str,
+    },
 }
 
 // `toml_edit::Value` has no `PartialEq`: two values are equal when they
@@ -145,6 +152,9 @@ impl PartialEq for AiWrite {
             ) => t1 == t2 && k1 == k2 && v1.to_string().trim() == v2.to_string().trim(),
             (Self::Unset { key: k1 }, Self::Unset { key: k2 }) => k1 == k2,
             (Self::RemoveTable { table: t1 }, Self::RemoveTable { table: t2 }) => t1 == t2,
+            (Self::UnsetAt { table: t1, key: k1 }, Self::UnsetAt { table: t2, key: k2 }) => {
+                t1 == t2 && k1 == k2
+            }
             _ => false,
         }
     }
@@ -174,6 +184,10 @@ impl AiWrite {
             Self::RemoveTable { table } => {
                 let t: Vec<&str> = table.iter().map(String::as_str).collect();
                 norte_config::persist_remove_table(dir, &t).map(drop)
+            }
+            Self::UnsetAt { table, key } => {
+                let t: Vec<&str> = table.iter().map(String::as_str).collect();
+                norte_config::persist_unset_at(dir, &t, key).map(drop)
             }
         }
     }
@@ -476,6 +490,9 @@ pub struct ProviderDialog {
     pub vision: Option<bool>,
     /// The last test.
     pub test: TestState,
+    /// [`Self::cycle_documents`] / [`Self::cycle_vision`] were used: only
+    /// then does an edit write the override (the status cannot show one).
+    touched: (bool, bool),
 }
 
 impl std::fmt::Debug for ProviderDialog {
@@ -491,6 +508,7 @@ impl std::fmt::Debug for ProviderDialog {
             .field("documents", &self.documents)
             .field("vision", &self.vision)
             .field("test", &self.test)
+            .field("touched", &self.touched)
             .finish()
     }
 }
@@ -516,11 +534,13 @@ impl ProviderDialog {
             documents: None,
             vision: None,
             test: TestState::Idle,
+            touched: (false, false),
         }
     }
 
     /// Editing an existing provider. The overrides start unset: the status
-    /// says what it reads, not whether that was written.
+    /// says what it reads, not whether that was written — so an edit leaves
+    /// them alone unless they are cycled ([`Self::save_plan`]).
     #[must_use]
     pub fn edit(p: &AiProviderStatus) -> Self {
         let preset = match p.kind.as_str() {
@@ -540,7 +560,20 @@ impl ProviderDialog {
             documents: None,
             vision: None,
             test: TestState::Idle,
+            touched: (false, false),
         }
+    }
+
+    /// Reads PDFs: kind decides → yes → no → kind decides.
+    pub fn cycle_documents(&mut self) {
+        self.documents = cycle_tri(self.documents);
+        self.touched.0 = true;
+    }
+
+    /// Reads images, the same cycle.
+    pub fn cycle_vision(&mut self) {
+        self.vision = cycle_tri(self.vision);
+        self.touched.1 = true;
     }
 
     /// Switches preset, keeping what was typed into the name, the model
@@ -667,22 +700,36 @@ impl ProviderDialog {
         let spec = self.spec();
         let table = provider_table(&spec.name);
         let t: Vec<&str> = table.iter().map(String::as_str).collect();
-        // Written whole: what the dialog no longer has must not survive.
-        let mut writes = vec![
-            AiWrite::RemoveTable {
+        let editing = self.editing.is_some();
+        let unset = |key| AiWrite::UnsetAt {
+            table: table.clone(),
+            key,
+        };
+        let mut writes = Vec::new();
+        // A new provider is written whole (a stale table of that name must
+        // not leak into it); an edit writes its fields and nothing else,
+        // because the overrides it was not shown must survive it.
+        if !editing {
+            writes.push(AiWrite::RemoveTable {
                 table: table.clone(),
-            },
-            AiWrite::set(&t, "kind", spec.kind.as_str()),
-            AiWrite::set(&t, "model", spec.model.as_str()),
-        ];
-        if let Some(url) = &spec.base_url {
-            writes.push(AiWrite::set(&t, "base_url", url.as_str()));
+            });
         }
-        if let Some(d) = spec.documents {
-            writes.push(AiWrite::set(&t, "documents", d));
+        writes.push(AiWrite::set(&t, "kind", spec.kind.as_str()));
+        writes.push(AiWrite::set(&t, "model", spec.model.as_str()));
+        match &spec.base_url {
+            Some(url) => writes.push(AiWrite::set(&t, "base_url", url.as_str())),
+            None if editing => writes.push(unset("base_url")),
+            None => {}
         }
-        if let Some(v) = spec.vision {
-            writes.push(AiWrite::set(&t, "vision", v));
+        for (key, value, touched) in [
+            ("documents", spec.documents, self.touched.0),
+            ("vision", spec.vision, self.touched.1),
+        ] {
+            match value {
+                Some(v) if touched || !editing => writes.push(AiWrite::set(&t, key, v)),
+                None if touched && editing => writes.push(unset(key)),
+                _ => {}
+            }
         }
         let first = names.is_empty();
         Ok(SavePlan {
@@ -690,6 +737,26 @@ impl ProviderDialog {
             writes,
             ask_enable: first && !section.status.enabled,
         })
+    }
+}
+
+/// Fluent id for an `ai.secret_set` that failed. The daemon answers
+/// "provider unavailable" when neither the keyring nor `secrets.age` (no
+/// passphrase) can take the key; that sentence names the way out.
+#[must_use]
+pub fn key_store_error_key(e: &norte_proto::Error) -> &'static str {
+    match e {
+        norte_proto::Error::ProviderUnavailable { .. } => "ai-key-store-failed",
+        _ => crate::error::error_key(e),
+    }
+}
+
+/// `None` → yes → no → `None`.
+fn cycle_tri(v: Option<bool>) -> Option<bool> {
+    match v {
+        None => Some(true),
+        Some(true) => Some(false),
+        Some(false) => None,
     }
 }
 
@@ -862,6 +929,68 @@ mod tests {
             d.save_plan(&section).expect("saves").secret.as_deref(),
             Some("sk-1")
         );
+    }
+
+    /// Editing writes the fields, not the table: an override the status
+    /// cannot show (`vision = true` on a llava model) survives a model change
+    /// or a key rotation.
+    #[test]
+    fn editing_keeps_the_overrides_it_did_not_touch() {
+        let section = AiSection::from_status(&status(&["work"]));
+        let mut d = ProviderDialog::edit(&provider("work"));
+        d.model = "m2".into();
+        let writes = d.save_plan(&section).expect("saves").writes;
+        assert!(
+            !writes
+                .iter()
+                .any(|w| matches!(w, AiWrite::RemoveTable { .. })),
+            "{writes:?}"
+        );
+        assert!(
+            !writes.iter().any(|w| matches!(
+                w,
+                AiWrite::Set {
+                    key: "documents" | "vision",
+                    ..
+                } | AiWrite::UnsetAt {
+                    key: "documents" | "vision",
+                    ..
+                }
+            )),
+            "{writes:?}"
+        );
+        assert!(writes.contains(&AiWrite::set(&["ai", "providers", "work"], "model", "m2")));
+    }
+
+    /// An override cycled back to "as its kind says" is removed, not left.
+    #[test]
+    fn editing_clears_an_override_cycled_back_to_auto() {
+        let section = AiSection::from_status(&status(&["work"]));
+        let mut d = ProviderDialog::edit(&provider("work"));
+        for _ in 0..3 {
+            d.cycle_vision();
+        }
+        assert_eq!(d.vision, None);
+        let writes = d.save_plan(&section).expect("saves").writes;
+        assert!(
+            writes.contains(&AiWrite::UnsetAt {
+                table: vec!["ai".into(), "providers".into(), "work".into()],
+                key: "vision",
+            }),
+            "{writes:?}"
+        );
+    }
+
+    /// A key the daemon could not store says where it would have gone and
+    /// what is missing — not the generic "location unavailable".
+    #[test]
+    fn a_refused_key_store_says_what_to_do() {
+        let e = norte_proto::Error::ProviderUnavailable { retryable: false };
+        assert_eq!(key_store_error_key(&e), "ai-key-store-failed");
+        let other = norte_proto::Error::PolicyDenied {
+            rule: "human-only".into(),
+        };
+        assert_eq!(key_store_error_key(&other), crate::error::error_key(&other));
     }
 
     #[test]

@@ -56,6 +56,11 @@ Option 3.
 - **Human only.** Every `ai.*` settings method refuses an agent or plugin
   actor with `PolicyDenied`: configuring where content may be sent is the
   reader's decision, like `connection.provide_secret`.
+- **`[ai]` is written to the user layer, whatever profile is set.** The
+  daemon loads `[ai]` without the profile layer, so a provider saved into a
+  profile would be "saved" and never loaded. An edit writes the provider's
+  fields, not the whole table: overrides the status cannot show
+  (`documents`, `vision`) survive unless the dialog changed them.
 - **Order of a change: key, then file, then reload.** A config never names
   a provider whose key the keyring refused. A change is never aborted once
   started (both frontends); only a test is.

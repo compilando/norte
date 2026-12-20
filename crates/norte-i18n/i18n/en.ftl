@@ -1048,6 +1048,7 @@ ai-removed = Provider removed and its key forgotten
 ai-reload-notice = AI: { $notice }
 ai-unavailable = This daemon does not offer AI settings; update it.
 ai-loading = Asking the daemon…
+ai-key-store-failed = The key could not be stored: there is no system keyring, and secrets.age has no passphrase. Set NORTE_SECRETS_KEY or create secrets.key in norte's config folder, then save again.
 ai-screen-hint = [↑/↓] move · [enter] change · [←/→] role · [esc] back
 ai-dialog-hint = [tab] next · [←/→] choose · [enter] act · [ctrl+d] remove · [esc] cancel
 ai-dialog-error-bad-name = A name is 1 to 32 lowercase letters, digits, - or _.

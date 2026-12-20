@@ -1281,8 +1281,9 @@ pub struct AiDialogForm {
     pub base_url: String,
     /// Its model.
     pub model: String,
-    /// The key typed; empty = keep the stored one.
-    pub key: String,
+    /// The API key typed; empty = keep the stored one. Named `secret` on
+    /// purpose: the window's trace redacts fields by that name.
+    pub secret: String,
 }
 
 impl std::fmt::Debug for AiDialogForm {
@@ -1293,8 +1294,8 @@ impl std::fmt::Debug for AiDialogForm {
             .field("base_url", &self.base_url)
             .field("model", &self.model)
             .field(
-                "key",
-                &if self.key.is_empty() {
+                "secret",
+                &if self.secret.is_empty() {
                     ""
                 } else {
                     "<redacted>"

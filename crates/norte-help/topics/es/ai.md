@@ -72,7 +72,10 @@ envía nada de tus ficheros.
 
 La clave va al daemon, que la guarda en el llavero del sistema (en
 `secrets.age` donde no lo hay). Nunca se escribe en `norte.toml`, no se vuelve
-a mostrar — solo puntos — y la fila del proveedor dice dónde vive.
+a mostrar — solo puntos — y la fila del proveedor dice dónde vive. En una
+máquina sin llavero, `secrets.age` necesita antes una contraseña: define
+`NORTE_SECRETS_KEY`, o ponla en `secrets.key` (modo 0600) en la carpeta de
+configuración de norte.
 
 Tres **papeles** deciden qué proveedor hace qué: el asistente, leer
 documentos y la búsqueda semántica. Cada proveedor dice además si lee PDF e

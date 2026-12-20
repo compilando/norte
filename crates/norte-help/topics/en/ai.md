@@ -72,7 +72,10 @@ sent by a test.
 
 The key goes to the daemon, which stores it in the system keyring (in
 `secrets.age` where there is none). It is never written to `norte.toml`, never
-shown again — only dots — and the provider row says where it lives.
+shown again — only dots — and the provider row says where it lives. On a
+machine with no keyring, `secrets.age` needs a passphrase first: set
+`NORTE_SECRETS_KEY`, or put it in `secrets.key` (mode 0600) in norte's config
+folder.
 
 Three **roles** decide which provider does what: the assistant, reading
 documents, and semantic search. Each provider also says whether it reads PDFs

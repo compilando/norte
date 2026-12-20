@@ -10,7 +10,7 @@ use norte_frontend::ai_settings::{AiEffect, AiRow, AiSection, AiWrite, TestState
 use norte_proto::methods::AiTestReason;
 
 use crate::action::{AiDialogForm, AiDialogOp};
-use crate::settings_ai::{AiDialogState, cycle_tri, preset_of};
+use crate::settings_ai::{AiDialogState, preset_of};
 
 /// How an AI change ended, back on the actor.
 pub(super) struct AiApplied {
@@ -139,7 +139,8 @@ impl State {
         backend: &Arc<dyn HostBackend>,
         mailbox: &mpsc::Sender<Message>,
     ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
-        let Some(dir) = self.write_dir() else {
+        // Never the profile: the daemon reads `[ai]` without one.
+        let Some(dir) = self.user_write_dir() else {
             if let Some(d) = self.settings.as_mut().and_then(|s| s.ai_dialog.as_mut()) {
                 d.saving = false;
             }
@@ -164,7 +165,10 @@ impl State {
             let result = async {
                 let err = |e: Error| norte_frontend::error::error_key(&e);
                 if let Some((name, key)) = secret {
-                    backend.ai_secret_set(name, key).await.map_err(err)?;
+                    backend
+                        .ai_secret_set(name, key)
+                        .await
+                        .map_err(|e| norte_frontend::ai_settings::key_store_error_key(&e))?;
                 }
                 if let Some(name) = forget {
                     backend.ai_secret_forget(name).await.map_err(err)?;
@@ -318,11 +322,11 @@ fn dialog_step(state: &mut AiDialogState, section: Option<&AiSection>, op: &AiDi
             Next::Paint
         }
         AiDialogOp::Documents => {
-            state.dialog.documents = cycle_tri(state.dialog.documents);
+            state.dialog.cycle_documents();
             Next::Paint
         }
         AiDialogOp::Vision => {
-            state.dialog.vision = cycle_tri(state.dialog.vision);
+            state.dialog.cycle_vision();
             Next::Paint
         }
         AiDialogOp::PickModel { index } => {

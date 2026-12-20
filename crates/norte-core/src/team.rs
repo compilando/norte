@@ -147,7 +147,7 @@ pub async fn equipar(engine: &Engine, config_dir: &Path, ia: Ia) -> Equipped {
     let layers = norte_config::standard_layers_no_project();
     done.notices
         .extend(equip_ai(engine, config_dir, layers, ia).await);
-    done.ia_renamed = ia.renamed && engine.ai_parts().is_some();
+    done.ia_renamed = ia.renamed && engine.ai_rename_provider().is_some();
     done
 }
 
@@ -196,12 +196,25 @@ pub async fn equip_ai(
         Err(e) => return vec![Notice::IaNoCargo(e.to_string())],
     };
     let mut chat = None;
-    if ia.renamed
-        && let Some(pcfg) = config.chat_provider_config().cloned()
-    {
-        match crate::ai::resolve_and_build(&pcfg, config_dir.to_path_buf()).await {
-            Ok(p) => chat = Some(p),
-            Err(e) => notices.push(Notice::IaNoAvailable(e)),
+    let mut rename = None;
+    if ia.renamed {
+        if let Some(pcfg) = config.chat_provider_config().cloned() {
+            match crate::ai::resolve_and_build(&pcfg, config_dir.to_path_buf()).await {
+                Ok(p) => chat = Some(p),
+                Err(e) => notices.push(Notice::IaNoAvailable(e)),
+            }
+        }
+        // Rename and organize keep the provider the reader named for them
+        // (ADR 0194): the same one as chat only when both resolve to it.
+        let chat_name = config.chat_provider_config().map(|p| p.name.clone());
+        match config.rename_provider_config().cloned() {
+            Some(pcfg) if Some(&pcfg.name) == chat_name.as_ref() => rename.clone_from(&chat),
+            Some(pcfg) => match crate::ai::resolve_and_build(&pcfg, config_dir.to_path_buf()).await
+            {
+                Ok(p) => rename = Some(p),
+                Err(e) => notices.push(Notice::IaNoAvailable(e)),
+            },
+            None => {}
         }
     }
     let mut embed = None;
@@ -222,7 +235,7 @@ pub async fn equip_ai(
             ));
         }
     }
-    engine.replace_ai(chat, embed, config);
+    engine.replace_ai(chat, rename, embed, config);
     notices
 }
 
@@ -309,6 +322,30 @@ mod tests {
         let notices = super::reload_ai(&engine).await;
         assert!(notices.is_empty(), "{notices:?}");
         assert!(engine.ai_parts().is_none());
+    }
+
+    /// Rename and organize send file NAMES to the provider the reader named
+    /// for that (`rename_provider`), never to the chat one: a local model
+    /// chosen to rename must not be swapped for a cloud assistant (ADR 0194).
+    #[tokio::test]
+    async fn rename_keeps_its_own_provider_beside_chat() {
+        norte_connect::disable_keyring();
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("norte.toml"),
+            "[ai]\nenabled = true\nrename_provider = \"seer\"\nchat_provider = \"talker\"\n\n\
+             [ai.providers.seer]\nkind = \"ollama\"\nmodel = \"llava\"\nvision = true\n\n\
+             [ai.providers.talker]\nkind = \"ollama\"\nmodel = \"m\"\n",
+        )
+        .expect("write");
+        let engine = crate::Engine::new();
+        let notices = super::equip_ai(&engine, dir.path(), user_layer(dir.path()), Ia::ALL).await;
+        assert!(notices.is_empty(), "{notices:?}");
+        let vision = norte_ai::AiCaps::VISION;
+        let chat = engine.ai_parts().expect("chat installed").0;
+        assert!(!chat.capabilities().contains(vision), "chat is `talker`");
+        let rename = engine.ai_rename_provider().expect("rename installed");
+        assert!(rename.capabilities().contains(vision), "rename is `seer`");
     }
 
     /// A reload before anything was equipped has nothing to reload from.

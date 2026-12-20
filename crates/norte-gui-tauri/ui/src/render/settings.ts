@@ -1161,7 +1161,7 @@ function aiDialog(this: Screen, d: AiDialogView): HTMLElement {
       name: dom.name.value,
       base_url: dom.base.value,
       model: dom.model.value,
-      key: dom.key.value,
+      secret: dom.key.value,
     };
     dom.key.value = "";
     this.send({ action: "ai_dialog", op, form });

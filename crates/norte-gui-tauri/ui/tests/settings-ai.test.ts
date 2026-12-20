@@ -102,7 +102,7 @@ describe("Settings → AI", () => {
     expect(sent.at(-1)).toEqual({
       action: "ai_dialog",
       op: { kind: "test" },
-      form: { name: "anthropic", base_url: "", model: "", key: "sk-typed" },
+      form: { name: "anthropic", base_url: "", model: "", secret: "sk-typed" },
     });
     expect(key.value).toBe("");
   });

@@ -18,9 +18,9 @@
     "action": "ai_dialog",
     "form": {
       "base_url": "http://127.0.0.1:11434",
-      "key": "",
       "model": "llama3",
-      "name": "local"
+      "name": "local",
+      "secret": ""
     },
     "op": {
       "index": 1,
