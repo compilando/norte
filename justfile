@@ -404,6 +404,25 @@ unlink:
         esac
     done
 
+# Reproduce a TUI bug in one command: isolated sandbox + fixture + `ntc` in
+# tmux (`dates`, `hidden`, `hostile`, `many`, `empty`; optional columns like
+# `name,size,mtime`). Then `just repro-keys C-F5 Down`, `just repro-shot`,
+# `just repro-stop`. See scripts/repro-tui.sh.
+repro-tui fixture columns="":
+    scripts/repro-tui.sh start {{fixture}} {{columns}}
+
+# Sends tmux keys to the repro session and prints the screen after.
+repro-keys +keys:
+    scripts/repro-tui.sh keys {{keys}}
+
+# The repro session's screen, as text.
+repro-shot:
+    scripts/repro-tui.sh shot
+
+# Ends the repro session.
+repro-stop:
+    scripts/repro-tui.sh stop
+
 # Puts `ntc` on the PATH pointing at THIS tree's binary. `~/.local/bin` comes
 # before cargo's bin on the PATH, so it beats `cargo install`.
 #
@@ -434,6 +453,9 @@ link dir="debug":
         printf '%-6s → %s\n' "$b" "$(readlink ~/.local/bin/$b)"
     done
     echo "remember: the symlink points at THIS tree; a 'just prune-all' leaves it dangling"
+    # A daemon still running the OLD build of this tree speaks the same
+    # protocol version and ignores what the new clients added: hand it over.
+    scripts/stop-stale-daemon.sh "$PWD"
 
 # Like `just link`, but `ntc`/`norte` RECOMPILE before starting.
 #
@@ -933,6 +955,9 @@ link-gui dir="debug":
         printf '%-9s → %s\n' "$b" "$(readlink ~/.local/bin/$b)"
     done
     echo "remember: the symlink points at THIS tree; a 'just prune-all' leaves it dangling"
+    # A daemon still running the OLD build of this tree speaks the same
+    # protocol version and ignores what the new clients added: hand it over.
+    scripts/stop-stale-daemon.sh "$PWD"
 
 # The PRODUCTION build, unpackaged. Needs the lockfile's Tauri CLI.
 #

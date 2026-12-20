@@ -2967,6 +2967,30 @@ pub struct FsListParams {
     pub sized: bool,
 }
 
+impl FsListParams {
+    /// A new, complete listing of `path` with every option at its default.
+    /// Write the options you need over it (`FsListParams { limit: Some(1),
+    /// ..FsListParams::new(p) }`): a field added later then costs one line
+    /// here instead of one per literal.
+    ///
+    /// ```
+    /// use norte_proto::{VPath, methods::FsListParams};
+    /// let p = VPath::parse("file:///tmp").unwrap();
+    /// let page = FsListParams { limit: Some(100), ..FsListParams::new(p) };
+    /// assert!(page.cursor.is_none() && page.attrs.is_empty() && !page.sized);
+    /// ```
+    #[must_use]
+    pub fn new(path: VPath) -> Self {
+        Self {
+            path,
+            limit: None,
+            cursor: None,
+            attrs: Vec::new(),
+            sized: false,
+        }
+    }
+}
+
 /// Result of [`FS_LIST`].
 ///
 /// Compatibility clause (ADR 0004/0017): with neither `cursor` NOR `limit`,
@@ -3050,6 +3074,24 @@ pub struct FsStatParams {
         ))
     )]
     pub attrs: Vec<String>,
+}
+
+impl FsStatParams {
+    /// `path` with no attributes requested; see [`FsListParams::new`] for
+    /// why literals should start from here.
+    ///
+    /// ```
+    /// use norte_proto::{VPath, methods::FsStatParams};
+    /// let p = FsStatParams::new(VPath::parse("file:///tmp").unwrap());
+    /// assert!(p.attrs.is_empty());
+    /// ```
+    #[must_use]
+    pub fn new(path: VPath) -> Self {
+        Self {
+            path,
+            attrs: Vec::new(),
+        }
+    }
 }
 
 /// Result of [`FS_STAT`].

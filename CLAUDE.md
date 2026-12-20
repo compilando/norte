@@ -17,6 +17,28 @@ just disk                               # Where the build cache went
 just prune                              # Reclaim it without a full rebuild
 ```
 
+### Bugs: the fast lane
+
+Decided 2026-12-20 after one sort bug took ~2 hours. A reported bug is NOT a
+feature and does not get a feature's ceremony:
+
+- **Batch them.** One `fix/batch-<date>` branch, one commit per bug (the
+  test that fails, the fix, nothing else), ONE merge and ONE push of `main`
+  at the end — the gate is paid per batch, not per bug. `just link` +
+  `just link-gui` once, at the end; they also hand over a daemon still
+  running this tree's old build (`scripts/stop-stale-daemon.sh`).
+- **No plan, ledger, ADR or whole-branch review.** A reviewer only when the
+  fix touches the wire, security or the journal, dispatched in parallel.
+  Prove a test by mutation only when the fix is subtle.
+- **Reproduce in one command**: `just repro-tui <dates|hidden|hostile|many|
+  empty> [columns]`, then `just repro-keys …` / `just repro-shot`. For the
+  window, `just gui-e2e`.
+- **Build wire params from their constructor** in tests
+  (`FsListParams { limit: Some(1), ..FsListParams::new(p) }`): a field
+  added later is one line, not one edit per literal (that cost 23 edits).
+- **Report as a table**, one line per bug; the why lives in the commit.
+- Two worktrees (`scripts/wt.sh`) only for four or more independent bugs.
+
 ### The gate budget
 
 **The gate is billed per PLAN, not per task.** Measured on the batch-rename
