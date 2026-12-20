@@ -529,7 +529,7 @@ pub struct AssistantSkillView {
     pub name: String,
     /// One line on what it does, masked.
     pub description: String,
-    /// "broken: <why>", translated and masked; empty when it can be used.
+    /// `broken: <why>`, translated and masked; empty when it can be used.
     /// A broken skill is shown, never completed.
     #[serde(default)]
     pub broken: String,
