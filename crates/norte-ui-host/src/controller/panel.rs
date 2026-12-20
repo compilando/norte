@@ -553,9 +553,8 @@ impl State {
             return (Self::stale(StaleAction::Generation), Vec::new());
         }
         // Against the FIT, not against what is configured (ADR 0124): a drag
-        // arriving after the column was dropped would fix its width, and a
-        // fixed width takes it off the ladder forever — the name would go
-        // back to being cut off by an old event.
+        // arriving after the column was dropped would write a width for a
+        // column the user can no longer see.
         let painted = self
             .slots
             .get(&slot_id)

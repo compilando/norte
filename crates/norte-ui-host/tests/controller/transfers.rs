@@ -778,7 +778,8 @@ async fn settings_come_out_whole_in_the_hosts_language() {
         .iter()
         .filter_map(|s| match s {
             norte_ui_host::dto::SettingsSectionView::Settings { rows, .. } => Some(rows.clone()),
-            norte_ui_host::dto::SettingsSectionView::Paths { .. } => None,
+            norte_ui_host::dto::SettingsSectionView::Paths { .. }
+            | norte_ui_host::dto::SettingsSectionView::Ai { .. } => None,
         })
         .flatten()
         .collect();

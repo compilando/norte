@@ -148,15 +148,22 @@ pub struct Engine {
     rar_providers: std::sync::Mutex<std::collections::VecDeque<(String, Arc<dyn Provider>)>>,
     /// The RAR reader found on `PATH`, once found.
     rar_discovered: std::sync::Mutex<Option<norte_vfs_rar::Delegate>>,
-    /// AI provider for the reviewable rename (M4-A2, ADR 0031). `None` = no
-    /// AI (`ai_rename_plan` → `Unsupported`). Injected with
-    /// [`Self::set_ai_provider`].
+    /// The assistant's provider (the chat role, ADR 0194). `None` = no
+    /// assistant. Injected with [`Self::set_ai_provider`].
     ai_provider: RwLock<Option<norte_ai::SharedAiProvider>>,
+    /// The provider rename and organize send NAMES to (`rename_provider`,
+    /// M4-A2, ADR 0031): its own slot, so naming a cloud chat provider never
+    /// redirects them away from the one the reader chose. `None` =
+    /// `ai_rename_plan` → `Unsupported`.
+    ai_rename: RwLock<Option<norte_ai::SharedAiProvider>>,
     /// EMBEDDINGS provider (M4-IA-2, ADR 0031 A3). Separate from the chat
     /// one: `[ai].embed_provider` can name a different provider/model.
     /// `None` = no embeddings (`index.embed` → `Unsupported`). Injected with
     /// [`Self::set_ai_embed_provider`].
     ai_embed: RwLock<Option<norte_ai::SharedAiProvider>>,
+    /// Where `[ai]` came from (config dir, layers, which providers), for a
+    /// reload without a restart. `None` = never equipped.
+    ai_source: RwLock<Option<crate::team::AiSource>>,
     /// `[ai]` config (opt-in/local-only/denied-paths). Default disabled → the
     /// gate rejects every AI operation.
     ai_config: RwLock<crate::ai::AiConfig>,
@@ -365,7 +372,9 @@ impl Engine {
             rar_providers: std::sync::Mutex::new(std::collections::VecDeque::new()),
             rar_discovered: std::sync::Mutex::new(None),
             ai_provider: RwLock::new(None),
+            ai_rename: RwLock::new(None),
             ai_embed: RwLock::new(None),
+            ai_source: RwLock::new(None),
             ai_config: RwLock::new(crate::ai::AiConfig::default()),
             index: None,
             spool: RwLock::new(None),
@@ -1278,11 +1287,13 @@ impl Engine {
         ))
     }
 
-    /// Injects the AI provider for the reviewable rename (M4-A2, ADR 0031).
+    /// Injects one AI provider for the assistant AND for rename/organize
+    /// (M4-A2, ADR 0031) — what a single-provider setup and the tests need.
     ///
     /// # Panics
-    /// Only from poisoning of the internal lock (unrecoverable).
+    /// Only from poisoning of the internal locks (unrecoverable).
     pub fn set_ai_provider(&self, provider: norte_ai::SharedAiProvider) {
+        *self.ai_rename.write().expect("ai_rename lock is sound") = Some(Arc::clone(&provider));
         *self.ai_provider.write().expect("ai_provider lock is sound") = Some(provider);
     }
 
@@ -1297,6 +1308,61 @@ impl Engine {
         *self.ai_embed.write().expect("ai_embed lock is sound") = Some(provider);
     }
 
+    /// Replaces everything `[ai]` installed in one go: the assistant's
+    /// provider, the embeddings one (`None` uninstalls either) and the
+    /// config. What a reload does once the new file has loaded.
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal locks.
+    pub(crate) fn replace_ai(
+        &self,
+        chat: Option<norte_ai::SharedAiProvider>,
+        rename: Option<norte_ai::SharedAiProvider>,
+        embed: Option<norte_ai::SharedAiProvider>,
+        config: crate::ai::AiConfig,
+    ) {
+        *self.ai_provider.write().expect("ai_provider lock is sound") = chat;
+        *self.ai_rename.write().expect("ai_rename lock is sound") = rename;
+        *self.ai_embed.write().expect("ai_embed lock is sound") = embed;
+        *self.ai_config.write().expect("ai_config lock is sound") = config;
+    }
+
+    /// The provider rename and organize send names to (`None`: none).
+    pub(crate) fn ai_rename_provider(&self) -> Option<norte_ai::SharedAiProvider> {
+        self.ai_rename
+            .read()
+            .expect("ai_rename lock is sound")
+            .clone()
+    }
+
+    /// `[ai] max_output_tokens` applied to `req` (see
+    /// [`crate::ai::AiConfig::cap_output`]).
+    fn cap_output(&self, req: &mut norte_ai::ChatRequest) {
+        self.ai_config
+            .read()
+            .expect("ai_config lock is sound")
+            .cap_output(req);
+    }
+
+    /// Where `[ai]` was equipped from, so `ai.reload` can do it again.
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub(crate) fn set_ai_source(&self, source: crate::team::AiSource) {
+        *self.ai_source.write().expect("ai_source lock is sound") = Some(source);
+    }
+
+    /// See [`Self::set_ai_source`].
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub(crate) fn ai_source(&self) -> Option<crate::team::AiSource> {
+        self.ai_source
+            .read()
+            .expect("ai_source lock is sound")
+            .clone()
+    }
+
     /// Sets the `[ai]` config (opt-in/local-only/denied-paths). Without it
     /// the gate rejects every AI operation (default disabled).
     ///
@@ -1304,6 +1370,17 @@ impl Engine {
     /// Only from poisoning of the internal lock.
     pub fn set_ai_config(&self, config: crate::ai::AiConfig) {
         *self.ai_config.write().expect("ai_config lock is sound") = config;
+    }
+
+    /// A snapshot of the loaded `[ai]` config (Settings → AI's status).
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub(crate) fn ai_config_snapshot(&self) -> crate::ai::AiConfig {
+        self.ai_config
+            .read()
+            .expect("ai_config lock is sound")
+            .clone()
     }
 
     /// The installed AI provider and a snapshot of the `[ai]` config, for the
@@ -1388,12 +1465,7 @@ impl Engine {
             return Err(Error::InvalidPath);
         }
 
-        let provider = self
-            .ai_provider
-            .read()
-            .expect("ai_provider lock is sound")
-            .clone()
-            .ok_or(Error::Unsupported)?;
+        let provider = self.ai_rename_provider().ok_or(Error::Unsupported)?;
 
         // PRE-content gate: nothing goes out until it passes (spec §9). The
         // config clone avoids holding the lock across the awaits.
@@ -1452,8 +1524,9 @@ impl Engine {
             return Ok(crate::ai::RenamePlan::default());
         }
 
-        let req = crate::ai::build_rename_prompt(&names, instruction)
+        let mut req = crate::ai::build_rename_prompt(&names, instruction)
             .map_err(|e| ai_to_proto_error(&e))?;
+        self.cap_output(&mut req);
         // What is measured about the exchange, and what is NOT. Here it is
         // known whether the typed-output contract actually traveled
         // (`structured`), and without that there is no way to know whether
@@ -1554,12 +1627,7 @@ impl Engine {
         if only.len() > norte_proto::methods::AI_RENAME_NAMES_MAX {
             return Err(Error::InvalidPath);
         }
-        let provider = self
-            .ai_provider
-            .read()
-            .expect("ai_provider lock is sound")
-            .clone()
-            .ok_or(Error::Unsupported)?;
+        let provider = self.ai_rename_provider().ok_or(Error::Unsupported)?;
         // PRE-content gate: nothing goes out until it passes. Organize is
         // evaluated as `Rename` because that is what it is —proposing new
         // names for this directory's files—, and giving it its own `AiOp`
@@ -1601,8 +1669,9 @@ impl Engine {
         if names.is_empty() && !only.is_empty() {
             return Ok(crate::ai::OrganizePlanReply::default());
         }
-        let req = crate::ai::build_organize_prompt(&names, instruction)
+        let mut req = crate::ai::build_organize_prompt(&names, instruction)
             .map_err(|e| ai_to_proto_error(&e))?;
+        self.cap_output(&mut req);
         let structured = provider
             .capabilities()
             .contains(norte_ai::AiCaps::JSON_OUTPUT);

@@ -12,6 +12,14 @@
             "null"
           ]
         },
+        "documents": {
+          "default": null,
+          "description": "The model takes PDFs as files, over what norte knows of it.\nAbsent = the provider's own declaration.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "kind": {
           "description": "`anthropic` | `ollama` | `openai-compat`. An invalid value is not\nrejected at parse time — same pattern as `[ui] quick_search` — the AI\ngate rejects it at use, where the diagnostic can name the provider.",
           "type": "string"
@@ -19,6 +27,14 @@
         "model": {
           "description": "Model id as the provider expects it.",
           "type": "string"
+        },
+        "vision": {
+          "default": null,
+          "description": "The model takes images, over what norte knows of it. Absent = the\nprovider's own declaration.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
@@ -31,6 +47,14 @@
       "additionalProperties": false,
       "description": "The `[ai]` section of `norte.toml` (ADR 0031). All off by default.",
       "properties": {
+        "chat_provider": {
+          "default": null,
+          "description": "Provider that drives the assistant (the \"chat\" role). Absent = the\nlegacy `rename_provider`, then the only provider. Later-layer-wins.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "denied_prefixes": {
           "default": [],
           "description": "Prefixes whose content/names never leave the process. Wire strings;\nvalidated to `VPath` during merge ([`crate::load::load`]). Merge is\na UNION across layers, not last-wins: a deny never disappears by\nadding a layer (ADR 0035).",
@@ -38,6 +62,14 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "document_provider": {
+          "default": null,
+          "description": "Provider that reads file content (the \"documents\" role). Absent =\nthe chat provider. Later-layer-wins.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "embed_provider": {
           "default": null,
@@ -60,6 +92,16 @@
           "description": "Local-only mode: reject remote providers (spec §9). `Option` for the\nsame absent-vs-false reason as `enabled` above.",
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "max_output_tokens": {
+          "default": null,
+          "description": "Output token cap for every request the core builds. Absent = each\nprovider's default. Later-layer-wins.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },

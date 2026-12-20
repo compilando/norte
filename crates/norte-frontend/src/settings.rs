@@ -41,6 +41,10 @@ pub enum Section {
     Input,
     /// What norte does without being asked.
     Behavior,
+    /// AI providers, keys and roles (ADR 0194). Projected like
+    /// [`Self::Paths`]: its rows come from the daemon's `ai.status`
+    /// ([`crate::ai_settings::AiSection`]), not from [`catalog`].
+    Ai,
     /// Built from an approved plugin's manifest (S3/S4) — no entries of this
     /// kind live in [`catalog`] itself.
     Plugins,
@@ -59,6 +63,7 @@ impl Section {
         Section::OpenWith,
         Section::Input,
         Section::Behavior,
+        Section::Ai,
         Section::Plugins,
         Section::Paths,
     ];
@@ -81,6 +86,7 @@ impl Section {
             Section::OpenWith => "open-with",
             Section::Input => "input",
             Section::Behavior => "behavior",
+            Section::Ai => "ai",
             Section::Plugins => "plugins",
             Section::Paths => "paths",
         }
@@ -101,6 +107,7 @@ impl Section {
             Section::OpenWith => "settings-section-open-with",
             Section::Input => "settings-section-input",
             Section::Behavior => "settings-section-behavior",
+            Section::Ai => "settings-section-ai",
             Section::Plugins => "settings-section-plugins",
             Section::Paths => "settings-section-paths",
         }
@@ -3079,7 +3086,7 @@ mod tests {
     #[test]
     fn every_catalog_section_has_at_least_one_entry() {
         for s in Section::ORDER {
-            if matches!(s, Section::Plugins | Section::Paths) {
+            if matches!(s, Section::Ai | Section::Plugins | Section::Paths) {
                 continue; // Do not come from the catalog.
             }
             assert!(

@@ -1324,6 +1324,10 @@ pub async fn run(
             } => {
                 crate::assistant::harvest(app, &mut work, res);
             }
+            Some(res) = work.ai_settings.join_next(), if !work.ai_settings.is_empty() => {
+                // Settings → AI (ADR 0194).
+                crate::ai_screen::harvest(app, res);
+            }
             res = async {
                 match &mut work.update_check {
                     Some(h) => h.await,

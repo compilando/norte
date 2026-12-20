@@ -63,6 +63,40 @@ pub(crate) fn client() -> reqwest::Client {
         .expect("the HTTP client builds")
 }
 
+/// Sends a model-catalogue request and returns the ids found at
+/// `list[].field` (`data[].id`, `models[].name`), sorted and deduplicated.
+pub(crate) async fn model_ids(
+    req: reqwest::RequestBuilder,
+    list: &str,
+    field: &str,
+) -> Result<Vec<crate::provider::ModelInfo>, AiError> {
+    let resp = req.send().await.map_err(|e| transport(&e))?;
+    let raw = check_status(resp)?
+        .bytes()
+        .await
+        .map_err(|e| transport(&e))?;
+    let v: serde_json::Value = serde_json::from_slice(&raw)
+        .map_err(|e| AiError::Protocol(format!("invalid model list: {e}")))?;
+    let items = v
+        .get(list)
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| AiError::Protocol(format!("model list with no `{list}`")))?;
+    let mut ids: Vec<String> = items
+        .iter()
+        .filter_map(|m| m.get(field).and_then(serde_json::Value::as_str))
+        .map(str::to_owned)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    Ok(ids
+        .into_iter()
+        .map(|id| crate::provider::ModelInfo {
+            id,
+            context_window: None,
+        })
+        .collect())
+}
+
 /// Transport error (connection, DNS, TLS, timeout). `reqwest::Error`'s
 /// `Display` does not include headers: the api key is never leaked through
 /// here (rule 10).

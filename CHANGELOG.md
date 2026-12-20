@@ -7,8 +7,51 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Added
+
+- **AI providers in Settings** (ADR 0194). Settings (F11) → AI — in the
+  terminal, `ctrl+a` from Settings — lists your providers and adds one in
+  a dialog: Anthropic, OpenAI, any OpenAI-compatible endpoint, or Ollama on
+  this machine. **Test** asks the provider for its models and lets you pick
+  one, or says why it cannot (wrong key, unreachable, too slow) — within
+  ten seconds, and nothing about your files is sent.
+- **Your key, stored by the daemon in the system keyring.** Paste it once;
+  it never reaches `norte.toml`, is never shown again (only dots) and the
+  provider row says where it lives. On Linux the keyring is now always
+  available (Secret Service, no libdbus); with none, `secrets.age`.
+- **Roles and what a model reads.** Choose which provider drives the
+  assistant, reads documents and powers semantic search
+  (`chat_provider`, `document_provider`, `embed_provider` in `[ai]`; the
+  old `rename_provider` still works). Each provider says whether it reads
+  PDFs and images (`documents`, `vision`, unset = what its kind supports),
+  and `max_output_tokens` caps how long any answer may be.
+- Changes apply at once: the daemon re-reads `[ai]` without a restart.
+
+### Changed
+
+- **Protocol 1.1.0**, additive: `ai.status`, `ai.provider_test`,
+  `ai.secret_set`, `ai.secret_forget` and `ai.reload`, all refused to
+  agents and plugins. A 1.0.0 daemon answers "method not found" and
+  Settings says the daemon does not offer AI settings.
+- **With the assistant off, its panel points at Settings → AI** instead of
+  printing TOML to copy.
+- The Linux build no longer has a `linux-keyring` feature: the keyring is
+  always in.
+
 ### Fixed
 
+- **Names read first, even beside a column you once resized.** Dragging a
+  column's edge saved its width, and a saved width kept that column on
+  screen however narrow the pane got — so names stopped at ten cells
+  (`Applicati…`) next to a date with room to spare. A resized column now
+  keeps its width while it shows but hides, like any other, when the name
+  needs the room; it comes back at your width when the pane widens (ADR
+  0195). Both frontends.
+- **A new folder gets the cursor.** After F7 (or `:mkdir`), the active
+  pane's cursor lands on the folder just created, in the window and the
+  terminal, instead of staying where it was.
+- **The assistant's help breaks its lines.** Its "AI is off" text showed
+  `�` where each line should end, in the window and the terminal.
 - **The window's cursor keeps up with a held arrow.** Rows faded their
   highlight over 80 ms, longer than a key repeat, so the cursor trailed the
   key. It now moves instantly (ADR 0193).

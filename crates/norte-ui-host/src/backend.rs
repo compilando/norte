@@ -627,6 +627,42 @@ pub trait HostBackend: Send + Sync + 'static {
         Box::pin(async { Err(Error::Unsupported) })
     }
 
+    /// `ai.status` (1.1.0, ADR 0194): `[ai]` as loaded, never a key.
+    fn ai_status(&self) -> BoxFuture<'static, Result<methods::AiStatusResult, Error>> {
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
+    /// `ai.provider_test`: dropping the future withdraws the test.
+    fn ai_provider_test(
+        &self,
+        spec: methods::AiProviderSpec,
+        key: Option<String>,
+    ) -> BoxFuture<'static, Result<methods::AiProviderTestResult, Error>> {
+        let _ = (spec, key);
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
+    /// `ai.secret_set`: where the key went.
+    fn ai_secret_set(
+        &self,
+        name: String,
+        key: String,
+    ) -> BoxFuture<'static, Result<methods::AiKeyOrigin, Error>> {
+        let _ = (name, key);
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
+    /// `ai.secret_forget`: whether there was a key.
+    fn ai_secret_forget(&self, name: String) -> BoxFuture<'static, Result<bool, Error>> {
+        let _ = name;
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
+    /// `ai.reload`: what did not install, as sentences.
+    fn ai_reload(&self) -> BoxFuture<'static, Result<Vec<String>, Error>> {
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
     /// Undoes the HUMAN's work after `seq` (`journal.undo_after`, phase 7).
     /// The flagged entry stays.
     ///
@@ -1738,6 +1774,46 @@ impl HostBackend for norte_client::RemoteBackend {
     ) -> BoxFuture<'static, Result<methods::AiChatTurn, Error>> {
         let backend = self.clone();
         Box::pin(async move { backend.ai_chat(&params).await.map(|r| r.turn) })
+    }
+
+    fn ai_status(&self) -> BoxFuture<'static, Result<methods::AiStatusResult, Error>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.ai_status().await })
+    }
+
+    fn ai_provider_test(
+        &self,
+        spec: methods::AiProviderSpec,
+        key: Option<String>,
+    ) -> BoxFuture<'static, Result<methods::AiProviderTestResult, Error>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            backend
+                .ai_provider_test(&methods::AiProviderTestParams {
+                    provider: spec,
+                    key,
+                })
+                .await
+        })
+    }
+
+    fn ai_secret_set(
+        &self,
+        name: String,
+        key: String,
+    ) -> BoxFuture<'static, Result<methods::AiKeyOrigin, Error>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.ai_secret_set(&name, &key).await })
+    }
+
+    fn ai_secret_forget(&self, name: String) -> BoxFuture<'static, Result<bool, Error>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.ai_secret_forget(&name).await })
+    }
+
+    fn ai_reload(&self) -> BoxFuture<'static, Result<Vec<String>, Error>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.ai_reload().await })
     }
 
     fn undo_after(

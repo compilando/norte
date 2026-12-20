@@ -107,7 +107,8 @@ async fn apply_opens_the_usual_confirmation() {
     assert_eq!(app.key_owner(), KeyOwner::Panes);
 }
 
-/// With AI off the panel shows what to add to `norte.toml`, not an error.
+/// With AI off the panel says where to turn it on (Settings → AI), not an
+/// error.
 #[tokio::test]
 async fn ai_off_shows_how_to_turn_it_on() {
     let (mut app, backend) = rig(&[ORDER], false);
@@ -116,7 +117,7 @@ async fn ai_off_shows_how_to_turn_it_on() {
     let Some(Turn::Failed(why)) = app.assistant.turns().last() else {
         panic!("{:?}", app.assistant.turns())
     };
-    assert!(why.contains("enabled = true"), "{why}");
+    assert!(why.contains("F11"), "{why}");
 }
 
 /// `@` in the box opens the panel with the keyboard and sends the text.

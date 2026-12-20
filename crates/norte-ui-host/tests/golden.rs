@@ -209,6 +209,7 @@ fn action_tag(a: &UiAction) -> &'static str {
         UiAction::SettingsActivate { .. } => "settings_activate",
         UiAction::SettingsQuery { .. } => "settings_query",
         UiAction::SettingsSet { .. } => "settings_set",
+        UiAction::AiDialog { .. } => "ai_dialog",
         UiAction::SettingsJumpSection { .. } => "settings_jump_section",
         UiAction::SettingsReset { .. } => "settings_reset",
         UiAction::ExtensionSelectRow { .. } => "extension_select_row",
@@ -699,6 +700,19 @@ fn settings_actions() -> Vec<(&'static str, UiAction)> {
             UiAction::SettingsSet {
                 id: "ui.theme".to_owned(),
                 value: "nord".to_owned(),
+            },
+        ),
+        // The fields travel whole with the step (ADR 0194).
+        (
+            "ai_dialog",
+            UiAction::AiDialog {
+                op: norte_ui_host::action::AiDialogOp::PickModel { index: 1 },
+                form: norte_ui_host::action::AiDialogForm {
+                    name: "local".to_owned(),
+                    base_url: "http://127.0.0.1:11434".to_owned(),
+                    model: "llama3".to_owned(),
+                    secret: String::new(),
+                },
             },
         ),
     ]
@@ -2718,6 +2732,31 @@ fn reference_settings_sections() -> Vec<norte_ui_host::dto::SettingsSectionView>
                 modified: true,
             }],
         },
+        // Settings → AI (ADR 0194): one row of each kind.
+        SettingsSectionView::Ai {
+            title: "IA".to_owned(),
+            notice: Some("¿Activar la IA ahora?".to_owned()),
+            rows: vec![
+                norte_ui_host::dto::AiRowView::Toggle {
+                    label: "IA activada".to_owned(),
+                    on: false,
+                },
+                norte_ui_host::dto::AiRowView::Choice {
+                    label: "El asistente usa".to_owned(),
+                    value: "ninguno".to_owned(),
+                },
+                norte_ui_host::dto::AiRowView::Provider {
+                    name: "anthropic".to_owned(),
+                    detail: "anthropic · claude-x".to_owned(),
+                    key: "clave en el llavero".to_owned(),
+                    key_ok: true,
+                    badges: vec!["PDF".to_owned(), "imágenes".to_owned()],
+                },
+                norte_ui_host::dto::AiRowView::Add {
+                    label: "Añadir un proveedor…".to_owned(),
+                },
+            ],
+        },
         SettingsSectionView::Paths {
             title: "Dónde vive cada cosa".to_owned(),
             rows: vec![
@@ -2767,6 +2806,29 @@ fn reference_settings() -> norte_ui_host::dto::SettingsView {
         query: "fira".to_owned(),
         shown: 2,
         total: 34,
+        // A test that passed: its models offered, the key as dots.
+        ai_dialog: Some(norte_ui_host::dto::AiDialogView {
+            title: "Nuevo proveedor de IA".to_owned(),
+            presets: vec![norte_ui_host::dto::AiPresetView {
+                key: "anthropic".to_owned(),
+                label: "Anthropic".to_owned(),
+                chosen: true,
+            }],
+            name: "anthropic".to_owned(),
+            base_url: String::new(),
+            model: String::new(),
+            key_dots: "••••••••".to_owned(),
+            key_stored: false,
+            documents: None,
+            vision: Some(false),
+            test: "passed".to_owned(),
+            test_message: "Ha respondido: 2 modelos".to_owned(),
+            models: vec!["claude-x".to_owned(), "claude-y".to_owned()],
+            error: None,
+            saving: false,
+            editing: false,
+            confirm_remove: false,
+        }),
     }
 }
 
@@ -3520,7 +3582,8 @@ fn the_corpus_shape_does_not_change_without_bumping_the_bridge() {
     // 120 (ADR 0190): `BrowserSlotView.path_edit`, the path line.
     // 121: `PickerView.add_label`, the favorites list's add button.
     // 122: `PickerView.hint`, the list's keys.
-    const SHAPE: u64 = 1_608_796_430_338_028_082;
+    // 123 (ADR 0194): Settings → AI, its rows and the provider dialog.
+    const SHAPE: u64 = 16_148_603_684_113_650_691;
 
     let mut paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for file in ["changes.json", "updates.json", "variants.json", "acks.json"] {

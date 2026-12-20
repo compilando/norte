@@ -51,6 +51,7 @@ pub use overlays::{
 };
 pub use view::{columns, diskmap, display, format, treemap, viewer};
 
+pub mod ai_settings;
 pub mod ansi;
 pub mod assistant;
 pub mod availability;

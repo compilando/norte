@@ -3,6 +3,10 @@
 
 import type { Screen } from "../render";
 import type {
+  AiDialogForm,
+  AiDialogOp,
+  AiDialogView,
+  AiRowView,
   ColumnsPickerView,
   LayoutPickerView,
   ProfilePickerView,
@@ -121,6 +125,12 @@ export function paintSettings(this: Screen, settings: SettingsView | null): void
       mark.textContent = this.t("settings-restart-badge");
       header.append(" ", mark);
     }
+    if (sec.section === "ai" && sec.notice !== null) {
+      const notice = document.createElement("span");
+      notice.className = "ai-notice";
+      notice.textContent = sec.notice;
+      header.append(" ", notice);
+    }
     list.append(header);
     // The `switch` goes OUTSIDE the row loop: inside it, TypeScript cannot
     // narrow the row's type from the section, and a path row and a setting
@@ -191,6 +201,11 @@ export function paintSettings(this: Screen, settings: SettingsView | null): void
         list.append(row);
         i += 1;
       }
+    } else if (sec.section === "ai") {
+      for (const r of sec.rows) {
+        list.append(aiRow.call(this, r, i, settings.cursor));
+        i += 1;
+      }
     } else {
       for (const r of sec.rows) {
         const row = this.settingsRow(i, settings.cursor);
@@ -233,12 +248,27 @@ export function paintSettings(this: Screen, settings: SettingsView | null): void
   list.dataset["focused"] = String(settings.focus === "list");
   body.append(list);
   box.append(body);
+  // The provider dialog, over the list. Where the focus was is taken BEFORE
+  // the box is swapped: its inputs are reused, but moving them unfocuses.
+  const typing = aiFocused(this);
+  if (settings.ai_dialog === null) {
+    aiDoms.delete(this);
+  } else {
+    box.append(aiDialog.call(this, settings.ai_dialog));
+  }
   // Keeping the node is NOT enough: moving it to the new box takes it out of
   // the DOM for an instant, and that already unfocuses it. It is given back
   // the focus — and the caret — it had at the start. Same cure a dialog's
   // field needed for the same reason.
   this.settingsRoot.replaceChildren(box);
-  if ((focused || opening) && search instanceof HTMLInputElement) {
+  if (typing !== null) {
+    typing.input.focus();
+    typing.input.setSelectionRange(typing.caret[0], typing.caret[1]);
+  } else if (
+    settings.ai_dialog === null &&
+    (focused || opening) &&
+    search instanceof HTMLInputElement
+  ) {
     search.focus();
     if (caret[0] !== null && caret[1] !== null) {
       search.setSelectionRange(caret[0], caret[1]);
@@ -262,6 +292,7 @@ const SECTION_ICON: Record<string, string> = {
   input: "⌨",
   behavior: "⚙",
   plugins: "✦",
+  ai: "✧",
   paths: "⌂",
 };
 
@@ -435,7 +466,7 @@ function sectionIndex(this: Screen, settings: SettingsView): HTMLElement {
   for (const sec of settings.sections) {
     const n = sec.rows.length;
     if (settings.cursor < seen + n) {
-      current = sec.section === "settings" ? sec.key : "paths";
+      current = sec.section === "settings" ? sec.key : sec.section;
       break;
     }
     seen += n;
@@ -979,4 +1010,335 @@ export function settingsRow(this: Screen, i: number, cursor: number): HTMLElemen
     this.send({ action: "settings_activate", row: i });
   });
   return row;
+}
+
+/**
+ * A Settings → AI row (ADR 0194), in the same four cells as the others: dot,
+ * name, value, actions. What each does on Enter is the host's; the controls
+ * here only ask for that same activation, so the mouse is a second door into
+ * one machine.
+ */
+function aiRow(this: Screen, r: AiRowView, i: number, cursor: number): HTMLElement {
+  const row = this.settingsRow(i, cursor);
+  row.classList.add("ai-row");
+  const activate = (e: Event): void => {
+    e.stopPropagation();
+    this.send({ action: "settings_activate", row: i });
+  };
+  const dot = document.createElement("span");
+  dot.className = "settings-dot";
+  dot.dataset["on"] = "false";
+  const name = document.createElement("span");
+  name.className = "settings-name";
+  const value = document.createElement("span");
+  value.className = "settings-value";
+  const actions = document.createElement("span");
+  actions.className = "settings-actions";
+
+  switch (r.row) {
+    case "toggle": {
+      name.textContent = r.label;
+      const sw = document.createElement("button");
+      sw.className = "settings-switch";
+      sw.type = "button";
+      sw.setAttribute("role", "switch");
+      sw.setAttribute("aria-checked", String(r.on));
+      sw.setAttribute("aria-label", r.label);
+      sw.dataset["on"] = String(r.on);
+      const knob = document.createElement("span");
+      knob.className = "settings-switch-knob";
+      sw.append(knob);
+      sw.addEventListener("click", activate);
+      value.dataset["control"] = "toggle";
+      value.append(sw);
+      break;
+    }
+    case "choice": {
+      name.textContent = r.label;
+      const cycle = document.createElement("button");
+      cycle.className = "ai-cycle";
+      cycle.type = "button";
+      cycle.textContent = r.value;
+      cycle.addEventListener("click", activate);
+      value.append(cycle);
+      break;
+    }
+    case "provider": {
+      row.classList.add("ai-provider");
+      name.textContent = r.name;
+      const detail = document.createElement("span");
+      detail.className = "ai-detail";
+      detail.textContent = r.detail;
+      value.append(detail);
+      for (const b of r.badges) {
+        const chip = document.createElement("span");
+        chip.className = "ai-badge";
+        chip.textContent = b;
+        value.append(" ", chip);
+      }
+      // Where the key lives, never the key; one that cannot be used is
+      // marked, and with words, not only color.
+      const key = document.createElement("span");
+      key.className = "ai-key";
+      key.dataset["ok"] = String(r.key_ok);
+      key.textContent = r.key;
+      actions.append(key);
+      break;
+    }
+    case "add": {
+      row.classList.add("ai-add");
+      const add = document.createElement("button");
+      add.className = "ai-add-button";
+      add.type = "button";
+      add.textContent = r.label;
+      add.addEventListener("click", activate);
+      name.append(add);
+      break;
+    }
+  }
+  row.append(dot, name, value, actions);
+  return row;
+}
+
+/** The provider dialog's inputs, REUSED between paints: every host patch
+ *  repaints, and recreated inputs would lose what is being typed. */
+interface AiDom {
+  name: HTMLInputElement;
+  base: HTMLInputElement;
+  model: HTMLInputElement;
+  key: HTMLInputElement;
+  /** The view they were last seeded from. */
+  last: AiDialogView | null;
+}
+
+const aiDoms = new WeakMap<Screen, AiDom>();
+
+/** The dialog input that has the focus, and its caret, if any. */
+function aiFocused(
+  screen: Screen,
+): { input: HTMLInputElement; caret: [number, number] } | null {
+  const dom = aiDoms.get(screen);
+  const active = document.activeElement;
+  if (dom === undefined || !(active instanceof HTMLInputElement)) {
+    return null;
+  }
+  if (![dom.name, dom.base, dom.model, dom.key].includes(active)) {
+    return null;
+  }
+  return { input: active, caret: [active.selectionStart ?? 0, active.selectionEnd ?? 0] };
+}
+
+function aiInput(this: Screen, cls: string, cancel: () => void): HTMLInputElement {
+  const input = document.createElement("input");
+  input.className = `ai-input ${cls}`;
+  input.type = "text";
+  input.spellcheck = false;
+  input.autocomplete = "off";
+  // The field's keys are its own: the list behind must not move, and
+  // Escape gives up on the dialog, not on all of settings.
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      cancel();
+    }
+  });
+  return input;
+}
+
+/**
+ * The provider dialog: preset, fields, the key in a password field, Test
+ * with its answer, and Save. Every button sends the fields WHOLE; the key
+ * field is emptied as soon as it has been sent, so what was typed lives in
+ * the page only until it reaches the host.
+ */
+function aiDialog(this: Screen, d: AiDialogView): HTMLElement {
+  let dom = aiDoms.get(this);
+  const send = (op: AiDialogOp): void => {
+    if (dom === undefined) {
+      return;
+    }
+    const form: AiDialogForm = {
+      name: dom.name.value,
+      base_url: dom.base.value,
+      model: dom.model.value,
+      secret: dom.key.value,
+    };
+    dom.key.value = "";
+    this.send({ action: "ai_dialog", op, form });
+  };
+  const cancel = (): void => {
+    send({ kind: "cancel" });
+  };
+  if (dom === undefined) {
+    const key = aiInput.call(this, "ai-key-input", cancel);
+    key.type = "password";
+    dom = {
+      name: aiInput.call(this, "ai-name", cancel),
+      base: aiInput.call(this, "ai-base-url", cancel),
+      model: aiInput.call(this, "ai-model-input", cancel),
+      key,
+      last: null,
+    };
+    aiDoms.set(this, dom);
+  }
+  // Seeded only where the HOST changed the value (a preset, a picked
+  // model): over what is being typed otherwise.
+  const seed = (
+    input: HTMLInputElement,
+    now: string,
+    before: string | undefined,
+  ): void => {
+    if (before === undefined || now !== before) {
+      input.value = now;
+    }
+  };
+  seed(dom.name, d.name, dom.last?.name);
+  seed(dom.base, d.base_url, dom.last?.base_url);
+  seed(dom.model, d.model, dom.last?.model);
+  dom.last = d;
+  dom.name.disabled = d.editing;
+  dom.key.placeholder =
+    d.key_dots !== "" ? d.key_dots : d.key_stored ? this.t("ai-dialog-key-stored") : "";
+
+  const veil = document.createElement("div");
+  veil.className = "ai-veil";
+  const box = document.createElement("section");
+  box.className = "ai-dialog";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-label", d.title);
+  box.dataset["busy"] = String(d.saving);
+  const title = document.createElement("h3");
+  title.className = "ai-title";
+  title.textContent = d.title;
+  box.append(title);
+
+  if (d.presets.length > 0) {
+    const presets = document.createElement("div");
+    presets.className = "ai-presets";
+    presets.setAttribute("role", "radiogroup");
+    presets.setAttribute("aria-label", this.t("ai-dialog-preset"));
+    for (const p of d.presets) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ai-preset";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(p.chosen));
+      b.textContent = p.label;
+      b.addEventListener("click", () => {
+        send({ kind: "preset", preset: p.key });
+      });
+      presets.append(b);
+    }
+    box.append(presets);
+  }
+
+  const fields = document.createElement("div");
+  fields.className = "ai-fields";
+  const field = (label: string, input: HTMLElement): void => {
+    const l = document.createElement("label");
+    l.className = "ai-label";
+    const span = document.createElement("span");
+    span.textContent = label;
+    l.append(span, input);
+    fields.append(l);
+  };
+  field(this.t("ai-dialog-name"), dom.name);
+  field(this.t("ai-dialog-base-url"), dom.base);
+  field(this.t("ai-dialog-model"), dom.model);
+  field(this.t("ai-dialog-key"), dom.key);
+  const tri = (label: string, v: boolean | null, op: AiDialogOp): void => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "ai-tri";
+    b.dataset["value"] = v === null ? "auto" : String(v);
+    b.textContent =
+      v === null ? this.t("ai-tri-auto") : v ? this.t("ai-tri-yes") : this.t("ai-tri-no");
+    b.addEventListener("click", () => {
+      send(op);
+    });
+    field(label, b);
+  };
+  tri(this.t("ai-dialog-documents"), d.documents, { kind: "documents" });
+  tri(this.t("ai-dialog-vision"), d.vision, { kind: "vision" });
+  box.append(fields);
+
+  const test = document.createElement("div");
+  test.className = "ai-test-row";
+  const testButton = document.createElement("button");
+  testButton.type = "button";
+  testButton.className = "ai-test";
+  testButton.textContent = this.t("ai-dialog-test");
+  testButton.disabled = d.saving || d.test === "running";
+  testButton.addEventListener("click", () => {
+    send({ kind: "test" });
+  });
+  const said = document.createElement("span");
+  said.className = "ai-test-message";
+  said.dataset["state"] = d.test;
+  said.setAttribute("role", "status");
+  said.textContent = d.test_message;
+  test.append(testButton, said);
+  box.append(test);
+
+  if (d.models.length > 0) {
+    const models = document.createElement("div");
+    models.className = "ai-models";
+    d.models.forEach((m, index) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ai-model";
+      b.textContent = m;
+      b.setAttribute("aria-pressed", String(m === d.model));
+      b.addEventListener("click", () => {
+        send({ kind: "pick_model", index });
+      });
+      models.append(b);
+    });
+    box.append(models);
+  }
+
+  if (d.error !== null) {
+    const err = document.createElement("p");
+    err.className = "ai-error";
+    err.setAttribute("role", "alert");
+    err.textContent = d.error;
+    box.append(err);
+  }
+
+  const foot = document.createElement("div");
+  foot.className = "ai-foot";
+  if (d.editing) {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "ai-remove";
+    remove.dataset["confirm"] = String(d.confirm_remove);
+    remove.textContent = this.t(
+      d.confirm_remove ? "ai-dialog-remove-confirm" : "ai-dialog-remove",
+    );
+    remove.disabled = d.saving;
+    remove.addEventListener("click", () => {
+      send({ kind: "remove" });
+    });
+    foot.append(remove);
+  }
+  const spacer = document.createElement("span");
+  spacer.className = "ai-spacer";
+  const cancelButton = document.createElement("button");
+  cancelButton.type = "button";
+  cancelButton.className = "ai-cancel";
+  cancelButton.textContent = this.t("ai-dialog-cancel");
+  cancelButton.addEventListener("click", cancel);
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "ai-save";
+  save.textContent = this.t(d.saving ? "ai-dialog-saving" : "ai-dialog-save");
+  save.disabled = d.saving;
+  save.addEventListener("click", () => {
+    send({ kind: "save" });
+  });
+  foot.append(spacer, cancelButton, save);
+  box.append(foot);
+  veil.append(box);
+  return veil;
 }

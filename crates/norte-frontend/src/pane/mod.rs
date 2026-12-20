@@ -316,6 +316,8 @@ pub struct PaneState {
     /// [`Self::set_listing`], whether or not it matches an entry of the
     /// listing. Identity by byte-exact `VPath`, same as the memory.
     pending_focus: Option<VPath>,
+    /// See [`Self::land_on_created`].
+    land_on: Option<VPath>,
     /// The listing's chosen sort order (#108 L7). Default = name/asc/dirs-
     /// first (the historical order). Changed by [`PaneState::set_sort`],
     /// which re-sorts in place, re-anchoring the cursor by path.
@@ -420,6 +422,7 @@ impl PaneState {
             skipped: None,
             cursor_memory: Vec::new(),
             pending_focus: None,
+            land_on: None,
             show_hidden: true,
             hidden_stash: Vec::new(),
             sort: crate::sort::SortSpec::default(),
@@ -771,6 +774,9 @@ impl PaneState {
         self.hidden_stash.clear();
         let entries = self.stash_hidden(entries);
         let (entries, sort_keys) = crate::sort::sort_with_keys_spec(entries, &self.sort);
+        if self.dir != dir {
+            self.land_on = None;
+        }
         self.dir = dir;
         self.entries = entries;
         self.sort_keys = sort_keys;
@@ -825,6 +831,22 @@ impl PaneState {
                 })
         };
         if let Some(i) = restored {
+            self.set_cursor(i);
+        }
+        if self.results.is_none() {
+            self.land_if_created();
+        }
+    }
+
+    /// [`Self::land_on_created`]'s landing: the cursor goes to the created
+    /// entry if this listing has it, and the wish is consumed.
+    fn land_if_created(&mut self) {
+        let at = self
+            .land_on
+            .as_ref()
+            .and_then(|want| self.entries.iter().position(|e| e.path == *want));
+        if let Some(i) = at {
+            self.land_on = None;
             self.set_cursor(i);
         }
     }
@@ -1389,6 +1411,16 @@ impl PaneState {
         self.pending_focus = Some(child);
     }
 
+    /// A folder (or file) this pane just CREATED: the first listing of the
+    /// SAME directory that contains `path` puts the cursor on it — through
+    /// [`Self::refill`] or [`Self::set_listing`], ahead of any pending focus
+    /// — and consumes it. A listing that does not have it yet (the watch
+    /// can land before the task) keeps it; a listing of another directory
+    /// drops it.
+    pub fn land_on_created(&mut self, path: VPath) {
+        self.land_on = Some(path);
+    }
+
     /// Discards a pending focus WITHOUT consuming it against a listing
     /// (review S, M2): [`Self::set_listing`] was, until now, the ONLY place
     /// that consumed `pending_focus` — a `nav.parent` whose `cd` FAILS
@@ -1499,6 +1531,9 @@ impl PaneState {
         self.insert_parent_row();
         self.cursor = self.cursor.min(self.entries.len().saturating_sub(1));
         self.listing_moved();
+        if self.results.is_none() {
+            self.land_if_created();
+        }
         self.sweep_baseline = None;
         self.sweep_extent = None;
         self.pruned_marks = self.prune_marks();

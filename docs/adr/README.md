@@ -194,3 +194,5 @@ edits.
 | [0191](0191-the-gate-pays-for-what-it-checks-not-for-how-tests-are-laid-out.md) | The gate pays for what it checks, not for how tests are laid out | accepted |
 | [0192](0192-on-x11-the-window-turns-off-webkitgtks-dma-buf-renderer.md) | On X11 the window turns off WebKitGTK's DMA-BUF renderer | accepted |
 | [0193](0193-the-listing-cursor-moves-without-a-transition.md) | The listing cursor moves without a transition | accepted |
+| [0194](0194-ai-providers-are-configured-in-settings-and-the-daemon-keeps-the-keys.md) | AI providers are configured in Settings and the daemon keeps the keys | accepted |
+| [0195](0195-a-dragged-column-width-is-a-width-not-a-promise-to-stay.md) | A dragged column width is a width, not a promise to stay | accepted |

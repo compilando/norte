@@ -1977,6 +1977,55 @@ async fn creating_a_directory_with_fffd_is_rejected() {
     );
 }
 
+/// After creating a folder the cursor is ON it: the next key (Enter, F6)
+/// is almost always about the folder just made. The double does not add
+/// what `mkdir` creates to its tree, so `nueva` is there from the start,
+/// below where the cursor sits.
+#[tokio::test]
+async fn the_cursor_lands_on_the_folder_just_created() {
+    let mut f = Fake::default();
+    f.put(
+        "mem:///casa",
+        vec![
+            (b"docs".to_vec(), true),
+            (b"nueva".to_vec(), true),
+            (b"notas.txt".to_vec(), false),
+        ],
+    );
+    let backend = Arc::new(f);
+    let (h, snap) = host_tree(Arc::clone(&backend)).await;
+    let mut sub = h.subscribe();
+    let name_at_cursor = |b: &norte_ui_host::dto::BrowserSlotView| {
+        b.cursor
+            .and_then(|k| b.rows.get(usize::try_from(k.0).unwrap_or(0)))
+            .map(|r| r.display_name.clone())
+    };
+    assert_ne!(
+        name_at_cursor(primer_listing(&snap)).as_deref(),
+        Some("nueva")
+    );
+    h.dispatch(press("F7")).await.expect("host alive");
+    let id = next_dialogs(&mut sub).await[0].id;
+    h.dispatch(UiAction::DialogInput {
+        id,
+        text: "nueva".to_owned(),
+    })
+    .await
+    .expect("host alive");
+    h.dispatch(UiAction::Dialog {
+        id,
+        choice: "confirm".to_owned(),
+        secret: None,
+    })
+    .await
+    .expect("host alive");
+    snapshot_until(&h, &mut sub, "the cursor on `nueva`", |s| {
+        (name_at_cursor(primer_listing(s)).as_deref() == Some("nueva")).then_some(())
+    })
+    .await;
+    assert_eq!(backend.created.lock().expect("creados").len(), 1);
+}
+
 /// `Enter` does NOT approve the plan.
 ///
 /// It breaks parity with the TUI on purpose: there, the plan is opened by

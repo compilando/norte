@@ -1095,6 +1095,7 @@ fn golden_methods() {
     check_methods_journal(&fixtures);
     check_methods_organize(&fixtures);
     check_methods_ai_chat(&fixtures);
+    check_methods_ai_settings(&fixtures);
     // 98 → 101 in 0.32.0: + ai_rename_plan_params/result/result_empty (M4-IA,
     // ADR 0031). 101 → 106 in 0.33.0: + index_embed_params,
     // index_search_semantic_params(/_no_root)/result and semantic_hit
@@ -1261,9 +1262,11 @@ fn golden_methods() {
     // did not change.
     // 232 → 236 in 0.87.0: `ai.chat` — the params with both roles, the
     // result once per turn kind, and one of a kind a later daemon may add.
+    // 236 → 249 in 1.1.0: Settings → AI. Every key origin and every test
+    // reason appears, plus the shapes a later daemon may send.
     assert_eq!(
         fixtures.len(),
-        236,
+        249,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -1355,6 +1358,188 @@ fn check_methods_ai_chat(fixtures: &BTreeMap<String, Value>) {
             turn: AiChatTurn::Answer {
                 text: "lo que más ocupa es video/ (3,2 GiB)".to_owned(),
             },
+        },
+    );
+}
+
+/// Settings → AI (1.1.0): status, test, keys and reload. The two closed
+/// vocabularies — where a key lives, why a test failed — appear value by
+/// value, so none can be renamed unnoticed.
+fn check_methods_ai_settings(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::{AiKeyOrigin, AiProviderStatus, AiStatusResult};
+    let provider = |name: &str, kind: &str, key: AiKeyOrigin| AiProviderStatus {
+        name: name.to_owned(),
+        kind: kind.to_owned(),
+        model: "m".to_owned(),
+        base_url: None,
+        is_local: kind == "ollama",
+        reads_documents: kind == "anthropic",
+        reads_images: kind == "anthropic",
+        key,
+    };
+    check_one(
+        fixtures,
+        "ai_status_result",
+        &AiStatusResult {
+            enabled: true,
+            local_only: false,
+            chat: Some("nube".to_owned()),
+            documents: Some("nube".to_owned()),
+            embed: Some("casa".to_owned()),
+            max_output_tokens: Some(2048),
+            providers: vec![
+                provider("casa", "ollama", AiKeyOrigin::Missing),
+                provider("ci", "openai-compat", AiKeyOrigin::Env),
+                provider("nube", "anthropic", AiKeyOrigin::Keyring),
+                provider("cerrado", "anthropic", AiKeyOrigin::Unreadable),
+                AiProviderStatus {
+                    base_url: Some("http://gpu.lan:8000".to_owned()),
+                    ..provider("lan", "openai-compat", AiKeyOrigin::Age)
+                },
+            ],
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_status_result_empty",
+        &AiStatusResult {
+            enabled: false,
+            local_only: true,
+            chat: None,
+            documents: None,
+            embed: None,
+            max_output_tokens: None,
+            providers: Vec::new(),
+        },
+    );
+    let later: Vec<AiKeyOrigin> =
+        serde_json::from_value(fixtures["ai_key_origin_later"].clone()).expect("reads");
+    assert_eq!(later, [AiKeyOrigin::Unknown]);
+    check_methods_ai_test(fixtures);
+    check_methods_ai_keys(fixtures);
+}
+
+/// `ai.provider_test`: both params shapes, every failure reason, and what a
+/// later daemon may send.
+fn check_methods_ai_test(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::{
+        AiModel, AiProviderSpec, AiProviderTestParams, AiProviderTestResult, AiTestReason,
+    };
+    let spec = AiProviderSpec {
+        name: "nube".to_owned(),
+        kind: "anthropic".to_owned(),
+        model: "claude-sonnet-5-5".to_owned(),
+        base_url: None,
+        documents: None,
+        vision: None,
+    };
+    check_one(
+        fixtures,
+        "ai_provider_test_params",
+        &AiProviderTestParams {
+            provider: AiProviderSpec {
+                name: "lan".to_owned(),
+                kind: "openai-compat".to_owned(),
+                model: "qwen".to_owned(),
+                base_url: Some("http://gpu.lan:8000".to_owned()),
+                documents: Some(true),
+                vision: Some(false),
+            },
+            key: Some("sk-de-prueba".to_owned()),
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_provider_test_params_stored",
+        &AiProviderTestParams {
+            provider: spec,
+            key: None,
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_provider_test_result_ok",
+        &AiProviderTestResult::Ok {
+            models: vec![
+                AiModel {
+                    id: "claude-haiku-5-5".to_owned(),
+                },
+                AiModel {
+                    id: "claude-sonnet-5-5".to_owned(),
+                },
+            ],
+            reads_documents: true,
+            reads_images: true,
+            is_local: false,
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_provider_test_result_failed",
+        &[
+            AiTestReason::Auth,
+            AiTestReason::Network,
+            AiTestReason::Timeout,
+            AiTestReason::NotFound,
+            AiTestReason::Protocol,
+            AiTestReason::RateLimited,
+            AiTestReason::KeyUnreadable,
+            AiTestReason::Other,
+        ]
+        .map(|reason| AiProviderTestResult::Failed { reason })
+        .to_vec(),
+    );
+    let later: Vec<AiProviderTestResult> =
+        serde_json::from_value(fixtures["ai_provider_test_result_later"].clone()).expect("reads");
+    assert_eq!(
+        later,
+        [
+            AiProviderTestResult::Unknown,
+            AiProviderTestResult::Failed {
+                reason: AiTestReason::Unknown
+            }
+        ]
+    );
+}
+
+/// `ai.secret_set`, `ai.secret_forget` and `ai.reload`.
+fn check_methods_ai_keys(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::{
+        AiKeyOrigin, AiReloadResult, AiSecretForgetParams, AiSecretForgetResult, AiSecretSetParams,
+        AiSecretSetResult,
+    };
+    check_one(
+        fixtures,
+        "ai_secret_set_params",
+        &AiSecretSetParams {
+            name: "nube".to_owned(),
+            key: "sk-de-prueba".to_owned(),
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_secret_set_result",
+        &AiSecretSetResult {
+            stored_in: AiKeyOrigin::Keyring,
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_secret_forget_params",
+        &AiSecretForgetParams {
+            name: "nube".to_owned(),
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_secret_forget_result",
+        &AiSecretForgetResult { removed: true },
+    );
+    check_one(
+        fixtures,
+        "ai_reload_result",
+        &AiReloadResult {
+            notices: vec!["[ai] is not valid: expected `]`".to_owned()],
         },
     );
 }
@@ -5035,7 +5220,13 @@ fn method_names_frozen() {
     // 0.86.0: no new method. fs.search says where it matched.
     // 0.87.0: `ai.chat`, the assistant (above).
     // 1.0.0: no new method. The beta's promise (ADR 0182).
-    assert_eq!(norte_proto::PROTOCOL_VERSION, "1.0.0");
+    // 1.1.0: Settings → AI (ADR 0194). Keys go in, never come out.
+    assert_eq!(methods::AI_STATUS, "ai.status");
+    assert_eq!(methods::AI_PROVIDER_TEST, "ai.provider_test");
+    assert_eq!(methods::AI_SECRET_SET, "ai.secret_set");
+    assert_eq!(methods::AI_SECRET_FORGET, "ai.secret_forget");
+    assert_eq!(methods::AI_RELOAD, "ai.reload");
+    assert_eq!(norte_proto::PROTOCOL_VERSION, "1.1.0");
 }
 
 /// An [`Entry`] for a comparison row: the four fields the panel paints,

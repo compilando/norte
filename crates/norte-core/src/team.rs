@@ -144,32 +144,110 @@ pub async fn equipar(engine: &Engine, config_dir: &Path, ia: Ia) -> Equipped {
     if ia == Ia::NOTHING {
         return done;
     }
-    match crate::blocking::spawn_blocking(crate::ai::AiConfig::load).await {
-        Ok(Ok(config)) => {
-            if ia.renamed
-                && let Some(pcfg) = config.rename_provider_config().cloned()
-            {
-                match crate::ai::resolve_and_build(&pcfg, config_dir.to_path_buf()).await {
-                    Ok(provider) => {
-                        engine.set_ai_provider(provider);
-                        done.ia_renamed = true;
-                    }
-                    Err(e) => done.notices.push(Notice::IaNoAvailable(e)),
-                }
-            }
-            if ia.embeddings
-                && let Some(w) =
-                    crate::ai::install_embed_provider(engine, &config, config_dir.to_path_buf())
-                        .await
-            {
-                done.notices.push(Notice::IaEmbeddings(w));
-            }
-            engine.set_ai_config(config);
-        }
-        Ok(Err(e)) => done.notices.push(Notice::IaInvalid(e.to_string())),
-        Err(e) => done.notices.push(Notice::IaNoCargo(e.to_string())),
-    }
+    let layers = norte_config::standard_layers_no_project();
+    done.notices
+        .extend(equip_ai(engine, config_dir, layers, ia).await);
+    done.ia_renamed = ia.renamed && engine.ai_rename_provider().is_some();
     done
+}
+
+/// Where an engine's `[ai]` comes from: kept by [`equip_ai`] so
+/// [`reload_ai`] can do the same again after Settings writes the file.
+#[derive(Debug, Clone)]
+pub struct AiSource {
+    config_dir: std::path::PathBuf,
+    layers: norte_config::Layers,
+    ia: Ia,
+}
+
+impl AiSource {
+    /// Where the providers' keys resolve from.
+    pub(crate) fn config_dir(&self) -> &Path {
+        &self.config_dir
+    }
+}
+
+/// Loads `[ai]` from `layers` and installs what `ia` asks for, replacing
+/// whatever was installed. Secrets resolve from `config_dir`.
+///
+/// A file that does not load changes NOTHING installed: the notice says
+/// why, and what was working keeps working. A provider that loads but does
+/// not build is a notice and is left uninstalled.
+#[tracing::instrument(skip_all, fields(chat = ia.renamed, embeddings = ia.embeddings))]
+pub async fn equip_ai(
+    engine: &Engine,
+    config_dir: &Path,
+    layers: norte_config::Layers,
+    ia: Ia,
+) -> Vec<Notice> {
+    let mut notices = Vec::new();
+    engine.set_ai_source(AiSource {
+        config_dir: config_dir.to_path_buf(),
+        layers: layers.clone(),
+        ia,
+    });
+    let config = match crate::blocking::spawn_blocking(move || {
+        crate::ai::AiConfig::load_from(&layers)
+    })
+    .await
+    {
+        Ok(Ok(config)) => config,
+        Ok(Err(e)) => return vec![Notice::IaInvalid(e.to_string())],
+        Err(e) => return vec![Notice::IaNoCargo(e.to_string())],
+    };
+    let mut chat = None;
+    let mut rename = None;
+    if ia.renamed {
+        if let Some(pcfg) = config.chat_provider_config().cloned() {
+            match crate::ai::resolve_and_build(&pcfg, config_dir.to_path_buf()).await {
+                Ok(p) => chat = Some(p),
+                Err(e) => notices.push(Notice::IaNoAvailable(e)),
+            }
+        }
+        // Rename and organize keep the provider the reader named for them
+        // (ADR 0194): the same one as chat only when both resolve to it.
+        let chat_name = config.chat_provider_config().map(|p| p.name.clone());
+        match config.rename_provider_config().cloned() {
+            Some(pcfg) if Some(&pcfg.name) == chat_name.as_ref() => rename.clone_from(&chat),
+            Some(pcfg) => match crate::ai::resolve_and_build(&pcfg, config_dir.to_path_buf()).await
+            {
+                Ok(p) => rename = Some(p),
+                Err(e) => notices.push(Notice::IaNoAvailable(e)),
+            },
+            None => {}
+        }
+    }
+    let mut embed = None;
+    if ia.embeddings {
+        if let Some(pcfg) = config.embed_provider_config().cloned() {
+            match crate::ai::resolve_and_build(&pcfg, config_dir.to_path_buf()).await {
+                Ok(p) => embed = Some(p),
+                Err(e) => notices.push(Notice::IaEmbeddings(format!(
+                    "warning: embeddings provider unavailable ({e}); \
+                     index.embed/search_semantic will return Unsupported"
+                ))),
+            }
+        } else if config.embed_provider.is_some() {
+            notices.push(Notice::IaEmbeddings(
+                "warning: embed_provider names a provider that does not exist in \
+                 [ai.providers]; index.embed/search_semantic will return Unsupported"
+                    .to_owned(),
+            ));
+        }
+    }
+    engine.replace_ai(chat, rename, embed, config);
+    notices
+}
+
+/// [`equip_ai`] again, from where the engine was last equipped: what
+/// `ai.reload` runs after Settings → AI writes `norte.toml`.
+pub async fn reload_ai(engine: &Engine) -> Vec<Notice> {
+    let Some(src) = engine.ai_source() else {
+        return vec![Notice::IaInvalid(
+            "this engine was started without AI; restart it to load [ai]".to_owned(),
+        )];
+    };
+    equip_ai(engine, &src.config_dir, src.layers, src.ia).await
 }
 
 /// Opens `config_dir`'s search index and sets it on `engine`; if it doesn't
@@ -197,6 +275,87 @@ mod tests {
         let done = equipar(&engine, dir.path(), Ia::NOTHING).await;
         assert!(done.notices.is_empty());
         assert!(!done.ia_renamed);
+    }
+
+    fn user_layer(dir: &std::path::Path) -> norte_config::Layers {
+        norte_config::Layers {
+            dirs: vec![(dir.to_path_buf(), norte_config::Layer::User)],
+        }
+    }
+
+    const ONE_OLLAMA: &str = "[ai]\nenabled = true\nchat_provider = \"p\"\n\n\
+        [ai.providers.p]\nkind = \"ollama\"\nmodel = \"m\"\n";
+
+    /// Settings → AI writes `norte.toml` and asks for a reload; a file that
+    /// no longer parses must not take away what was working.
+    #[tokio::test]
+    async fn reload_over_a_broken_file_keeps_what_was_installed() {
+        norte_connect::disable_keyring();
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("norte.toml"), ONE_OLLAMA).expect("write");
+        let engine = crate::Engine::new();
+        let first = super::equip_ai(&engine, dir.path(), user_layer(dir.path()), Ia::ALL).await;
+        assert!(first.is_empty(), "{first:?}");
+        assert_eq!(engine.ai_parts().expect("installed").0.id(), "ollama");
+
+        std::fs::write(dir.path().join("norte.toml"), "[ai\n").expect("break it");
+        let again = super::reload_ai(&engine).await;
+        assert!(
+            matches!(again.as_slice(), [Notice::IaInvalid(_)]),
+            "{again:?}"
+        );
+        let (provider, config) = engine.ai_parts().expect("still installed");
+        assert_eq!(provider.id(), "ollama");
+        assert!(config.enabled, "the config that worked stays");
+    }
+
+    /// Removing the last provider in Settings uninstalls it on reload: a
+    /// provider the file no longer names must not keep answering.
+    #[tokio::test]
+    async fn reload_without_a_provider_uninstalls_it() {
+        norte_connect::disable_keyring();
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("norte.toml"), ONE_OLLAMA).expect("write");
+        let engine = crate::Engine::new();
+        super::equip_ai(&engine, dir.path(), user_layer(dir.path()), Ia::ALL).await;
+        std::fs::write(dir.path().join("norte.toml"), "[ai]\nenabled = true\n").expect("write");
+        let notices = super::reload_ai(&engine).await;
+        assert!(notices.is_empty(), "{notices:?}");
+        assert!(engine.ai_parts().is_none());
+    }
+
+    /// Rename and organize send file NAMES to the provider the reader named
+    /// for that (`rename_provider`), never to the chat one: a local model
+    /// chosen to rename must not be swapped for a cloud assistant (ADR 0194).
+    #[tokio::test]
+    async fn rename_keeps_its_own_provider_beside_chat() {
+        norte_connect::disable_keyring();
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("norte.toml"),
+            "[ai]\nenabled = true\nrename_provider = \"seer\"\nchat_provider = \"talker\"\n\n\
+             [ai.providers.seer]\nkind = \"ollama\"\nmodel = \"llava\"\nvision = true\n\n\
+             [ai.providers.talker]\nkind = \"ollama\"\nmodel = \"m\"\n",
+        )
+        .expect("write");
+        let engine = crate::Engine::new();
+        let notices = super::equip_ai(&engine, dir.path(), user_layer(dir.path()), Ia::ALL).await;
+        assert!(notices.is_empty(), "{notices:?}");
+        let vision = norte_ai::AiCaps::VISION;
+        let chat = engine.ai_parts().expect("chat installed").0;
+        assert!(!chat.capabilities().contains(vision), "chat is `talker`");
+        let rename = engine.ai_rename_provider().expect("rename installed");
+        assert!(rename.capabilities().contains(vision), "rename is `seer`");
+    }
+
+    /// A reload before anything was equipped has nothing to reload from.
+    #[tokio::test]
+    async fn reload_before_equipping_says_so() {
+        let engine = crate::Engine::new();
+        assert!(matches!(
+            super::reload_ai(&engine).await.as_slice(),
+            [Notice::IaInvalid(_)]
+        ));
     }
 
     /// An index that fails to open does not prevent continuing: the engine

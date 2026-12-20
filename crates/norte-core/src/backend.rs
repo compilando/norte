@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::Engine;
 use crate::scheduler::TaskHandle;
 
+mod ai_settings;
 mod archive;
 mod connect;
 mod events;

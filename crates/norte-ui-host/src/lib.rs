@@ -44,6 +44,7 @@ pub mod keys;
 /// have promised it in the documentation index.
 pub mod pickers;
 pub mod settings;
+pub(crate) mod settings_ai;
 
 pub use action::{BorderAxis, TabVerb, UiAction};
 pub use backend::HostBackend;

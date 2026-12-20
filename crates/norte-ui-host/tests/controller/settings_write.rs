@@ -27,6 +27,7 @@ fn row_of(a: &norte_ui_host::dto::SettingsView, id: &str) -> u32 {
                 }
             }
             norte_ui_host::dto::SettingsSectionView::Paths { rows, .. } => flat += rows.len(),
+            norte_ui_host::dto::SettingsSectionView::Ai { rows, .. } => flat += rows.len(),
         }
     }
     panic!("entry {id} is in the registry")
@@ -40,7 +41,8 @@ fn valor_de(a: &norte_ui_host::dto::SettingsView, id: &str) -> String {
             norte_ui_host::dto::SettingsSectionView::Settings { rows, .. } => {
                 rows.iter().find(|r| r.id == id).map(|r| r.value.clone())
             }
-            norte_ui_host::dto::SettingsSectionView::Paths { .. } => None,
+            norte_ui_host::dto::SettingsSectionView::Paths { .. }
+            | norte_ui_host::dto::SettingsSectionView::Ai { .. } => None,
         })
         .unwrap_or_else(|| panic!("entry {id} is in the view"))
 }

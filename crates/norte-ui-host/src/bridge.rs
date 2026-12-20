@@ -648,7 +648,10 @@ use serde::{Deserialize, Serialize};
 ///   favorites list's button that adds the current directory.
 /// - **122**: `PickerView.hint`, the list's own keys painted from the
 ///   dialog keymap.
-pub const BRIDGE_VERSION: u32 = 122;
+/// - **123**: Settings → AI (ADR 0194): `SettingsSectionView::Ai`
+///   (`AiRowView`), `SettingsView.ai_dialog` (`AiDialogView`,
+///   `AiPresetView`) and the action `ai_dialog { op, form }`.
+pub const BRIDGE_VERSION: u32 = 123;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

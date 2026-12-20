@@ -145,6 +145,13 @@ pub fn route_paste(app: &mut App, text: &str) {
         }
         crate::orders::after_edit(app);
         PasteOutcome::Inserted
+    } else if app.ai_screen.is_some() && !modal_wins(app) {
+        // A pasted API key is the normal case: it goes to the dialog's
+        // focused field, never to the settings filter behind.
+        if let Some(s) = &mut app.ai_screen {
+            s.paste(first_line);
+        }
+        PasteOutcome::Inserted
     } else if app.shortcuts.is_some() && !modal_wins(app) {
         let capturing = app.shortcuts.as_ref().is_some_and(Shortcuts::is_capturing);
         if capturing {

@@ -261,6 +261,13 @@ pub struct InFlight {
     /// The query to the index from the "go to" screen (phase 6): at most
     /// one, and typing another letter ABORTS the previous one.
     pub goto_index: Option<GotoIndexRun>,
+    /// Settings → AI's calls in flight (ADR 0194). A change is never
+    /// aborted — half of one would leave a key stored and no config naming
+    /// it —, only a test is ([`Self::ai_test`]).
+    pub ai_settings: tokio::task::JoinSet<crate::ai_screen::AiOutcome>,
+    /// The provider test among [`Self::ai_settings`]: a new test, closing
+    /// the dialog or leaving the screen aborts it.
+    pub ai_test: Option<tokio::task::AbortHandle>,
     /// The assistant's turn in flight (ADR 0186): at most one. Closing the
     /// panel does not abort it: it lands in the conversation, which
     /// outlives the panel.

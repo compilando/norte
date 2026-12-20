@@ -1395,6 +1395,9 @@ pub struct App {
     /// `ShortcutsState::refresh`, whose verdict belongs to the map that was
     /// just replaced.
     pub shortcuts: Option<Shortcuts>,
+    /// Settings → AI (ADR 0194), opened from settings with `ctrl+a` and
+    /// painted over it.
+    pub ai_screen: Option<crate::ai_screen::AiScreen>,
     /// How many times the two panes have been exchanged (`pane.swap`).
     ///
     /// It exists because nothing else in the model records that a swap
@@ -1610,6 +1613,7 @@ impl App {
             mouse: crate::mouse::MouseState::default(),
             settings: None,
             shortcuts: None,
+            ai_screen: None,
             swap_seq: 0,
             pick: false,
             picked: None,

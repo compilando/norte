@@ -14,6 +14,6 @@ pub mod ollama;
 pub mod openai_compat;
 
 pub use provider::{
-    AiCaps, AiError, AiProvider, ChatMessage, ChatRequest, ChatRole, ChatStream, JsonContract,
-    ModelInfo, SharedAiProvider,
+    AiCaps, AiError, AiProvider, CapsOverride, ChatMessage, ChatRequest, ChatRole, ChatStream,
+    JsonContract, ModelInfo, SharedAiProvider, with_caps,
 };

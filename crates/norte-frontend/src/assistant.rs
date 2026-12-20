@@ -268,18 +268,12 @@ pub fn failure_text(e: &norte_proto::Error, lang: norte_i18n::Lang) -> String {
     }
 }
 
-/// What the panel shows with AI off: the `[ai]` lines to add to
-/// `norte.toml`, translated.
+/// What the panel shows with AI off: where to turn it on (Settings → AI,
+/// ADR 0194) and what that means for the reader's files.
 #[must_use]
 pub fn setup_help(lang: norte_i18n::Lang) -> Vec<String> {
     vec![
         norte_i18n::t_in(lang, "assistant-setup-1"),
-        "[ai]".to_owned(),
-        "enabled = true".to_owned(),
-        "rename_provider = \"local\"".to_owned(),
-        "[ai.providers.local]".to_owned(),
-        "kind = \"ollama\"".to_owned(),
-        "model = \"llama3.2\"".to_owned(),
         norte_i18n::t_in(lang, "assistant-setup-2"),
     ]
 }
@@ -429,7 +423,14 @@ mod tests {
                 "{lang:?}: {}",
                 lines[0]
             );
-            assert!(lines.iter().any(|l| l == "enabled = true"));
+            // ADR 0194: the way in is Settings → AI, not hand-written TOML.
+            assert!(
+                lines
+                    .iter()
+                    .all(|l| !l.contains("[ai]") && !l.contains(" = ")),
+                "{lang:?}: {lines:?}"
+            );
+            assert!(lines[0].contains("F11"), "{lang:?}: {}", lines[0]);
         }
     }
 

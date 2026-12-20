@@ -74,6 +74,7 @@ mod searchpanel;
 mod selectors;
 mod session;
 mod settings;
+mod settings_ai;
 mod sums;
 mod sync;
 mod tabs;
@@ -1065,6 +1066,15 @@ enum Background {
     SettingWritten(Box<settings::SettingWritten>),
     /// An F11 key is no longer in `norte.toml` — reset.
     SettingRestored(Box<settings::SettingRestored>),
+    /// `ai.status` answered, for Settings → AI.
+    AiStatus(Box<Result<norte_proto::methods::AiStatusResult, Error>>),
+    /// A provider test answered: which test, and what it said.
+    AiTested(
+        u64,
+        Result<norte_proto::methods::AiProviderTestResult, Error>,
+    ),
+    /// An AI change landed (or did not): key, config, reload.
+    AiApplied(Box<settings_ai::AiApplied>),
     /// The catalog the PALETTE requested, for its plugin rows.
     PalettePlugins(u64, Result<norte_proto::methods::PluginListResult, Error>),
     /// A governance change (approve/revoke, turn on/off) answered.
@@ -4446,7 +4456,12 @@ impl State {
         match action {
             UiAction::HelpSelectTopic { row } => self.choose_page(*row, backend, mailbox),
             UiAction::SettingsSelectRow { row } => self.choose_setting(*row),
-            UiAction::SettingsActivate { row } => self.activate_setting_by_mouse(*row, mailbox),
+            UiAction::SettingsActivate { row } => {
+                self.activate_setting_by_mouse(*row, backend, mailbox)
+            }
+            UiAction::AiDialog { op, form } => {
+                self.ai_dialog_action(op, form.clone(), backend, mailbox)
+            }
             UiAction::SettingsQuery { text } => self.search_setting(text),
             UiAction::SettingsJumpSection { section } => self.jump_to_section(section),
             UiAction::SettingsReset { row } => self.reset_setting(*row, mailbox),

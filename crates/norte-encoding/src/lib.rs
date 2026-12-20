@@ -486,6 +486,27 @@ pub fn mask_terminal_hazards(s: &str) -> String {
         .collect()
 }
 
+/// [`mask_terminal_hazards`] for text whose LINES matter (an answer, a help
+/// block): a line break survives as `\n` — `\r\n` and a lone `\r` too — and
+/// every other hazard is still `U+FFFD`. A painter that splits on `\n` gets
+/// the lines it was meant to.
+///
+/// ```
+/// use norte_encoding::mask_terminal_hazards_keep_lines;
+/// assert_eq!(
+///     mask_terminal_hazards_keep_lines("a\r\nb\rc\n\u{1B}d\t"),
+///     "a\nb\nc\n\u{FFFD}d\u{FFFD}"
+/// );
+/// ```
+#[must_use]
+pub fn mask_terminal_hazards_keep_lines(s: &str) -> String {
+    s.replace("\r\n", "\n")
+        .split(['\n', '\r'])
+        .map(mask_terminal_hazards)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Encoding for REINTERPRETING filenames as text (#57, spec §6.1, ZIP row):
 /// display ONLY — the name's bytes are never mutated (rule 1) and the choice
 /// is an explicit user action ("view names as…"), never a blind decoding.

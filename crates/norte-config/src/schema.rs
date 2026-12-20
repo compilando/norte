@@ -717,6 +717,18 @@ pub struct AiSection {
     /// other `Option` scalars in this schema).
     #[serde(default)]
     pub embed_provider: Option<String>,
+    /// Provider that drives the assistant (the "chat" role). Absent = the
+    /// legacy `rename_provider`, then the only provider. Later-layer-wins.
+    #[serde(default)]
+    pub chat_provider: Option<String>,
+    /// Provider that reads file content (the "documents" role). Absent =
+    /// the chat provider. Later-layer-wins.
+    #[serde(default)]
+    pub document_provider: Option<String>,
+    /// Output token cap for every request the core builds. Absent = each
+    /// provider's default. Later-layer-wins.
+    #[serde(default)]
+    pub max_output_tokens: Option<u32>,
     /// Declared providers (`[ai.providers.<name>]`). By-name, later-layer-wins
     /// merge: a provider redeclared in a higher layer replaces the lower
     /// layer's entry for that name, other names are untouched.
@@ -738,6 +750,14 @@ pub struct AiProviderEntry {
     /// Base URL (required for `openai-compat`).
     #[serde(default)]
     pub base_url: Option<String>,
+    /// The model takes PDFs as files, over what norte knows of it.
+    /// Absent = the provider's own declaration.
+    #[serde(default)]
+    pub documents: Option<bool>,
+    /// The model takes images, over what norte knows of it. Absent = the
+    /// provider's own declaration.
+    #[serde(default)]
+    pub vision: Option<bool>,
 }
 
 /// Config load error. Always with the FILE in the diagnostic.

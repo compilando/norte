@@ -52,12 +52,17 @@ impl State {
     /// formats two Fluent strings per row. The configuration is the one the
     /// window has SET, which after a profile change or a written setting is
     /// no longer the startup one.
-    pub(super) fn open_settings(&mut self) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+    pub(super) fn open_settings(
+        &mut self,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         self.settings = Some(crate::settings::Settings::open(
             &self.config,
             &self.paths,
             self.lang,
         ));
+        Self::ask_ai_status(backend, mailbox);
         let change = ViewChange::Settings {
             settings: self.vista_settings(),
         };
@@ -85,13 +90,14 @@ impl State {
     pub(super) fn activate_setting_by_mouse(
         &mut self,
         row: u32,
+        backend: &Arc<dyn HostBackend>,
         mailbox: &mpsc::Sender<Message>,
     ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         let Some(settings) = self.settings.as_mut() else {
             return (Self::stale(StaleAction::Modal), Vec::new());
         };
         settings.point_at(row as usize);
-        self.activate_setting(mailbox)
+        self.activate_setting(backend, mailbox)
     }
 
     /// Settings' projection.
@@ -328,6 +334,7 @@ impl State {
     pub(super) fn key_in_settings(
         &mut self,
         k: &crate::keys::KeyInput,
+        backend: &Arc<dyn HostBackend>,
         mailbox: &mpsc::Sender<Message>,
     ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         /// How many rows a page moves.
@@ -339,12 +346,24 @@ impl State {
             "Home" | "home" | "End" | "end" => None,
             _ => self.dialog_verb(k),
         };
-        if verb.as_deref() == Some("dialog.confirm") {
-            return self.activate_setting(mailbox);
-        }
         let Some(settings) = self.settings.as_mut() else {
             return (Self::stale(StaleAction::Modal), Vec::new());
         };
+        // The provider dialog is in front: its fields take their own keys,
+        // and what reaches here only closes it.
+        if settings.ai_dialog.is_some() {
+            if verb.as_deref() == Some("dialog.cancel") {
+                settings.ai_dialog = None;
+                let change = ViewChange::Settings {
+                    settings: self.vista_settings(),
+                };
+                return (self.applied(), vec![self.parche(vec![change])]);
+            }
+            return (self.applied(), Vec::new());
+        }
+        if verb.as_deref() == Some("dialog.confirm") {
+            return self.activate_setting(backend, mailbox);
+        }
         match (verb.as_deref(), k.key.as_str()) {
             (Some("dialog.cancel"), _) => self.settings = None,
             (Some("dialog.down"), _) => settings.mover(1),
@@ -372,13 +391,19 @@ impl State {
     /// terminal: the effective theme may have changed live.
     fn activate_setting(
         &mut self,
+        backend: &Arc<dyn HostBackend>,
         mailbox: &mpsc::Sender<Message>,
     ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         // With a dialog in front nothing activates: the keyboard already
         // orders it this way (the dialog gets the key first), and the mouse
         // has to do the same or a double click with the value prompt open
         // would write — or stack a second prompt — behind it.
-        if !self.dialogs.is_empty() {
+        if !self.dialogs.is_empty()
+            || self
+                .settings
+                .as_ref()
+                .is_some_and(|s| s.ai_dialog.is_some())
+        {
             return (Self::stale(StaleAction::Modal), Vec::new());
         }
         let Some(settings) = self.settings.as_mut() else {
@@ -407,6 +432,7 @@ impl State {
             crate::settings::Activation::RequestText { name, actual, id } => {
                 self.request_setting_value(&name, actual, id)
             }
+            crate::settings::Activation::Ai(effect) => self.ai_effect(*effect, backend, mailbox),
         }
     }
 

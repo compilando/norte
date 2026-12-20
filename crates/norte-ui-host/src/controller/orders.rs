@@ -173,6 +173,8 @@ impl State {
                 )
             }
             Step::Mkdir { path } => {
+                // Only lands if the pane shows the folder it went into.
+                self.slot_mut().pane.land_on_created(path.clone());
                 Self::order_mkdir(path, backend, mailbox);
                 (self.applied(), Vec::new())
             }

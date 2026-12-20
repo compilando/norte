@@ -1,6 +1,6 @@
 +++
 id = "ai"
-title = "AI rename and semantic search"
+title = "AI: providers, renaming, search"
 tags = ["doing"]
 see_also = ["finding", "agents", "settings"]
 commands = ["pane.ai-rename", "pane.organize", "pane.semantic-search"]
@@ -58,6 +58,30 @@ ranked, and choosing one takes you to where it lives.
 It complements the ordinary search rather than replacing it: `*.rs` is a job
 for a glob, and *the thing about retry backoff* is not. See [[finding]].
 
+# Providers and keys
+
+A provider is the model that does the work: one in the cloud (Anthropic,
+OpenAI or any OpenAI-compatible endpoint) with your own key, or one on this
+machine (Ollama) with none. You add them in Settings (F11) → **AI** — in the
+terminal, `ctrl+a` from Settings opens that section. You can keep several.
+
+The provider dialog asks for a name, an address, a model and the key. **Test**
+asks the provider for its models: the list comes back and you pick one, or it
+says why not — wrong key, unreachable, too slow. Nothing about your files is
+sent by a test.
+
+The key goes to the daemon, which stores it in the system keyring (in
+`secrets.age` where there is none). It is never written to `norte.toml`, never
+shown again — only dots — and the provider row says where it lives. On a
+machine with no keyring, `secrets.age` needs a passphrase first: set
+`NORTE_SECRETS_KEY`, or put it in `secrets.key` (mode 0600) in norte's config
+folder.
+
+Three **roles** decide which provider does what: the assistant, reading
+documents, and semantic search. Each provider also says whether it reads PDFs
+and images; *as its kind says* is right for the known ones. *Longest answer*
+caps how much any request may produce.
+
 # What is on, and what never leaves
 
 Three settings, and they are not the same knob:
@@ -74,7 +98,8 @@ prefixes* compare path segments rather than string prefixes — `~/.ssh` denied
 does not accidentally deny `~/.sshfs`, and a subtree under a denied one is
 denied too.
 
-All three live in `norte.toml` under `[ai]`; see [[settings]]. Refusals name
+The first two are switches in Settings → AI; denied prefixes are written in
+`norte.toml` under `[ai]`, see [[settings]]. Refusals name
 which of the three stopped the request, because "AI failed" is not something
 you can act on.
 

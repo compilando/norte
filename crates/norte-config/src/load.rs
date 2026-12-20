@@ -93,6 +93,25 @@ pub fn persist_set(
     key: &str,
     value: toml_edit::Value,
 ) -> std::io::Result<PathBuf> {
+    persist_set_at(dir, &[section], key, value)
+}
+
+/// [`persist_set`] into a table PATH: `&["ai", "providers", "work"]`
+/// writes under `[ai.providers.work]`. Same lock, same atomic replace, and
+/// the same shape guard at EVERY level of the path. Tables it creates on
+/// the way are implicit, so the file gains `[ai.providers.work]` and not
+/// empty `[ai]`/`[ai.providers]` headers; the last one is explicit.
+///
+/// BLOCKING, like [`persist_set`]: `spawn_blocking` in async code (rule 2).
+///
+/// # Errors
+/// As [`persist_set`], for any level of `table`.
+pub fn persist_set_at(
+    dir: &std::path::Path,
+    table: &[&str],
+    key: &str,
+    value: toml_edit::Value,
+) -> std::io::Result<PathBuf> {
     use std::io::{Error, ErrorKind};
     std::fs::create_dir_all(dir)?;
     // #116: lock BEFORE reading — the whole RMW is the critical section.
@@ -116,33 +135,128 @@ pub fn persist_set(
         Err(e) if e.kind() == ErrorKind::NotFound => toml_edit::DocumentMut::new(),
         Err(e) => return Err(e),
     };
-    // Shape guard (review S, I1) — BEFORE touching anything: an existing
-    // section that is not a table (scalar, array-of-tables…) would index
-    // into a panic further below (see the rustdoc's CONTRACT). `get` creates
-    // nothing (unlike `entry`), so this check is read-only.
-    if let Some(existing) = doc.as_table().get(section)
-        && !existing.is_table_like()
-    {
-        return Err(Error::new(
+    // Shape guard (review S, I1): a level that is not a table (scalar,
+    // array-of-tables…) would index into a panic (see the rustdoc's
+    // CONTRACT). `descend` checks each level before creating the next.
+    let shape = || {
+        Error::new(
             ErrorKind::InvalidData,
             format!(
-                "{}: [{section}] is not a table (unexpected shape); fix it or delete it",
-                path.display()
+                "{}: [{}] is not a table (unexpected shape); fix it or delete it",
+                path.display(),
+                table.join(".")
             ),
-        ));
-    }
-    // A freshly created `[section]` table would be IMPLICIT (it would be
-    // emitted as `section.key = …` instead of under `[section]`): it is
-    // created EXPLICIT so a new file reads with a legible section; an
+        )
+    };
+    // A freshly created LAST table would be implicit (emitted as
+    // `section.key = …` instead of under `[section]`): it is created
+    // EXPLICIT so a new file reads with a legible section; an
     // already-existing one is respected.
-    let table = doc.as_table_mut().entry(section).or_insert_with(|| {
-        let mut t = toml_edit::Table::new();
-        t.set_implicit(false);
-        toml_edit::Item::Table(t)
-    });
-    table[key] = toml_edit::Item::Value(value);
+    let target = descend(doc.as_table_mut(), table, true, false)
+        .map_err(|()| shape())?
+        .ok_or_else(shape)?;
+    target.insert(key, toml_edit::Item::Value(value));
     write_config_file(&lock, &doc)?;
     Ok(path)
+}
+
+/// The table at `path` under `t`. `create` makes missing levels (implicit
+/// on the way, explicit at the end; inline under an inline parent);
+/// without it a missing level is `Ok(None)`. `Err(())` = a level exists
+/// and is not a table.
+fn descend<'a>(
+    t: &'a mut dyn toml_edit::TableLike,
+    path: &[&str],
+    create: bool,
+    inline_parent: bool,
+) -> Result<Option<&'a mut dyn toml_edit::TableLike>, ()> {
+    let Some((head, rest)) = path.split_first() else {
+        return Ok(Some(t));
+    };
+    if t.get(head).is_none() {
+        if !create {
+            return Ok(None);
+        }
+        let item = if inline_parent {
+            toml_edit::Item::Value(toml_edit::Value::InlineTable(toml_edit::InlineTable::new()))
+        } else {
+            let mut new = toml_edit::Table::new();
+            new.set_implicit(!rest.is_empty());
+            toml_edit::Item::Table(new)
+        };
+        t.insert(head, item);
+    }
+    let Some(child) = t.get_mut(head) else {
+        return Ok(None);
+    };
+    let inline = child.is_inline_table();
+    let Some(child) = child.as_table_like_mut() else {
+        return Err(());
+    };
+    descend(child, rest, create, inline)
+}
+
+/// Removes the table at `table` (`&["ai", "providers", "work"]`) from the
+/// `norte.toml` of `dir`, siblings untouched. Like [`persist_unset`]: a
+/// file, a level or the table itself that is not there is a no-op that
+/// creates nothing.
+///
+/// BLOCKING: `spawn_blocking` in async code (rule 2).
+///
+/// # Errors
+/// [`std::io::Error`] if the TOML does not parse, a level on the way is not
+/// a table, or the I/O fails.
+pub fn persist_remove_table(dir: &Path, table: &[&str]) -> std::io::Result<ConfigWrite> {
+    use std::io::{Error, ErrorKind};
+    let declared = dir.join(NORTE_TOML);
+    let unchanged = |path: PathBuf| ConfigWrite {
+        path,
+        changed: false,
+    };
+    let Some((last, parents)) = table.split_last() else {
+        return Ok(unchanged(declared));
+    };
+    let lock = match lock_config_file(dir, NORTE_TOML) {
+        Ok(l) => l,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(unchanged(declared)),
+        Err(e) => return Err(e),
+    };
+    let path = lock.target().to_path_buf();
+    let mut doc = match std::fs::read_to_string(&path) {
+        Ok(s) => s.parse::<toml_edit::DocumentMut>().map_err(|_| {
+            // Names the file, never the content (#73).
+            Error::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "{} does not parse: invalid TOML; fix it or delete it",
+                    path.display()
+                ),
+            )
+        })?,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(unchanged(path)),
+        Err(e) => return Err(e),
+    };
+    let parent = descend(doc.as_table_mut(), parents, false, false).map_err(|()| {
+        Error::new(
+            ErrorKind::InvalidData,
+            format!(
+                "{}: [{}] is not a table (unexpected shape); fix it or delete it",
+                path.display(),
+                parents.join(".")
+            ),
+        )
+    })?;
+    let Some(parent) = parent else {
+        return Ok(unchanged(path));
+    };
+    if parent.remove(last).is_none() {
+        return Ok(unchanged(path));
+    }
+    write_config_file(&lock, &doc)?;
+    Ok(ConfigWrite {
+        path,
+        changed: true,
+    })
 }
 
 /// What a configuration write did: where, and whether it changed anything.
@@ -180,6 +294,19 @@ pub struct ConfigWrite {
 /// [`std::io::Error`] if the existing TOML does not parse, if `[section]`
 /// exists with a non-table shape, or if the I/O fails.
 pub fn persist_unset(dir: &Path, section: &str, key: &str) -> std::io::Result<ConfigWrite> {
+    persist_unset_at(dir, &[section], key)
+}
+
+/// [`persist_unset`] at a nested table: removes `key` from
+/// `[ai.providers.work]` when `table` is `["ai", "providers", "work"]`. A
+/// missing file, level or key is the same documented no-op; a level that is
+/// not a table is the same error, named by its dotted path.
+///
+/// BLOCKING, like [`persist_unset`]: `spawn_blocking` in async code (rule 2).
+///
+/// # Errors
+/// As [`persist_unset`], for any level of `table`.
+pub fn persist_unset_at(dir: &Path, table: &[&str], key: &str) -> std::io::Result<ConfigWrite> {
     use std::io::{Error, ErrorKind};
     let declared = dir.join(NORTE_TOML);
     // With no file there is nothing to remove, and the lock must not create it.
@@ -215,28 +342,29 @@ pub fn persist_unset(dir: &Path, section: &str, key: &str) -> std::io::Result<Co
         }
         Err(e) => return Err(e),
     };
-    // The same shape guard as `persist_set`, and for the same reason: a
-    // `[section]` that is not a table would index into a panic.
-    let Some(existing) = doc.as_table().get(section) else {
-        return Ok(ConfigWrite {
-            path,
-            changed: false,
-        });
-    };
-    if !existing.is_table_like() {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            format!(
-                "{}: [{section}] is not a table (unexpected shape); fix it or delete it",
-                path.display()
-            ),
-        ));
+    // The same shape guard as `persist_set`, at every level, and for the
+    // same reason: a level that is not a table would index into a panic.
+    let mut level: &mut dyn toml_edit::TableLike = doc.as_table_mut();
+    for (depth, name) in table.iter().enumerate() {
+        let Some(item) = level.get_mut(name) else {
+            return Ok(ConfigWrite {
+                path,
+                changed: false,
+            });
+        };
+        let Some(next) = item.as_table_like_mut() else {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "{}: [{}] is not a table (unexpected shape); fix it or delete it",
+                    path.display(),
+                    table[..=depth].join(".")
+                ),
+            ));
+        };
+        level = next;
     }
-    let removed = doc
-        .as_table_mut()
-        .get_mut(section)
-        .and_then(toml_edit::Item::as_table_like_mut)
-        .is_some_and(|t| t.remove(key).is_some());
+    let removed = level.remove(key).is_some();
     if removed {
         write_config_file(&lock, &doc)?;
     }
@@ -1858,6 +1986,12 @@ pub struct AiSettings {
     /// Provider selected for embeddings (`index.embed` /
     /// `index.search_semantic`). `None` = no embeddings.
     pub embed_provider: Option<String>,
+    /// Provider for the assistant (the chat role), as written.
+    pub chat_provider: Option<String>,
+    /// Provider that reads file content (the documents role), as written.
+    pub document_provider: Option<String>,
+    /// Output token cap for every request the core builds.
+    pub max_output_tokens: Option<u32>,
     /// Providers by name (`BTreeMap` keeps deterministic order).
     pub providers: std::collections::BTreeMap<String, crate::schema::AiProviderEntry>,
 }
@@ -2177,6 +2311,15 @@ fn merge_ai_layer(
     }
     if let Some(v) = a.embed_provider {
         ai.embed_provider = Some(v);
+    }
+    if let Some(v) = a.chat_provider {
+        ai.chat_provider = Some(v);
+    }
+    if let Some(v) = a.document_provider {
+        ai.document_provider = Some(v);
+    }
+    if let Some(v) = a.max_output_tokens {
+        ai.max_output_tokens = Some(v);
     }
     for (i, p) in a.denied_prefixes.iter().enumerate() {
         let vp = VPath::parse(p).map_err(|_| ConfigError::Toml {
@@ -4325,6 +4468,108 @@ format = "exact"
             cfg.ai.rename_provider,
             Some("y".to_owned()),
             "scalar last-present-wins, independent of the providers map"
+        );
+    }
+
+    /// Phase 1 of the assistant spec (2026-12-19): roles, the output cap and
+    /// what a provider's models read all come through the merge.
+    #[test]
+    fn ai_roles_and_overrides_parse() {
+        let user = tempfile::tempdir().unwrap();
+        std::fs::write(
+            user.path().join("norte.toml"),
+            "[ai]\nchat_provider = \"cloud\"\ndocument_provider = \"cloud\"\n\
+             max_output_tokens = 2048\n\n\
+             [ai.providers.cloud]\nkind = \"openai-compat\"\nmodel = \"m\"\n\
+             base_url = \"http://h\"\ndocuments = true\nvision = false\n",
+        )
+        .unwrap();
+        let layers = Layers {
+            dirs: vec![(user.path().to_path_buf(), Layer::User)],
+        };
+        let cfg = load(&layers).expect("loads");
+        assert_eq!(cfg.ai.chat_provider.as_deref(), Some("cloud"));
+        assert_eq!(cfg.ai.document_provider.as_deref(), Some("cloud"));
+        assert_eq!(cfg.ai.max_output_tokens, Some(2048));
+        let p = cfg.ai.providers.get("cloud").unwrap();
+        assert_eq!((p.documents, p.vision), (Some(true), Some(false)));
+    }
+
+    #[test]
+    fn persist_set_at_writes_a_nested_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = ["ai", "providers", "work"];
+        persist_set_at(dir.path(), &at, "kind", toml_edit::Value::from("anthropic")).unwrap();
+        persist_set_at(dir.path(), &at, "model", toml_edit::Value::from("claude-x")).unwrap();
+        let text = std::fs::read_to_string(dir.path().join("norte.toml")).unwrap();
+        assert!(text.contains("[ai.providers.work]"), "{text}");
+        let doc: toml::Table = toml::from_str(&text).unwrap();
+        let work = &doc["ai"]["providers"]["work"];
+        assert_eq!(work["kind"].as_str(), Some("anthropic"));
+        assert_eq!(work["model"].as_str(), Some("claude-x"));
+    }
+
+    #[test]
+    fn persist_remove_table_keeps_siblings() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("norte.toml"),
+            "[ai]\nenabled = true\n\n[ai.providers.a]\nkind = \"ollama\"\nmodel = \"m\"\n\n\
+             [ai.providers.b]\nkind = \"ollama\"\nmodel = \"n\"\n",
+        )
+        .unwrap();
+        let w = persist_remove_table(dir.path(), &["ai", "providers", "a"]).unwrap();
+        assert!(w.changed);
+        let doc: toml::Table =
+            toml::from_str(&std::fs::read_to_string(dir.path().join("norte.toml")).unwrap())
+                .unwrap();
+        assert!(doc["ai"]["providers"].get("a").is_none());
+        assert_eq!(doc["ai"]["providers"]["b"]["model"].as_str(), Some("n"));
+        assert_eq!(doc["ai"]["enabled"].as_bool(), Some(true));
+        let again = persist_remove_table(dir.path(), &["ai", "providers", "a"]).unwrap();
+        assert!(!again.changed, "removing what is not there is a no-op");
+    }
+
+    #[test]
+    fn persist_unset_at_removes_one_nested_key() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("norte.toml"),
+            "[ai.providers.a]\nkind = \"ollama\"\nvision = true\n",
+        )
+        .unwrap();
+        let at = ["ai", "providers", "a"];
+        assert!(persist_unset_at(dir.path(), &at, "vision").unwrap().changed);
+        let text = std::fs::read_to_string(dir.path().join("norte.toml")).unwrap();
+        assert!(!text.contains("vision"), "{text}");
+        assert!(text.contains("kind = \"ollama\""), "{text}");
+        assert!(!persist_unset_at(dir.path(), &at, "vision").unwrap().changed);
+        assert!(
+            !persist_unset_at(dir.path(), &["ai", "providers", "zz"], "vision")
+                .unwrap()
+                .changed,
+            "a missing level is a no-op"
+        );
+        std::fs::write(dir.path().join("norte.toml"), "ai = 3\n").unwrap();
+        let err = persist_unset_at(dir.path(), &at, "vision").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn persist_set_at_refuses_a_scalar_in_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("norte.toml"), "ai = 3\n").unwrap();
+        let err = persist_set_at(
+            dir.path(),
+            &["ai", "providers", "x"],
+            "kind",
+            toml_edit::Value::from("ollama"),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("norte.toml")).unwrap(),
+            "ai = 3\n"
         );
     }
 

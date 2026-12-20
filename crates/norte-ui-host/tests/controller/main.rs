@@ -48,6 +48,7 @@ mod reviews;
 mod search;
 mod search_panel;
 mod send;
+mod settings_ai;
 mod settings_extensions;
 mod settings_write;
 mod splash;

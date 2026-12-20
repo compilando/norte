@@ -8,13 +8,15 @@ rust-version.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+# `disable_keyring()`: tests that build resolvers indirectly must not touch
+# the developer's real keyring. Dev-dependencies only, never a shipped build.
+test-seams = []
+
 [dependencies]
 # Binary format (no armor): secrets.age is not meant for manual editing.
 age.workspace = true
-# macOS/Windows: native backends, NO C dep. Linux's Secret Service
-# (sync-secret-service → libdbus C, requires libdbus-1-dev to build) is
-# opt-in via the `linux-keyring` feature (below): so CI/headless build
-# without C and use env/age; a Linux desktop with libdbus enables it.
+# macOS/Windows: native backends, NO C dep. Linux: below, by target.
 keyring = { workspace = true, features = ["apple-native", "windows-native"] }
 norte-proto.workspace = true
 # connect's object storage (phase 7d, ADR 0016 B): builds opendal's
@@ -51,11 +53,13 @@ zeroize.workspace = true
 # Journal anchor key (M3-5, ADR 0025): 32 OS bytes.
 getrandom.workspace = true
 
-[features]
-# Linux keyring (Secret Service) via libdbus C: opt-in — requires
-# `libdbus-1-dev` + `pkg-config` to build. Off by default (CI/headless build
-# without C; Linux falls back to env/age). macOS/Windows do not need it.
-linux-keyring = ["keyring/sync-secret-service", "keyring/crypto-rust"]
+# Linux keyring (Secret Service) over zbus: pure Rust, so every Linux build
+# has it with no C dependency (ADR 0194). It replaced the opt-in
+# `linux-keyring` feature (libdbus C), which no build turned on — Settings →
+# AI had nowhere to keep a pasted key. A box with no Secret Service falls
+# through to `secrets.age`, as before.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { workspace = true, features = ["async-secret-service", "tokio", "crypto-rust"] }
 
 [dev-dependencies]
 # In-process SSH server + agent for connect's tests (no Docker).

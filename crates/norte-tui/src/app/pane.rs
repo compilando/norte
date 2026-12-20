@@ -301,6 +301,11 @@ impl Pane {
         self.state.set_pending_focus(child);
     }
 
+    /// [`norte_frontend::PaneState::land_on_created`].
+    pub fn land_on_created(&mut self, path: VPath) {
+        self.state.land_on_created(path);
+    }
+
     /// Discards a pending focus without consuming it (S review, M2). See
     /// [`norte_frontend::PaneState::clear_pending_focus`].
     pub fn clear_pending_focus(&mut self) {

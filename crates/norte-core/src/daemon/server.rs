@@ -2596,6 +2596,10 @@ fn is_cancelable(method: &str) -> bool {
             // withdrawing it drops the dispatch, an in-flight model call and
             // any `sizes` walk included (`aborting_ai_chat_stops_…`).
             | methods::AI_CHAT
+            // 1.1.0: a provider test waits on the network for up to ten
+            // seconds; withdrawing it drops the HTTP request. No effect to
+            // leave half-done: it stores nothing.
+            | methods::AI_PROVIDER_TEST
             | methods::INDEX_SEARCH_SEMANTIC
             // 0.36.0: `fs.rename_batch` gates the WHOLE batch before reserving
             // anything, so it can be left suspended in an Ask exactly like an
@@ -6154,11 +6158,34 @@ fn handle_rename_batch_report(
     to_value(&crate::rename::report_to_proto(&report))
 }
 
+/// Where `ai.*` resolves and stores keys: the directory `[ai]` was equipped
+/// from, else this daemon's config root.
+fn ai_config_dir(shared: &Shared) -> PathBuf {
+    crate::ai_settings::config_dir_for(&shared.engine, || {
+        shared
+            .connections_dir
+            .clone()
+            .unwrap_or_else(crate::connect::config_dir)
+    })
+}
+
+/// `INVALID_PARAMS` with `why` as its message.
+fn invalid_params(why: String) -> RpcError {
+    RpcError::protocol(codes::INVALID_PARAMS, why)
+}
+
+/// A key store that failed: the category on the wire, the detail in the
+/// log. `ConnectError`'s `Display` carries no secret by construction.
+fn ai_secret_error(e: norte_connect::ConnectError) -> RpcError {
+    tracing::warn!(error = %e, "AI key store failure");
+    RpcError::from(norte_proto::Error::from(e))
+}
+
 /// Methods only a HUMAN may request: an agent receives `PolicyDenied` with
-/// the `not-approved` rule, same as if its scope did not reach. The three
-/// that use it (`ai.rename_plan`, `index.embed`, `index.search_semantic`)
-/// spend model or build an index: it is not a path permission, it is a who
-/// permission.
+/// the `not-approved` rule, same as if its scope did not reach. Those that
+/// use it (`ai.rename_plan`, `index.embed`, `index.search_semantic`, the
+/// `ai.*` settings) spend model, build an index or touch keys: it is not a
+/// path permission, it is a who permission.
 fn human_only(actor: &Actor) -> Result<(), RpcError> {
     if matches!(actor, Actor::User) {
         Ok(())
@@ -6379,6 +6406,77 @@ async fn dispatch_fs_task(
                 })?
                 .map_err(RpcError::from)?;
             to_value(&methods::AiChatResult { turn })
+        }
+        // Settings → AI (1.1.0, ADR 0194). Human-only and BEFORE parsing:
+        // an agent may not learn where keys live, replace one, or point a
+        // provider — and the key the daemon holds — at an endpoint of its
+        // choosing.
+        methods::AI_STATUS => {
+            human_only(&actor)?;
+            let dir = ai_config_dir(shared);
+            to_value(&crate::ai_settings::status(&shared.engine, &dir).await)
+        }
+        methods::AI_PROVIDER_TEST => {
+            human_only(&actor)?;
+            let mut p: methods::AiProviderTestParams = parse_params(req.params)?;
+            crate::ai_settings::check_spec(&p.provider).map_err(invalid_params)?;
+            let key = p
+                .key
+                .as_deref()
+                .map(crate::ai_settings::check_key)
+                .transpose()
+                .map_err(invalid_params);
+            // The checked copy is a `Secret` (wiped on drop); the param's
+            // own copy is wiped here, whatever the check said.
+            if let Some(k) = p.key.as_mut() {
+                zeroize::Zeroize::zeroize(k);
+            }
+            let key = key?;
+            let cfg = shared.engine.ai_config_snapshot();
+            let loaded = cfg.providers.iter().find(|l| l.name == p.provider.name);
+            let dir = ai_config_dir(shared);
+            let r = crate::ai_settings::provider_test(
+                &p.provider,
+                key,
+                loaded,
+                &dir,
+                crate::ai_settings::TEST_TIMEOUT,
+            )
+            .await
+            .map_err(invalid_params)?;
+            to_value(&r)
+        }
+        methods::AI_SECRET_SET => {
+            human_only(&actor)?;
+            let mut p: methods::AiSecretSetParams = parse_params(req.params)?;
+            let key = crate::ai_settings::check_key(&p.key);
+            zeroize::Zeroize::zeroize(&mut p.key);
+            crate::ai_settings::check_name(&p.name).map_err(invalid_params)?;
+            let key = key.map_err(invalid_params)?;
+            let dir = ai_config_dir(shared);
+            let stored_in = crate::ai_settings::secret_set(&dir, &p.name, &key)
+                .await
+                .map_err(ai_secret_error)?;
+            to_value(&methods::AiSecretSetResult { stored_in })
+        }
+        methods::AI_SECRET_FORGET => {
+            human_only(&actor)?;
+            let p: methods::AiSecretForgetParams = parse_params(req.params)?;
+            crate::ai_settings::check_name(&p.name).map_err(invalid_params)?;
+            let dir = ai_config_dir(shared);
+            let removed = crate::ai_settings::secret_forget(&dir, &p.name)
+                .await
+                .map_err(ai_secret_error)?;
+            to_value(&methods::AiSecretForgetResult { removed })
+        }
+        methods::AI_RELOAD => {
+            human_only(&actor)?;
+            let notices = crate::team::reload_ai(&shared.engine)
+                .await
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            to_value(&methods::AiReloadResult { notices })
         }
         // `fs.organize` (0.77.0, phase 8): applying the plan. MUTATES, so it
         // goes by the connection's actor and the engine gates it — a single

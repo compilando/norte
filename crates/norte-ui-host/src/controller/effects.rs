@@ -816,7 +816,7 @@ impl State {
             Effect::IrA => self.open_go_to("", backend, mailbox),
             Effect::Orders => self.open_go_to(norte_frontend::goto::PREFIX_ORDER, backend, mailbox),
             Effect::Help => self.open_help(backend, mailbox),
-            Effect::Settings => self.open_settings(),
+            Effect::Settings => self.open_settings(backend, mailbox),
             Effect::Extensions => self.open_extensions(backend, mailbox),
             Effect::Agents => self.open_agents(),
             Effect::Theme => self.open_theme(),

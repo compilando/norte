@@ -36,6 +36,7 @@ fn ai_cfg() -> AiConfig {
             kind: "ollama".into(),
             model: "fake-model".into(),
             base_url: None,
+            caps: norte_ai::CapsOverride::default(),
         }],
         ..AiConfig::default()
     }

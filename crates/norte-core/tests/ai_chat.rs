@@ -20,6 +20,8 @@ struct Scripted {
     replies: Mutex<Vec<String>>,
     local: bool,
     seen: Arc<Mutex<Vec<String>>>,
+    /// `max_tokens` of every request, in order.
+    max_tokens: Arc<Mutex<Vec<Option<u32>>>>,
 }
 
 #[async_trait]
@@ -37,6 +39,10 @@ impl AiProvider for Scripted {
     async fn chat(&self, req: ChatRequest) -> Result<ChatStream, AiError> {
         let all: Vec<String> = req.messages.iter().map(|m| m.content.clone()).collect();
         self.seen.lock().expect("seen").push(all.join("\n"));
+        self.max_tokens
+            .lock()
+            .expect("max_tokens")
+            .push(req.max_tokens);
         let mut replies = self.replies.lock().expect("replies");
         let next = if replies.is_empty() {
             r#"{"kind":"answer","text":"(script ended)"}"#.to_owned()
@@ -65,6 +71,7 @@ struct Rig {
     engine: Engine,
     mem: Arc<MemProvider>,
     seen: Arc<Mutex<Vec<String>>>,
+    max_tokens: Arc<Mutex<Vec<Option<u32>>>>,
 }
 
 fn rig(script: &[&str], local: bool, config: AiConfig) -> Rig {
@@ -72,13 +79,52 @@ fn rig(script: &[&str], local: bool, config: AiConfig) -> Rig {
     let mem = Arc::new(MemProvider::new());
     engine.register_provider(Arc::clone(&mem) as Arc<dyn Provider>);
     let seen = Arc::new(Mutex::new(Vec::new()));
+    let max_tokens = Arc::new(Mutex::new(Vec::new()));
     engine.set_ai_provider(Arc::new(Scripted {
         replies: Mutex::new(script.iter().map(|s| (*s).to_owned()).collect()),
         local,
         seen: Arc::clone(&seen),
+        max_tokens: Arc::clone(&max_tokens),
     }));
     engine.set_ai_config(config);
-    Rig { engine, mem, seen }
+    Rig {
+        engine,
+        mem,
+        seen,
+        max_tokens,
+    }
+}
+
+/// `[ai] max_output_tokens` caps what the assistant may ask for: lower
+/// than its own default, it wins.
+#[tokio::test]
+async fn the_output_cap_reaches_the_request() {
+    let config = AiConfig {
+        max_output_tokens: Some(300),
+        ..enabled()
+    };
+    let r = rig(&[r#"{"kind":"answer","text":"hi"}"#], true, config);
+    r.engine
+        .ai_chat(&ask("hello"), &CancellationToken::new())
+        .await
+        .expect("turn");
+    assert_eq!(*r.max_tokens.lock().unwrap(), [Some(300)]);
+}
+
+/// A cap above the assistant's own default does not raise it: it is a
+/// cap, not a request.
+#[tokio::test]
+async fn a_cap_above_the_default_changes_nothing() {
+    let config = AiConfig {
+        max_output_tokens: Some(1_000_000),
+        ..enabled()
+    };
+    let r = rig(&[r#"{"kind":"answer","text":"hi"}"#], true, config);
+    r.engine
+        .ai_chat(&ask("hello"), &CancellationToken::new())
+        .await
+        .expect("turn");
+    assert_eq!(*r.max_tokens.lock().unwrap(), [Some(1024)]);
 }
 
 async fn file(mem: &MemProvider, wire: &str) {

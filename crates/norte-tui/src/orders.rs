@@ -237,7 +237,11 @@ async fn finish(
         }
         Step::Mkdir { path } => {
             match backend.mkdir(path).await {
-                Ok(task) => app.board.push(&task, None),
+                Ok(task) => {
+                    // Only lands if the pane shows the folder it went into.
+                    app.focused_mut().land_on_created(path.clone());
+                    app.board.push(&task, None);
+                }
                 Err(e) => app.message = Some(error_message(&e)),
             }
             None

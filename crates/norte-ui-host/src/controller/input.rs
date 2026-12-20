@@ -379,7 +379,7 @@ impl State {
             return Some(self.key_in_agents(k, backend, mailbox));
         }
         if self.settings.is_some() {
-            return Some(self.key_in_settings(k, mailbox));
+            return Some(self.key_in_settings(k, backend, mailbox));
         }
         if self.visor.is_some() {
             return Some(self.key_in_viewer(k, backend, mailbox));

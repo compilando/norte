@@ -250,6 +250,12 @@ rpc_catalog! {
     AI_ORGANIZE_PLAN, Request, Direct, methods::AiOrganizePlanParams, methods::AiOrganizePlanResult;
     // The assistant (0.87.0, ADR 0186): one turn, metadata reads, no effect.
     AI_CHAT, Request, Direct, methods::AiChatParams, methods::AiChatResult;
+    // Settings → AI (1.1.0, ADR 0194): status, test, keys and reload.
+    AI_STATUS, Request, Direct, (), methods::AiStatusResult;
+    AI_PROVIDER_TEST, Request, Direct, methods::AiProviderTestParams, methods::AiProviderTestResult;
+    AI_SECRET_SET, Request, Direct, methods::AiSecretSetParams, methods::AiSecretSetResult;
+    AI_SECRET_FORGET, Request, Direct, methods::AiSecretForgetParams, methods::AiSecretForgetResult;
+    AI_RELOAD, Request, Direct, (), methods::AiReloadResult;
     PLUGIN_ORGANIZE_PLAN, Request, Direct, methods::PluginOrganizePlanParams, methods::AiOrganizePlanResult;
     FS_ORGANIZE, Request, Task, methods::FsOrganizeParams, methods::FsTaskResult;
 

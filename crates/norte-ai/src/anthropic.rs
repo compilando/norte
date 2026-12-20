@@ -66,6 +66,16 @@ fn supports_structured_output(model: &str) -> bool {
         .any(|m| model.starts_with(m))
 }
 
+/// Every Claude since the 3 family takes PDFs and images; the ones before
+/// it (`claude-2*`, `claude-instant*`, `claude-1*`) take neither. Decided
+/// from the id, so a new family reads files without a release.
+fn reads_files(model: &str) -> bool {
+    model.starts_with("claude-")
+        && !["claude-1", "claude-2", "claude-instant"]
+            .iter()
+            .any(|old| model.starts_with(old))
+}
+
 /// Client for Anthropic's Messages API (`POST /v1/messages`, SSE).
 ///
 /// - `capabilities()` = `STREAMING`, plus `JSON_OUTPUT` **if the configured
@@ -214,6 +224,9 @@ impl AiProvider for AnthropicProvider {
         if supports_structured_output(&self.model) {
             caps |= AiCaps::JSON_OUTPUT;
         }
+        if reads_files(&self.model) {
+            caps |= AiCaps::DOCUMENTS | AiCaps::VISION;
+        }
         caps
     }
 
@@ -244,14 +257,18 @@ impl AiProvider for AnthropicProvider {
         Ok(http::delta_stream(resp, parse_line))
     }
 
-    /// The configured model, without touching the network. A live endpoint
-    /// exists (`GET /v1/models`) but v1 stays offline-testable (ADR 0031:
-    /// client details are pinned with fixtures, not with live calls).
+    /// `GET /v1/models`: what this key can use (Settings → AI → Test). With
+    /// no key nothing is sent, as for `chat`.
     async fn list_models(&self) -> Result<Vec<ModelInfo>, AiError> {
-        Ok(vec![ModelInfo {
-            id: self.model.clone(),
-            context_window: None,
-        }])
+        let Some(secret) = &self.secret else {
+            return Err(AiError::Auth);
+        };
+        let req = self
+            .client
+            .get(format!("{}/v1/models?limit=1000", self.base_url))
+            .header("x-api-key", secret.expose())
+            .header("anthropic-version", API_VERSION);
+        http::model_ids(req, "data", "id").await
     }
 }
 
@@ -531,15 +548,66 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn embed_unsupported_and_list_models_offline() {
+    async fn embed_is_unsupported() {
         let p = provider("http://127.0.0.1:9", Some("sk"));
         assert!(matches!(
             p.embed(&["x".to_string()]).await.unwrap_err(),
             AiError::Unsupported
         ));
-        let models = p.list_models().await.unwrap();
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].id, "claude-test");
+    }
+
+    /// What a model can READ is declared from its id, never probed: a
+    /// Claude 3 or later takes PDFs and images; the older ones neither.
+    #[test]
+    fn claude_3_and_later_read_documents_and_images() {
+        let caps = |m: &str| AnthropicProvider::new(None, m.into(), None).capabilities();
+        for m in [
+            "claude-sonnet-4-5",
+            "claude-3-5-haiku-latest",
+            "claude-opus-4-1",
+        ] {
+            assert!(caps(m).contains(AiCaps::DOCUMENTS | AiCaps::VISION), "{m}");
+        }
+        for m in ["claude-2.1", "claude-instant-1.2"] {
+            assert!(
+                !caps(m).intersects(AiCaps::DOCUMENTS | AiCaps::VISION),
+                "{m}"
+            );
+        }
+    }
+
+    /// Test in Settings lists what the key can really use, sorted.
+    #[tokio::test]
+    async fn list_models_reads_the_catalogue() {
+        let body = r#"{"data":[{"id":"claude-sonnet-4-5","type":"model"},{"id":"claude-haiku-4-5","type":"model"}],"has_more":false}"#;
+        let srv = serve_once(response(200, "OK", &[], body)).await;
+        let p = provider(&srv.base_url, Some("sk-key"));
+        let ids: Vec<String> = p
+            .list_models()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["claude-haiku-4-5", "claude-sonnet-4-5"]);
+        let raw = srv.request().await;
+        assert!(raw.starts_with("GET /v1/models"), "{raw}");
+        assert!(raw.contains("x-api-key: sk-key"), "{raw}");
+        assert!(raw.contains("anthropic-version: 2023-06-01"), "{raw}");
+    }
+
+    #[tokio::test]
+    async fn list_models_maps_401_to_auth() {
+        let srv = serve_once(response(401, "Unauthorized", &[], "{}")).await;
+        let p = provider(&srv.base_url, Some("bad"));
+        assert!(matches!(p.list_models().await.unwrap_err(), AiError::Auth));
+    }
+
+    /// No key, no request: listing models is not a way around fail-closed.
+    #[tokio::test]
+    async fn list_models_without_a_key_sends_nothing() {
+        let p = provider("http://127.0.0.1:9", None);
+        assert!(matches!(p.list_models().await.unwrap_err(), AiError::Auth));
     }
 
     /// The provider's Debug never leaks the api key (rule 10).
