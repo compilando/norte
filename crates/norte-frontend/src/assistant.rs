@@ -264,6 +264,14 @@ pub fn failure_text(e: &norte_proto::Error, lang: norte_i18n::Lang) -> String {
         norte_proto::Error::PolicyDenied { rule } if rule == "ai-disabled" => {
             setup_help(lang).join("\n")
         }
+        // Which of the three stopped it, and what to change (ADR 0031: a
+        // refusal names its rule).
+        norte_proto::Error::PolicyDenied { rule } if rule == "ai-local-only" => {
+            norte_i18n::t_in(lang, "assistant-denied-local-only")
+        }
+        norte_proto::Error::PolicyDenied { rule } if rule == "ai-denied-path" => {
+            norte_i18n::t_in(lang, "assistant-denied-path")
+        }
         _ => norte_i18n::t_in(lang, crate::error::error_key(e)),
     }
 }
@@ -412,6 +420,20 @@ mod tests {
         assert!(a.input().len() <= AI_CHAT_MAX_TEXT_BYTES);
         assert!(a.input().is_char_boundary(a.input().len()));
         assert_eq!(capped("añb", 2), "a");
+    }
+
+    /// A refusal says WHICH rule stopped it and what to change — "denied by
+    /// policy" alone left a reader with local-only on and a cloud provider
+    /// with nothing to act on (2026-12-20).
+    #[test]
+    fn a_refusal_names_its_rule() {
+        let lang = norte_i18n::Lang::En;
+        let denied = |rule: &str| norte_proto::Error::PolicyDenied { rule: rule.into() };
+        let local = failure_text(&denied("ai-local-only"), lang);
+        assert!(local.contains("Local models only"), "{local}");
+        let path = failure_text(&denied("ai-denied-path"), lang);
+        assert!(path.contains("never leave"), "{path}");
+        assert_ne!(local, path);
     }
 
     #[test]

@@ -487,7 +487,11 @@ impl Settings {
         {
             sections.push(SettingsSectionView::Ai {
                 title: ai_title(),
-                notice: self.ai_notice.map(|k| norte_i18n::t_in(lang, k)),
+                // A setting that refuses everything outranks "turn AI on?".
+                notice: ai
+                    .conflict()
+                    .or(self.ai_notice)
+                    .map(|k| norte_i18n::t_in(lang, k)),
                 rows: crate::settings_ai::rows_view(ai, lang),
             });
         }
