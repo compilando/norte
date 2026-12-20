@@ -1943,8 +1943,21 @@ button.status-item:hover {
 .assistant-system .assistant-text {
   color: var(--warning-fg);
 }
-.assistant-system .assistant-text {
-  overflow-wrap: anywhere;
+/* Never soft-wrapped: a wrap hides whether a space stood at the break, and
+   `rm -rf ~ /x` is not `rm -rf ~/x`. A long line scrolls instead. */
+.assistant-system .assistant-command-text {
+  white-space: pre;
+  overflow-x: auto;
+  min-width: 0;
+}
+.assistant-lookalike {
+  text-decoration: underline wavy var(--error-fg);
+  text-underline-offset: 0.2em;
+}
+.assistant-non-ascii {
+  margin-top: 0.35em;
+  padding-left: var(--assistant-gutter);
+  color: var(--warning-fg);
 }
 .assistant-shell {
   flex: none;

@@ -14,7 +14,10 @@ independently through `PROTOCOL_VERSION`.
   command line, the shell it is for and why. Enter on an empty line (or its
   button) opens it in a new terminal-panel tab, typed and not run; the
   keyboard stays in the assistant, so you go to the tab and press Enter
-  there. The window also offers Copy. norte never runs it. Protocol
+  there. Copy takes it instead (the button in the window, `ctrl+y` in the
+  terminal). A character outside ASCII is marked — a Cyrillic `і` in a web
+  address looks Latin — and a long command is never wrapped at a word, so a
+  space cannot hide at the break. norte never runs it. Protocol
   1.1.0 gains `AiChatTurn::Command`; a 1.0 client shows "needs a newer
   norte".
 - **More AI providers in Settings → AI**: Google Gemini, Google Vertex AI,

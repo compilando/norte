@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 125;
+export const BRIDGE_VERSION = 126;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -2185,6 +2185,8 @@ export type UiAction =
   /** The assistant panel (bridge 116). */
   | { action: "assistant_submit"; slot_id: number; text: string }
   | { action: "assistant_apply"; slot_id: number; turn: number }
+  /** Copy a command turn's line through the host's clipboard (bridge 126). */
+  | { action: "assistant_copy"; slot_id: number; turn: number }
   /** Stop waiting for the turn in flight (bridge 118). */
   | { action: "assistant_cancel"; slot_id: number }
   /** "Search here": the focused listing's folder. */

@@ -233,6 +233,7 @@ fn action_tag(a: &UiAction) -> &'static str {
         UiAction::SearchPanelOpenListing { .. } => "search_panel_open_listing",
         UiAction::AssistantSubmit { .. } => "assistant_submit",
         UiAction::AssistantApply { .. } => "assistant_apply",
+        UiAction::AssistantCopy { .. } => "assistant_copy",
         UiAction::AssistantCancel { .. } => "assistant_cancel",
         UiAction::SearchPanelReroot { .. } => "search_panel_reroot",
         UiAction::SearchPanelFilters { .. } => "search_panel_filters",
@@ -625,6 +626,13 @@ fn overlay_actions() -> Vec<(&'static str, UiAction)> {
         (
             "assistant_apply",
             UiAction::AssistantApply {
+                slot_id: 16,
+                turn: 1,
+            },
+        ),
+        (
+            "assistant_copy",
+            UiAction::AssistantCopy {
                 slot_id: 16,
                 turn: 1,
             },

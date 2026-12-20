@@ -4503,6 +4503,7 @@ impl State {
             UiAction::SearchActivateRow { row } => self.go_to_result(*row, backend, mailbox),
             UiAction::AssistantSubmit { .. }
             | UiAction::AssistantApply { .. }
+            | UiAction::AssistantCopy { .. }
             | UiAction::AssistantCancel { .. } => self.assistant_action(action, backend, mailbox),
             UiAction::SearchPanelEdit { .. }
             | UiAction::SearchPanelGo { .. }

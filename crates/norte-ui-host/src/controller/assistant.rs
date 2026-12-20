@@ -138,6 +138,7 @@ impl State {
         let slot_id = match action {
             UiAction::AssistantSubmit { slot_id, .. }
             | UiAction::AssistantApply { slot_id, .. }
+            | UiAction::AssistantCopy { slot_id, .. }
             | UiAction::AssistantCancel { slot_id } => *slot_id,
             _ => return (Self::stale(StaleAction::Modal), Vec::new()),
         };
@@ -175,6 +176,19 @@ impl State {
                     (None, Some(_)) => (self.applied(), self.say("assistant-unparsable")),
                     (None, None) => (Self::stale(StaleAction::Generation), Vec::new()),
                 }
+            }
+            UiAction::AssistantCopy { turn, .. } => {
+                let line = usize::try_from(*turn)
+                    .ok()
+                    .and_then(|n| self.assistant.actionable_numbered(n));
+                let Some(Actionable::Command(line)) = line else {
+                    return (Self::stale(StaleAction::Generation), Vec::new());
+                };
+                let bytes = line.as_bytes().to_vec();
+                if !self.native(crate::dto::NativeEffect::CopyBytes { bytes, count: 1 }) {
+                    return Self::without_desktop();
+                }
+                (self.applied(), self.say("assistant-command-copied"))
             }
             UiAction::AssistantCancel { .. } => {
                 // The request itself stops too: a remote model would bill

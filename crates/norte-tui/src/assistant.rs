@@ -95,6 +95,11 @@ pub async fn on_key(
         return;
     }
     app.needs_frame = true;
+    // The panel's own key, like Enter here: it never reaches a preset.
+    if mods == KeyModifiers::CONTROL && code == KeyCode::Char('y') {
+        copy(app).await;
+        return;
+    }
     match code {
         KeyCode::Char(c) if plain => app.assistant.push_char(c),
         KeyCode::Backspace if plain => app.assistant.backspace(),
@@ -121,6 +126,32 @@ pub async fn on_key(
         }
         _ => {}
     }
+}
+
+/// Puts the command under the cursor on the clipboard (or arms OSC 52 when
+/// there is no helper), and says which happened.
+pub async fn copy(app: &mut App) {
+    let Some(Actionable::Command(line)) = app.assistant.selected_actionable() else {
+        app.message = Some(norte_i18n::t("assistant-nothing-to-copy"));
+        return;
+    };
+    let bytes = line.as_bytes().to_vec();
+    let sent = bytes.clone();
+    // The helper is a child process: off the loop turn (rule 2).
+    let outcome =
+        tokio::task::spawn_blocking(move || norte_frontend::shell::copy_to_clipboard(&sent))
+            .await
+            .unwrap_or(norte_frontend::shell::ClipboardOutcome::Failed);
+    app.message = Some(match outcome {
+        norte_frontend::shell::ClipboardOutcome::Done(_) => {
+            norte_i18n::t("assistant-command-copied")
+        }
+        norte_frontend::shell::ClipboardOutcome::NoHelper => {
+            app.pending_osc52 = Some(norte_frontend::shell::osc52(&bytes));
+            norte_i18n::t("assistant-command-copied-osc52")
+        }
+        norte_frontend::shell::ClipboardOutcome::Failed => norte_i18n::t("assistant-copy-failed"),
+    });
 }
 
 /// Acts on the turn under the cursor. An order runs through the box's

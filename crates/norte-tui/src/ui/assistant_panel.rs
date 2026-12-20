@@ -60,6 +60,31 @@ fn wrapped(text: &str, width: usize) -> Vec<String> {
     out
 }
 
+/// A command masked and cut into rows of at most `width` cells, by cells and
+/// never at a word: every character survives the cut, and each row but the
+/// last ends in `↩`, so a space before the cut shows as a gap.
+fn command_rows(line: &str, width: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthChar;
+    // One cell for the mark.
+    let room = width.max(3) - 1;
+    let masked = norte_encoding::mask_terminal_hazards(line);
+    let mut out = Vec::new();
+    let mut row = String::new();
+    let mut cells = 0;
+    for c in masked.chars() {
+        let w = c.width().unwrap_or(0);
+        if cells + w > room && !row.is_empty() {
+            row.push('↩');
+            out.push(std::mem::take(&mut row));
+            cells = 0;
+        }
+        row.push(c);
+        cells += w;
+    }
+    out.push(row);
+    out
+}
+
 /// The end of `s` that fits `width` cells: the input shows what was typed
 /// last.
 fn tail_cells(s: &str, width: usize) -> String {
@@ -140,6 +165,28 @@ fn conversation(
         if selected {
             selected_from = Some(lines.len());
         }
+        // A command is cut by cells, never at a word: nothing is lost at the
+        // cut, and each character outside ASCII is marked.
+        if let Turn::Command { line, .. } = turn {
+            let (plain, odd) = if selected {
+                (theme.role(Role::Selection), theme.role(Role::Selection))
+            } else {
+                (theme.role(Role::Match), theme.role(Role::Error))
+            };
+            let odd = odd.add_modifier(ratatui::style::Modifier::UNDERLINED);
+            for (k, row) in command_rows(line, width).into_iter().enumerate() {
+                let mut spans = vec![Span::styled(if k == 0 { "$ " } else { "  " }, plain)];
+                spans.extend(row.chars().map(|c| {
+                    let style = if c.is_ascii() || c == '↩' {
+                        plain
+                    } else {
+                        odd
+                    };
+                    Span::styled(c.to_string(), style)
+                }));
+                lines.push(Line::from(spans));
+            }
+        }
         let mut push = |prefix: &str, text: &str, role: Role| {
             for (k, l) in wrapped(text, width).into_iter().enumerate() {
                 let p = if k == 0 { prefix } else { "  " };
@@ -173,7 +220,9 @@ fn conversation(
             }
             Turn::Answer(s) => push("  ", s, Role::Regular),
             Turn::Command { shell, line, why } => {
-                push("$ ", line, Role::Match);
+                if !line.is_ascii() {
+                    push("  ", &t("assistant-command-non-ascii"), Role::Warning);
+                }
                 push("  ", why, Role::Info);
                 push(
                     "  ",
@@ -211,6 +260,23 @@ fn conversation(
 mod tests {
     use super::*;
     use unicode_width::UnicodeWidthStr;
+
+    /// A command is cut by cells and NOTHING is dropped at the cut: word
+    /// wrapping swallowed the space there, so `rm -rf ~ /x` and `rm -rf ~/x`
+    /// painted alike. The cut is marked, and a space before it shows as a
+    /// gap before the mark.
+    #[test]
+    fn a_command_keeps_every_character_where_it_breaks() {
+        assert_eq!(command_rows("rm -rf ~ /x", 10), ["rm -rf ~ ↩", "/x"]);
+        assert_eq!(command_rows("rm -rf ~/x", 10), ["rm -rf ~/↩", "x"]);
+        assert_eq!(command_rows("echo hi", 10), ["echo hi"]);
+        let long = "a b".repeat(20);
+        let rows = command_rows(&long, 7);
+        assert!(rows.iter().all(|r| r.width() <= 7), "{rows:?}");
+        assert_eq!(rows.concat().replace('↩', ""), long);
+        // A wide character that does not fit goes whole to the next row.
+        assert_eq!(command_rows("ab日本", 4), ["ab↩", "日↩", "本"]);
+    }
 
     /// The setup help and multi-line answers keep their lines; masking the
     /// break first turned the help into one line full of `�`.

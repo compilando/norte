@@ -210,7 +210,9 @@ a process, install a package — it replies with a **command**: one line, the
 shell it is for, and why. Enter on an empty line opens it in a new tab of the
 terminal panel, typed and NOT run. The keyboard stays in the assistant, so a
 second Enter runs nothing: go to the tab, read the line, then press Enter
-there yourself, or close the tab. The window also has Copy. A shell without a
+there yourself, or close the tab. To copy it instead: the Copy button in the
+window, `ctrl+y` in the terminal. A character outside ASCII is marked, since
+a Cyrillic `і` looks like a Latin `i` in a web address. A shell without a
 modern line editor (`dash`, `cmd`) gets an empty tab, and so does one whose
 start-up runs a full-screen program such as tmux; copy the line instead.
 

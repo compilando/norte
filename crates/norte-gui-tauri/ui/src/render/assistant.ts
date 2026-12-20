@@ -143,6 +143,32 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
   return { root, input: field, hint };
 }
 
+/** `line` as text runs, each character outside printable ASCII in its own
+ * marked span. */
+function markNonAscii(line: string): (string | HTMLElement)[] {
+  const out: (string | HTMLElement)[] = [];
+  let plain = "";
+  for (const c of line) {
+    if (/^[\x20-\x7e]$/.test(c)) {
+      plain += c;
+      continue;
+    }
+    if (plain !== "") {
+      out.push(plain);
+      plain = "";
+    }
+    const mark = document.createElement("span");
+    mark.className = "assistant-lookalike";
+    mark.title = `U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
+    mark.textContent = c;
+    out.push(mark);
+  }
+  if (plain !== "") {
+    out.push(plain);
+  }
+  return out;
+}
+
 /** The keys that apply right now, under the prompt line. */
 function paintHint(this: Screen, hint: HTMLElement, slot: AssistantSlotView): void {
   const parts: (string | HTMLElement)[] = [];
@@ -232,12 +258,23 @@ export function paintAssistant(
       copy.type = "button";
       copy.className = "assistant-copy";
       copy.textContent = this.t("assistant-copy");
-      const line = turn.text;
+      // Through the host's clipboard, which says whether a helper took it.
       copy.addEventListener("click", () => {
-        void navigator.clipboard.writeText(line);
+        const turn = (slot.first ?? 0) + i;
+        this.send({ action: "assistant_copy", slot_id: slot.slot_id, turn });
       });
+      text.replaceChildren(...markNonAscii(turn.text));
+      text.classList.add("assistant-command-text");
       block.append(promptMark("$"), text, shell, open, copy);
       item.append(block);
+      // A Cyrillic `і` in a domain looks like the Latin one; the vet lets
+      // non-ASCII through (a path may be `~/Música`), so it is said here.
+      if (!/^[\x20-\x7e]*$/.test(turn.text)) {
+        const warn = document.createElement("div");
+        warn.className = "assistant-non-ascii";
+        warn.textContent = this.t("assistant-command-non-ascii");
+        item.append(warn);
+      }
     } else {
       item.append(text);
     }

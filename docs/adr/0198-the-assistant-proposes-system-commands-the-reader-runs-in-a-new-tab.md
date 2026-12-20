@@ -6,7 +6,8 @@
   phases), with the rest chosen by the implementer
 - Amends: ADR 0186 (the assistant writes orders a human applies)
 - Protocol: 1.1.0, unreleased, additive (`AiChatTurn::Command`). Bridge:
-  124 → 125 (the turn kind `command` and its `shell`).
+  124 → 126 (the turn kind `command` and its `shell`; the action
+  `assistant_copy`).
 - Spec: `docs/superpowers/specs/2026-12-20-assistant-workbench-design.md` §6
 
 ## Context and problem statement
@@ -33,7 +34,8 @@ reader's permissions.
    - Bad: that shell's line may hold half a command. Typing onto it
      concatenates, which is ADR 0153's bug (`rm -rf tmpdir __norte_cd …`).
 4. **A NEW tab of the terminal panel with the line typed, not run**
-   (chosen). The GUI also offers Copy.
+   (chosen). Copy is there too: a button in the window, `ctrl+y` in the
+   terminal's panel.
 
 ## Decision
 
@@ -60,8 +62,16 @@ reader's permissions.
   Enter reaching the new shell would submit the line before anyone read it.
 - "Clean" means what is shown is what is typed: besides control characters,
   the line may not hold bidi overrides, invisibles, joiners or non-ASCII
-  spaces. Look-alike letters (a Cyrillic `і` in a domain) still pass; the
-  reader is the check there.
+  spaces. Look-alike letters (a Cyrillic `і` in a domain) pass, because a
+  path may be `~/Música`; each character outside ASCII is marked where the
+  line is shown, and the turn says so. The reader is the check there.
+- A command is never word-wrapped where it is shown: the terminal cuts it by
+  cells and marks the cut with `↩`, the window scrolls it sideways. A wrap at
+  a space hid whether the space was there (`rm -rf ~ /x` against
+  `rm -rf ~/x`).
+- Copy goes through each frontend's own clipboard path (helpers, then OSC 52
+  in the terminal; the host's native effect in the window), which says
+  whether it worked.
 - norte keeps no record of the command beyond the conversation and never logs
   it.
 
@@ -69,12 +79,13 @@ reader's permissions.
 
 - Good: the reader sees the exact line at a prompt and presses Enter, or
   edits it, or closes the tab. Nothing runs that the reader did not submit.
-- Good: no new key binding. The empty Enter that applies an order applies a
-  command too, so the seven presets are unchanged.
+- Good: no new preset binding. The empty Enter that applies an order applies
+  a command too, and `ctrl+y` is the panel's own key, like its Enter and Esc,
+  so the seven presets are unchanged.
 - Bad: a shell without a line editor that announces bracketed paste (`dash`,
   `cmd`, possibly PowerShell) never gets the line typed, nor does one whose
-  rc starts a full-screen program. The conversation still shows it, and the
-  window has Copy; the terminal has no Copy yet.
+  rc starts a full-screen program. The conversation still shows it, and Copy
+  takes it.
 - Bad: one more keystroke than an order: the reader moves to the tab before
   pressing Enter there.
 - Bad: over a remote pane the tab opens in the home folder, which is not

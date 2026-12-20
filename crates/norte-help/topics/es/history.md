@@ -217,8 +217,11 @@ matar un proceso, instalar un paquete — responde con un **comando**: una
 línea, la shell para la que es y por qué. Intro sobre la línea vacía lo abre
 en una pestaña nueva del panel de terminal, escrito y SIN ejecutar. El teclado
 se queda en el asistente, así que un segundo Intro no ejecuta nada: ve a la
-pestaña, lee la línea y pulsa Intro allí tú, o cierra la pestaña. La ventana
-además tiene Copiar. Una shell sin editor de línea moderno (`dash`, `cmd`)
+pestaña, lee la línea y pulsa Intro allí tú, o cierra la pestaña. Para
+copiarlo en vez de eso: el botón Copiar en la ventana, `ctrl+y` en el
+terminal. Un carácter fuera de ASCII sale marcado, porque una `і` cirílica
+parece una `i` latina en una dirección web. Una shell sin editor de línea
+moderno (`dash`, `cmd`)
 recibe una pestaña vacía, y también una cuyo arranque abre un programa a
 pantalla completa como tmux; copia la línea entonces.
 

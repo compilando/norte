@@ -131,6 +131,45 @@ async fn applying_a_command_turn_starts_a_terminal_tab_with_the_line() {
     );
 }
 
+/// Copy puts the command's own line on the clipboard through the host's
+/// native effect, which says whether a helper took it — not the webview's
+/// clipboard, whose failure nobody sees.
+#[tokio::test]
+async fn copying_a_command_turn_puts_its_line_on_the_clipboard() {
+    let turn = AiChatTurn::Command {
+        shell: "sh".into(),
+        line: "echo hi".into(),
+        why: "Says hi.".into(),
+    };
+    let (h, _snap) = host_tree(with_turn(Some(turn))).await;
+    let mut native = h.native_effects();
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "say hi").await;
+    let slot_id = assistant_of(&snap).expect("open").slot_id;
+    let ack = h
+        .dispatch(UiAction::AssistantCopy { slot_id, turn: 1 })
+        .await
+        .expect("host alive");
+    assert!(matches!(ack, ActionAck::Applied { .. }), "{ack:?}");
+    let effect = tokio::time::timeout(std::time::Duration::from_secs(2), native.recv())
+        .await
+        .expect("an effect")
+        .expect("channel alive");
+    match effect {
+        norte_ui_host::dto::NativeEffect::CopyBytes { bytes, count } => {
+            assert_eq!(bytes, b"echo hi");
+            assert_eq!(count, 1);
+        }
+        other => panic!("{other:?}"),
+    }
+    // A turn that is no command copies nothing.
+    let ack = h
+        .dispatch(UiAction::AssistantCopy { slot_id, turn: 0 })
+        .await
+        .expect("host alive");
+    assert!(matches!(ack, ActionAck::Stale { .. }), "{ack:?}");
+}
+
 /// The slot whose role is Active: where the keys go.
 fn active_slot(snap: &norte_ui_host::ViewSnapshot) -> Option<u32> {
     snap.layout

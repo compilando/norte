@@ -655,7 +655,9 @@ use serde::{Deserialize, Serialize};
 ///   dragged out of the window to the desktop (ADR 0196).
 /// - **125**: an assistant turn of kind `command` and its `shell` — a
 ///   system command the reader opens in a new terminal tab.
-pub const BRIDGE_VERSION: u32 = 125;
+/// - **126**: the action `assistant_copy { slot_id, turn }` — a command's
+///   line to the clipboard through the host's native effect.
+pub const BRIDGE_VERSION: u32 = 126;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

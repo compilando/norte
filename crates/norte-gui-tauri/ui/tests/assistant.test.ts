@@ -74,18 +74,8 @@ describe("the assistant's field", () => {
     expect(lastActionable(view({ turns: [order, command, reader] }))).toBe(1);
   });
 
-  it("paints a command with its shell, opens it, and copies it", async () => {
+  it("paints a command with its shell, opens it, and copies it", () => {
     const { dom, screen, sent } = rig();
-    let copied = "";
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        writeText: (s: string): Promise<void> => {
-          copied = s;
-          return Promise.resolve();
-        },
-      },
-    });
     paintAssistant.call(screen, dom, view({ turns: [reader, command], first: 4 }));
     const item = dom.scroller.querySelector('li[data-kind="command"]') as HTMLElement;
     expect(item.textContent).toContain("systemctl --user restart pipewire");
@@ -96,15 +86,34 @@ describe("the assistant's field", () => {
     expect(item.querySelector(".assistant-apply")?.textContent).toContain(
       "assistant-open-terminal",
     );
+    // Through the host's native clipboard, which says whether it worked.
     (item.querySelector(".assistant-copy") as HTMLButtonElement).click();
-    await Promise.resolve();
-    expect(copied).toBe("systemctl --user restart pipewire");
+    expect(sent.at(-1)).toEqual({ action: "assistant_copy", slot_id: 7, turn: 5 });
+    expect(item.querySelector(".assistant-lookalike")).toBeNull();
+    expect(item.querySelector(".assistant-non-ascii")).toBeNull();
 
     const field = dom.scroller.querySelector("input") as HTMLInputElement;
     key(field, "Enter");
     expect(sent.at(-1)).toEqual({ action: "assistant_apply", slot_id: 7, turn: 5 });
     expect(dom.scroller.querySelector(".assistant-hint")?.textContent).toContain(
       "assistant-hint-open",
+    );
+  });
+
+  it("marks each letter outside ASCII in a command, and says so", () => {
+    const { dom, screen } = rig();
+    const lookalike = { ...command, text: "curl -O https://gіthub.com/x" };
+    paintAssistant.call(screen, dom, view({ turns: [reader, lookalike] }));
+    const item = dom.scroller.querySelector('li[data-kind="command"]') as HTMLElement;
+    const marked = [...item.querySelectorAll(".assistant-lookalike")].map(
+      (e) => e.textContent,
+    );
+    expect(marked).toEqual(["і"]);
+    expect(item.querySelector(".assistant-command-text")?.textContent).toBe(
+      lookalike.text,
+    );
+    expect(item.querySelector(".assistant-non-ascii")?.textContent).toContain(
+      "assistant-command-non-ascii",
     );
   });
 

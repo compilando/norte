@@ -807,6 +807,14 @@ pub enum UiAction {
         /// The turn's index, oldest first.
         turn: u32,
     },
+    /// Copy the line of command turn `turn` (bridge 126) through the host's
+    /// native clipboard effect. A turn that is no command is stale.
+    AssistantCopy {
+        /// The panel's slot.
+        slot_id: u32,
+        /// The turn's number, as in `AssistantApply`.
+        turn: u32,
+    },
     /// Stop waiting for the turn in flight (bridge 118): its answer, when it
     /// comes, is dropped. Nothing in flight is not an error.
     AssistantCancel {
