@@ -59,6 +59,9 @@ impl TerminalShell for Pty {
     fn bracketed_paste(&self) -> bool {
         self.0.screen().bracketed_paste()
     }
+    fn alternate_screen(&self) -> bool {
+        self.0.screen().alternate_screen()
+    }
 }
 
 /// Cells the instance list takes on the right, when it shows.
@@ -219,7 +222,7 @@ impl State {
     /// typed into a shell already there (ADR 0153). It starts in the focused
     /// folder when that is local, else in the home folder: a system command
     /// does not need the pane's folder, and a remote pane has none a shell
-    /// can enter. The panel gets the keyboard.
+    /// can enter. The panel comes forward; the keyboard stays where it was.
     pub(super) fn start_pasted(
         &mut self,
         line: &str,
@@ -229,23 +232,41 @@ impl State {
         if !norte_frontend::terminals::pasteable(line) {
             return (self.applied(), self.say("assistant-unparsable"));
         }
+        // Before opening anything: a read-only window starts no program, and
+        // an empty panel left behind would say otherwise.
+        if self.effects == crate::commands::Effects::SoloRead {
+            return Self::no_mutates();
+        }
         let here = self.slot().pane.dir().clone();
         let dir = if norte_frontend::shell::is_local(&here) {
             here
         } else {
             norte_frontend::shell::home_vpath()
         };
+        // Where the keyboard is — the assistant, usually — and stays: a
+        // second or held Enter reaching the new shell would submit a line
+        // nobody has read yet.
+        let keys = self.roles.get(norte_frontend::layout::RoleId::Active);
         let mut out = Vec::new();
-        if self.slot_of_kind(KIND).is_none() {
+        match self.slot_of_kind(KIND) {
             // The slot only: the shell started below is its first.
-            let (_, opened) = self.open_panel_slot_anywhere(backend, mailbox);
-            out.extend(opened);
-            if self.slot_of_kind(KIND).is_some() {
-                let snap = self.snapshot();
-                out.push(self.over(UiUpdate::Snapshot(Box::new(snap))));
+            None => out.extend(self.open_panel_slot_anywhere(backend, mailbox).1),
+            // Behind another tab it comes forward, or the tab opens unseen.
+            Some(id) => {
+                if let Some((tabs, _)) = self.tree.tabs_of(id)
+                    && let Some(i) = tabs.iter().position(|s| *s == id)
+                    && self
+                        .tree
+                        .tabs_of(id)
+                        .is_some_and(|(t, a)| t.get(a) != Some(&id))
+                {
+                    // Its frame shows the terminal focused; the one sent
+                    // below, with the keys back, replaces it.
+                    let _ = self.activate_tab(id, i, &tabs, backend, mailbox);
+                }
             }
         }
-        let Some(slot) = self.slot_of_kind(KIND) else {
+        if self.slot_of_kind(KIND).is_none() {
             out.extend(self.say("cmd-not-here"));
             return (
                 ActionAck::Unavailable {
@@ -253,25 +274,32 @@ impl State {
                 },
                 out,
             );
-        };
+        }
         let profile = self.config.shell_profiles.default_profile().clone();
-        if let Err(said) = self.spawn_instance(&profile, &dir, mailbox) {
-            out.extend(said);
-            return (
-                ActionAck::Unavailable {
-                    reason_key: "host-shell-failed".to_owned(),
-                },
-                out,
-            );
+        let id = match self.spawn_instance(&profile, &dir, mailbox) {
+            Ok(id) => id,
+            Err(said) => {
+                out.extend(said);
+                return (
+                    ActionAck::Unavailable {
+                        reason_key: "host-shell-failed".to_owned(),
+                    },
+                    out,
+                );
+            }
+        };
+        if !self.terminals.queue_paste(id, line) {
+            out.extend(self.say("assistant-unparsable"));
         }
-        if let Some(id) = self.terminals.active_id() {
-            self.terminals.queue_paste(id, line);
-            let name = norte_i18n::t_in(self.lang, "assistant-open-terminal");
-            self.terminals.rename(id, &name);
+        let name = norte_i18n::t_in(self.lang, "assistant-open-terminal");
+        self.terminals.rename(id, &name);
+        if let Some(keys) = keys {
+            self.roles.set(norte_frontend::layout::RoleId::Active, keys);
         }
-        self.roles.set(norte_frontend::layout::RoleId::Active, slot);
         self.reconciles_roles();
-        out.extend(self.republicar_terminal());
+        // The active role only travels in the layout: the whole frame.
+        let snap = self.snapshot();
+        out.push(self.over(UiUpdate::Snapshot(Box::new(snap))));
         (self.applied(), out)
     }
 
@@ -294,7 +322,7 @@ impl State {
         let profile = self.config.shell_profiles.default_profile().clone();
         let dir = self.slot().pane.dir().clone();
         match self.spawn_instance(&profile, &dir, mailbox) {
-            Ok(()) => self.republicar_terminal(),
+            Ok(_) => self.republicar_terminal(),
             Err(outgoing) => outgoing,
         }
     }
@@ -334,7 +362,7 @@ impl State {
         };
         let dir = self.slot().pane.dir().clone();
         match self.spawn_instance(&profile, &dir, mailbox) {
-            Ok(()) => (self.applied(), self.republicar_terminal()),
+            Ok(_) => (self.applied(), self.republicar_terminal()),
             Err(outgoing) => (
                 ActionAck::Unavailable {
                     reason_key: "host-shell-failed".to_owned(),
@@ -385,7 +413,7 @@ impl State {
             color: None,
         };
         match self.spawn_instance(&profile, &cwd, mailbox) {
-            Ok(()) => {
+            Ok(_) => {
                 out.extend(self.republicar_terminal());
                 (Ok(()), out)
             }
@@ -404,7 +432,7 @@ impl State {
         profile: &ShellProfile,
         dir: &norte_proto::VPath,
         mailbox: &mpsc::Sender<Message>,
-    ) -> Result<(), Vec<BridgeEnvelope<UiUpdate>>> {
+    ) -> Result<norte_frontend::terminals::InstanceId, Vec<BridgeEnvelope<UiUpdate>>> {
         // The read-only rule for this panel, in ONE place: a read-only window
         // never STARTS a program — whether by `+`, by key or by opening the
         // panel. With no shell started there is nothing for close to gate.
@@ -423,14 +451,14 @@ impl State {
                     "the window opened a shell in a terminal panel \
                      (does not go to the journal: no actor and no undo)"
                 );
-                self.terminals.push(
+                let id = self.terminals.push(
                     profile.name.clone(),
                     profile.icon,
                     profile.color,
                     Pty(shell),
                 );
                 self.restart_terminal_tick(mailbox);
-                Ok(())
+                Ok(id)
             }
             Err(e) => {
                 tracing::warn!(error = %e, "could not open the panel's shell");
@@ -827,11 +855,7 @@ impl State {
     /// Sends bytes to the shell in front, if it is alive. An exited one is a
     /// still picture: its keys go nowhere.
     pub(super) fn terminal_write(&mut self, bytes: &[u8]) {
-        if let Some(i) = self.terminals.active_mut()
-            && i.exited.is_none()
-        {
-            i.shell.0.write(bytes);
-        }
+        self.terminals.type_into_active(bytes);
     }
 
     /// Only the panel (#401): the shell's output touches nothing else, and

@@ -232,11 +232,17 @@ async fn apply_on_a_command_opens_a_new_terminal_tab_with_the_line_queued() {
     let (mut app, backend) = rig(&[COMMAND], true);
     let mut work = InFlight::default();
     ask(&mut app, &backend, &mut work, "say hi").await;
+    app.open_assistant();
+    // With a way out, the panel WOULD take the keys on opening.
+    app.terminal_chord = norte_frontend::keymap::parse_chord("ctrl+alt+s").ok();
     let mut stream = futures::stream::pending();
     let mut events = norte_tui::console::Console::detached(&mut stream);
     norte_tui::assistant::apply(&mut app, &backend, &mut events, &mut work, &sh()).await;
     assert_eq!(app.message, None, "no refusal");
     assert!(app.terminal_slot().is_some(), "the panel opened");
+    // The keyboard stays: a second Enter, or a held one, must not reach the
+    // shell and submit a line nobody has read yet.
+    assert_eq!(app.key_owner(), KeyOwner::Assistant);
     assert_eq!(app.terminals.len(), 1, "one new tab");
     let id = app.terminals.active_id().expect("the new tab is in front");
     assert_eq!(app.terminals.pending_paste(id), Some("echo hi"));

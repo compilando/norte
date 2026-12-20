@@ -490,13 +490,11 @@ pub async fn on_key(
             // The way back, through the SAME `toggle_terminal` that opened
             // it — or, with no live shell in the panel, a new shell.
             crate::termpanel::on_door(app, cfg);
-        } else if let Some(i) = app.terminals.active_mut()
-            // An exited one is a still picture: its keys go nowhere.
-            && i.exited.is_none()
-            && key.kind == crossterm::event::KeyEventKind::Press
+        } else if key.kind == crossterm::event::KeyEventKind::Press
             && let Some(bytes) = crate::termpanel::key_to_bytes(&key)
         {
-            i.shell.0.write(&bytes);
+            // An exited one is a still picture: its keys go nowhere.
+            app.terminals.type_into_active(&bytes);
         }
     } else if app.key_owner() == crate::app::KeyOwner::Panel && panel_keys(app) {
         // Plugin panel (phase 3), for the same reason as the two above:

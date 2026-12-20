@@ -822,6 +822,13 @@ impl Screen {
         self.grid.bracketed_paste
     }
 
+    /// Is a full-screen program on the alternate screen (`CSI ?1049h` or
+    /// `?47h`)?
+    #[must_use]
+    pub fn alternate_screen(&self) -> bool {
+        self.grid.toggles.is_some()
+    }
+
     /// The cell at `row`, `col`, or `None` if it falls outside.
     #[must_use]
     pub fn cell(&self, row: u16, col: u16) -> Option<&Cell> {
@@ -1035,6 +1042,20 @@ mod tests {
         assert!(!p.bracketed_paste());
         p.alimentar(b"\x1b[?2004h\x1bc");
         assert!(!p.bracketed_paste(), "a reset clears it");
+    }
+
+    /// Whether a full-screen program holds the screen: a paste meant for a
+    /// prompt must not land in it.
+    #[test]
+    fn the_alternate_screen_is_reported() {
+        let mut p = Screen::new(10, 3);
+        assert!(!p.alternate_screen());
+        p.alimentar(b"\x1b[?1049h");
+        assert!(p.alternate_screen());
+        p.alimentar(b"\x1b[?1049l");
+        assert!(!p.alternate_screen());
+        p.alimentar(b"\x1b[?47h");
+        assert!(p.alternate_screen());
     }
 
     /// **Resizing with the alternate screen set does not lose the screen

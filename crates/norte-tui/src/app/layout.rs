@@ -1390,6 +1390,18 @@ impl App {
         }
     }
 
+    /// Opens the terminal panel or brings it forward, WITHOUT handing it the
+    /// keyboard: for a tab the reader should look at before typing in it.
+    pub fn show_terminal(&mut self) {
+        let keys = self.key_owner;
+        match self.terminal_slot() {
+            Some(id) => self.reveal(id),
+            None => self.toggle_terminal(),
+        }
+        self.key_owner = keys;
+        self.settle_key_owner();
+    }
+
     /// Closes the terminal panel, keyboard included. Only for a panel with
     /// no shell left: closing one that has shells would kill them. A panel
     /// that is the layout's last slot cannot close and stays as it is.

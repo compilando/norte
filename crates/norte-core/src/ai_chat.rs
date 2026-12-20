@@ -52,6 +52,11 @@ pub enum CommandRefused {
     /// nobody reviewed, or the end of the paste that carries it.
     #[error("the command contains a control character")]
     ControlChar,
+    /// A character the reader cannot see as typed: a bidi override, an
+    /// invisible or joiner, a space other than ASCII's. What is shown would
+    /// not be what is pasted.
+    #[error("the command contains an invisible or look-alike character; use plain spaces")]
+    Invisible,
 }
 
 /// The longest command line accepted, in characters.
@@ -74,6 +79,12 @@ pub fn vet_command(line: &str) -> Result<(), CommandRefused> {
     }
     if line.chars().any(char::is_control) {
         return Err(CommandRefused::ControlChar);
+    }
+    // The same rule as `norte_frontend::terminals::pasteable`.
+    if line.chars().any(|c| {
+        norte_encoding::is_terminal_hazard(c) || c == '\u{200d}' || (c.is_whitespace() && c != ' ')
+    }) {
+        return Err(CommandRefused::Invisible);
     }
     Ok(())
 }
@@ -708,6 +719,15 @@ mod tests {
             "a\u{7f}",
             "a\u{9b}b",
             "a\tb",
+            // What would make the line the reader sees differ from the one
+            // typed: bidi overrides, invisibles, joiners, odd spaces, breaks.
+            "a\u{202e}b",
+            "r\u{200b}m",
+            "r\u{200d}m",
+            "a\u{feff}b",
+            "a\u{2028}b",
+            "a\u{a0}b",
+            "a\u{3164}b",
         ] {
             assert!(vet_command(bad).is_err(), "{bad:?}");
         }

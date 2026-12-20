@@ -94,6 +94,41 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
         return;
     }
     let width = usize::from(inner.width).saturating_sub(4);
+    let a = &app.assistant;
+    let (mut lines, selected_from) = conversation(app, width, with_keyboard);
+    let room = usize::from(inner.height).saturating_sub(1);
+    // Anchored at the bottom, unless that hides the selected turn's start.
+    let skip = lines
+        .len()
+        .saturating_sub(room)
+        .min(selected_from.unwrap_or(usize::MAX));
+    let body = Rect {
+        height: inner.height.saturating_sub(1),
+        ..inner
+    };
+    frame.render_widget(Paragraph::new(lines.split_off(skip)), body);
+    let input = norte_encoding::mask_terminal_hazards(a.input());
+    let tail = tail_cells(&input, width);
+    let caret = if with_keyboard { "_" } else { "" };
+    let line = Line::from(vec![
+        Span::styled("❯ ", theme.role(Role::Title)),
+        Span::styled(format!("{tail}{caret}"), theme.role(Role::Regular)),
+    ]);
+    let at = Rect {
+        y: inner.y + inner.height - 1,
+        height: 1,
+        ..inner
+    };
+    frame.render_widget(Paragraph::new(line), at);
+}
+
+/// The conversation's lines, and where the selected turn starts.
+fn conversation(
+    app: &App,
+    width: usize,
+    with_keyboard: bool,
+) -> (Vec<Line<'static>>, Option<usize>) {
+    let theme = &app.theme;
     let here = app.focused().dir();
     let a = &app.assistant;
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -169,30 +204,7 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
             lines.push(Line::styled(format!("  {l}"), theme.role(Role::Info)));
         }
     }
-    let room = usize::from(inner.height).saturating_sub(1);
-    // Anchored at the bottom, unless that hides the selected turn's start.
-    let skip = lines
-        .len()
-        .saturating_sub(room)
-        .min(selected_from.unwrap_or(usize::MAX));
-    let body = Rect {
-        height: inner.height.saturating_sub(1),
-        ..inner
-    };
-    frame.render_widget(Paragraph::new(lines.split_off(skip)), body);
-    let input = norte_encoding::mask_terminal_hazards(a.input());
-    let tail = tail_cells(&input, width);
-    let caret = if with_keyboard { "_" } else { "" };
-    let line = Line::from(vec![
-        Span::styled("❯ ", theme.role(Role::Title)),
-        Span::styled(format!("{tail}{caret}"), theme.role(Role::Regular)),
-    ]);
-    let at = Rect {
-        y: inner.y + inner.height - 1,
-        height: 1,
-        ..inner
-    };
-    frame.render_widget(Paragraph::new(line), at);
+    (lines, selected_from)
 }
 
 #[cfg(test)]
