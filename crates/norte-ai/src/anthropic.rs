@@ -135,7 +135,26 @@ impl AnthropicProvider {
         for m in &req.messages {
             match m.role {
                 ChatRole::System => system_parts.push(&m.content),
-                ChatRole::User => messages.push(json!({"role": "user", "content": m.content})),
+                ChatRole::User if m.attachments.is_empty() => {
+                    messages.push(json!({"role": "user", "content": m.content}));
+                }
+                ChatRole::User => {
+                    // Files first, then the question: the order the
+                    // Messages API documents for documents and images.
+                    let mut content: Vec<Value> = m
+                        .attachments
+                        .iter()
+                        .map(|a| {
+                            let kind = if a.is_document() { "document" } else { "image" };
+                            json!({
+                                "type": kind,
+                                "source": {"type": "base64", "media_type": a.mime, "data": a.base64()},
+                            })
+                        })
+                        .collect();
+                    content.push(json!({"type": "text", "text": m.content}));
+                    messages.push(json!({"role": "user", "content": content}));
+                }
                 ChatRole::Assistant => {
                     messages.push(json!({"role": "assistant", "content": m.content}));
                 }
@@ -616,5 +635,54 @@ mod tests {
         let p = provider("http://x", Some("sk-super-secret"));
         let dbg = format!("{p:?}");
         assert!(!dbg.contains("sk-super-secret"), "{dbg}");
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use bytes::Bytes;
+    use serde_json::json;
+
+    use super::AnthropicProvider;
+    use crate::provider::{Attachment, ChatMessage, ChatRequest};
+
+    fn body(attachments: Vec<Attachment>) -> serde_json::Value {
+        let p = AnthropicProvider::new(None, "claude-opus-5".into(), None);
+        let req = ChatRequest::new(vec![ChatMessage::user_with("léelo", attachments)]);
+        p.build_body(&req).expect("builds")
+    }
+
+    #[test]
+    fn anthropic_sends_a_pdf_as_a_document_block() {
+        let b = body(vec![Attachment::new(
+            "application/pdf",
+            "a.pdf",
+            Bytes::from_static(b"%PDF-1.7"),
+        )]);
+        assert_eq!(
+            b["messages"][0]["content"],
+            json!([
+                {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjc="}},
+                {"type": "text", "text": "léelo"}
+            ])
+        );
+    }
+
+    #[test]
+    fn anthropic_sends_an_image_block() {
+        let b = body(vec![Attachment::new(
+            "image/png",
+            "f.png",
+            Bytes::from_static(b"png!"),
+        )]);
+        assert_eq!(
+            b["messages"][0]["content"][0],
+            json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "cG5nIQ=="}})
+        );
+    }
+
+    #[test]
+    fn without_attachments_the_content_stays_a_string() {
+        assert_eq!(body(Vec::new())["messages"][0]["content"], json!("léelo"));
     }
 }

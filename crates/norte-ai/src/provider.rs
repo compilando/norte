@@ -117,15 +117,67 @@ pub enum ChatRole {
     Assistant,
 }
 
-/// A message in the conversation. `content` is plain text (v1 providers do
-/// not receive images or files — spec §9: only text content the core has
-/// already filtered against the denied paths).
+/// A file sent with a user turn (ADR 0200): a PDF to a provider that
+/// declares [`AiCaps::DOCUMENTS`], an image to one that declares
+/// [`AiCaps::VISION`]. The core decides what may be sent (consent, denied
+/// paths, caps); a provider refuses only what its wire cannot carry.
+#[derive(Clone)]
+pub struct Attachment {
+    /// `application/pdf`, `image/png`, `image/jpeg`, `image/webp`.
+    pub mime: String,
+    /// A display name for the provider (some APIs ask for one); never a
+    /// path.
+    pub name: String,
+    /// The file's bytes.
+    pub bytes: bytes::Bytes,
+}
+
+impl Attachment {
+    /// An attachment of `bytes` as `mime`, called `name`.
+    #[must_use]
+    pub fn new(mime: impl Into<String>, name: impl Into<String>, bytes: bytes::Bytes) -> Self {
+        Self {
+            mime: mime.into(),
+            name: name.into(),
+            bytes,
+        }
+    }
+
+    /// The bytes in standard base64, as every API wants them.
+    #[must_use]
+    pub fn base64(&self) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(&self.bytes)
+    }
+
+    /// A PDF, as opposed to an image.
+    #[must_use]
+    pub fn is_document(&self) -> bool {
+        self.mime == "application/pdf"
+    }
+}
+
+// The bytes stay out of logs: the length says enough.
+impl std::fmt::Debug for Attachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Attachment")
+            .field("mime", &self.mime)
+            .field("bytes", &self.bytes.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A message in the conversation: text, and on a user turn the files that
+/// go with it. The core has already filtered both against the denied
+/// paths (spec §9) and asked for consent (ADR 0200).
 #[derive(Debug, Clone)]
 pub struct ChatMessage {
     /// Role of the sender.
     pub role: ChatRole,
     /// The message's text.
     pub content: String,
+    /// Files with it; only on a [`ChatRole::User`] turn.
+    pub attachments: Vec<Attachment>,
 }
 
 impl ChatMessage {
@@ -135,15 +187,23 @@ impl ChatMessage {
         Self {
             role: ChatRole::System,
             content: content.into(),
+            attachments: Vec::new(),
         }
     }
 
     /// Shortcut for a user turn.
     #[must_use]
     pub fn user(content: impl Into<String>) -> Self {
+        Self::user_with(content, Vec::new())
+    }
+
+    /// A user turn with files.
+    #[must_use]
+    pub fn user_with(content: impl Into<String>, attachments: Vec<Attachment>) -> Self {
         Self {
             role: ChatRole::User,
             content: content.into(),
+            attachments,
         }
     }
 
@@ -153,6 +213,7 @@ impl ChatMessage {
         Self {
             role: ChatRole::Assistant,
             content: content.into(),
+            attachments: Vec::new(),
         }
     }
 }
