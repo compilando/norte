@@ -3,7 +3,7 @@
 //! dialog's in-flight test and save — and their projection.
 
 use norte_frontend::ai_settings::{
-    AiRow, AiSection, Preset, ProviderDialog, TestState, key_origin_key, test_reason_key,
+    AiRow, AiSection, Preset, ProviderDialog, TestState, provider_key_label, test_reason_key,
 };
 use norte_i18n::Lang;
 use norte_proto::methods::AiKeyOrigin;
@@ -131,6 +131,14 @@ pub(crate) fn preset_key(p: Preset) -> &'static str {
         Preset::Anthropic => "anthropic",
         Preset::OpenAi => "openai",
         Preset::Ollama => "ollama",
+        Preset::Gemini => "gemini",
+        Preset::Vertex => "vertex",
+        Preset::OpenRouter => "openrouter",
+        Preset::Mistral => "mistral",
+        Preset::Groq => "groq",
+        Preset::DeepSeek => "deepseek",
+        Preset::Xai => "xai",
+        Preset::LmStudio => "lmstudio",
         Preset::Other => "other",
     }
 }
@@ -167,11 +175,12 @@ pub(crate) fn rows_view(section: &AiSection, lang: Lang) -> Vec<AiRowView> {
                 if p.reads_images {
                     badges.push(t("ai-badge-vision"));
                 }
+                let (key, key_ok) = provider_key_label(&p);
                 AiRowView::Provider {
                     name: clamp_display(p.name.clone()),
                     detail: clamp_display(format!("{} · {}", p.kind, p.model)),
-                    key: t(key_origin_key(p.key)),
-                    key_ok: !matches!(p.key, AiKeyOrigin::Missing | AiKeyOrigin::Unreadable),
+                    key: t(key),
+                    key_ok,
                     badges,
                 }
             }

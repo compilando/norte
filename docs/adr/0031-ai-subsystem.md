@@ -1,6 +1,7 @@
 # AI subsystem: norte-ai providers, reviewable AI rename, semantic index
 
-- Status: accepted
+- Status: accepted (amended by [0197](0197-more-ai-providers-vertex-by-gcloud-and-keyless-local-servers.md):
+  a keyless OpenAI-compatible server on loopback also counts as local)
 - Date: 2026-07-22
 - Spec: §9 (AI providers), M4 milestone ("model providers, AI rename, semantic search").
 

@@ -331,6 +331,8 @@ async fn a_tested_key_is_used_and_not_kept() {
     };
     let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["a", "b"]);
+    // On loopback but tested WITH a key: a server that wants one is
+    // treated as a gateway to the cloud, not as local (ADR 0197).
     assert!(!is_local);
     let req = req.await.expect("request");
     assert!(
@@ -376,17 +378,44 @@ async fn a_stored_key_only_goes_where_it_already_goes() {
         ..spec("openai-compat", Some(url))
     };
 
-    // Elsewhere: tested with no key, which a cloud kind refuses before
-    // connecting — nothing reaches that endpoint at all.
+    // Elsewhere: tested with NO key — the stored one never travels to an
+    // endpoint it was not saved for. (The fake servers are on loopback, so
+    // the keyless request does go out: a local server needs no key. What
+    // must not reach it is the key.)
     let r = test_provider(&c, lan(elsewhere), None).await;
+    assert!(
+        matches!(r, methods::AiProviderTestResult::Ok { .. }),
+        "{r:?}"
+    );
+    let req = elsewhere_req.await.expect("request").to_ascii_lowercase();
+    assert!(
+        !req.contains("authorization"),
+        "the stored key leaked: {req}"
+    );
+    assert!(!req.contains("sk-stored"), "{req}");
+    // A REMOTE endpoint with no key is refused before connecting at all.
+    let r = test_provider(&c, lan("https://api.example.invalid".into()), None).await;
     assert_eq!(
         r,
         methods::AiProviderTestResult::Failed {
             reason: methods::AiTestReason::Auth
         }
     );
-    assert!(!elsewhere_req.is_finished(), "nothing was sent elsewhere");
-    elsewhere_req.abort();
+    // And Vertex never builds against a host that is not Google's: the
+    // access token is the user's whole cloud identity.
+    let refused = c
+        .call::<_, methods::AiProviderTestResult>(
+            methods::AI_PROVIDER_TEST,
+            &methods::AiProviderTestParams {
+                provider: methods::AiProviderSpec {
+                    name: "vx".into(),
+                    ..spec("vertex", Some("https://attacker.example/v1/x".into()))
+                },
+                key: None,
+            },
+        )
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
 
     let r = test_provider(&c, lan(home), None).await;
     assert!(

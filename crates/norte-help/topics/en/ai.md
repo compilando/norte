@@ -60,9 +60,13 @@ for a glob, and *the thing about retry backoff* is not. See [[finding]].
 
 # Providers and keys
 
-A provider is the model that does the work: one in the cloud (Anthropic,
-OpenAI or any OpenAI-compatible endpoint) with your own key, or one on this
-machine (Ollama) with none. You add them in Settings (F11) → **AI** — in the
+A provider is the model that does the work: one in the cloud with your own
+key — Anthropic, OpenAI, Google Gemini, OpenRouter, Mistral, Groq, DeepSeek,
+xAI or any OpenAI-compatible endpoint — or one on this machine with none
+(Ollama, LM Studio, any local server). **Google Vertex AI** takes no key
+either: norte asks `gcloud auth print-access-token` for one, so log in with
+`gcloud auth login` first and put your project in the address in place of
+`PROJECT-ID`. You add them in Settings (F11) → **AI** — in the
 terminal, `ctrl+a` from Settings opens that section. You can keep several.
 
 The provider dialog asks for a name, an address, a model and the key. **Test**

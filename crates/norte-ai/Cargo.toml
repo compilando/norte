@@ -18,10 +18,12 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 futures.workspace = true
-tokio = { workspace = true, features = ["rt", "net", "io-util", "time"] }
+tokio = { workspace = true, features = ["rt", "net", "io-util", "time", "process"] }
 bytes.workspace = true
 async-trait.workspace = true
 bitflags = { workspace = true }
+# Wipes the raw `gcloud` output that held a Vertex access token.
+zeroize.workspace = true
 # HTTP client (ADR 0031, rule 8): reqwest already lives in the tree
 # transitively via opendal with the SAME rustls/aws-lc-rs stack; here it
 # becomes a direct dep (the providers' SSE/NDJSON streaming).
@@ -34,6 +36,7 @@ reqwest = { workspace = true }
 norte-connect.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

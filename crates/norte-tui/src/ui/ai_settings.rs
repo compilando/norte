@@ -1,7 +1,7 @@
 //! Settings → AI painted (ADR 0194): the rows, and the provider dialog
 //! over them. The key is never painted: only its dots.
 
-use norte_frontend::ai_settings::{AiRow, Preset, TestState, key_origin_key, test_reason_key};
+use norte_frontend::ai_settings::{AiRow, TestState, provider_key_label, test_reason_key};
 use norte_i18n::{t, ta};
 use norte_theme::Role;
 use ratatui::Frame;
@@ -70,7 +70,7 @@ fn row_line(row: &AiRow) -> Line<'static> {
                 shown(&p.name),
                 shown(&p.kind),
                 shown(&p.model),
-                t(key_origin_key(p.key)),
+                t(provider_key_label(p).0),
             ))
         }
         AiRow::AddProvider => Line::raw(format!(" + {}", t("ai-row-add-provider"))),
@@ -177,11 +177,9 @@ fn dialog_lines(d: &AiDialogScreen, theme: &TuiTheme) -> Vec<Line<'static>> {
     let dlg = &d.dialog;
     let mut fields: Vec<(Field, &str, String)> = Vec::new();
     if dlg.editing.is_none() {
-        let presets = choices(
-            Preset::ALL
-                .iter()
-                .map(|p| (t(p.label_key()), *p == dlg.preset)),
-        );
+        // Only the chosen one, between the arrows that change it: twelve
+        // presets do not fit on one line.
+        let presets = format!("‹ {} ›", t(dlg.preset.label_key()));
         fields.push((Field::Preset, "ai-dialog-preset", presets));
         fields.push((Field::Name, "ai-dialog-name", shown(&dlg.name)));
     }
