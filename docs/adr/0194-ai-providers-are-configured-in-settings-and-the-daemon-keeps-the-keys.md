@@ -7,7 +7,10 @@
 - Protocol: 1.0.0 → 1.1.0, additive — five human-only methods
   (`ai.status`, `ai.provider_test`, `ai.secret_set`, `ai.secret_forget`,
   `ai.reload`). The same unreleased 1.1.0 also carries `fs.list { sized }`
-  (every entry's size and date, for sorting by them), unrelated to AI.
+  (every entry's size and date, for sorting by them), unrelated to AI,
+  and `Error::ProviderRejected { status, message }`: a provider's 4xx
+  with its own sanitized words — the one error whose text travels inside
+  the taxonomy, bounded and for display only.
   Bridge: 122 → 123 (`SettingsSectionView::Ai`, `SettingsView.ai_dialog`,
   the `ai_dialog` action).
 - Spec: `docs/superpowers/specs/2026-12-19-assistant-skills-design.md`,

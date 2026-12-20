@@ -51,6 +51,11 @@
   "encoding_loss": {
     "kind": "encoding_loss"
   },
+  "provider_rejected": {
+    "kind": "provider_rejected",
+    "message": "Unsupported parameter: 'max_tokens'",
+    "status": 400
+  },
   "host_key_mismatch": {
     "algo": "ssh-ed25519",
     "fingerprint": "SHA256:zzz999",

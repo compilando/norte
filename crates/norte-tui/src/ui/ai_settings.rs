@@ -103,7 +103,11 @@ pub(crate) fn draw_ai_screen(frame: &mut Frame<'_>, screen: &AiScreen, theme: &T
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     let said = |key: &str, role: Role| Line::styled(format!(" {}", t(key)), theme.role(role));
-    if let Some(c) = screen.section.as_ref().and_then(|s| s.conflict()) {
+    if let Some(c) = screen
+        .section
+        .as_ref()
+        .and_then(norte_frontend::ai_settings::AiSection::conflict)
+    {
         lines.push(said(c, Role::Error));
     }
     if let Some(n) = screen.notice {

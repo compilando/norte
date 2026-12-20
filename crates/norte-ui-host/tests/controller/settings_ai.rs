@@ -147,12 +147,19 @@ async fn with_a_profile_set_ai_is_still_written_to_the_user_layer() {
     })
     .await
     .expect("host alive");
-    let user = snapshot_until(&h, &mut sub, "the table in the user layer", |_| {
-        std::fs::read_to_string(root.path().join("norte.toml"))
-            .ok()
-            .filter(|s| s.contains("[ai.providers.anthropic]"))
+    // Wait for the save to END (the dialog closes after key, writes and
+    // reload), not for the table to appear: the table is written one key
+    // at a time, and polling the file once caught it with its header and
+    // no `model` yet — red one run in a few under load.
+    snapshot_until(&h, &mut sub, "the save finished", |s| {
+        s.settings
+            .as_ref()
+            .filter(|v| v.ai_dialog.is_none())
+            .map(|_| ())
     })
     .await;
+    let user = std::fs::read_to_string(root.path().join("norte.toml")).expect("the user layer");
+    assert!(user.contains("[ai.providers.anthropic]"), "{user}");
     assert!(user.contains("claude-x"), "{user}");
     let profile = std::fs::read_to_string(photos.join("norte.toml")).expect("read");
     assert!(

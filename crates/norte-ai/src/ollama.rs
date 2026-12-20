@@ -161,7 +161,7 @@ impl AiProvider for OllamaProvider {
             .send()
             .await
             .map_err(|e| http::transport(&e))?;
-        let resp = http::check_status(resp)?;
+        let resp = http::check_status(resp).await?;
         // The returned stream owns the body: dropping it aborts the HTTP
         // request (rule 3, drop-based cancellation).
         Ok(http::delta_stream(resp, parse_line))
@@ -177,7 +177,7 @@ impl AiProvider for OllamaProvider {
             .send()
             .await
             .map_err(|e| http::transport(&e))?;
-        let resp = http::check_status(resp)?;
+        let resp = http::check_status(resp).await?;
         let raw = resp.bytes().await.map_err(|e| http::transport(&e))?;
         let parsed: EmbedResponse = serde_json::from_slice(&raw)
             .map_err(|e| AiError::Protocol(format!("invalid /api/embed response: {e}")))?;
@@ -332,7 +332,7 @@ mod tests {
         let srv = serve_once(response(500, "Internal Server Error", &[], "")).await;
         let p = provider(&srv.base_url);
         let err = chat_err(&p, ChatRequest::new(vec![ChatMessage::user("x")])).await;
-        assert!(matches!(err, AiError::Http { status: 500 }), "{err:?}");
+        assert!(matches!(err, AiError::Http { status: 500, .. }), "{err:?}");
     }
 
     /// security MAJOR #M4: `is_local()` is `true` ONLY for loopback. A

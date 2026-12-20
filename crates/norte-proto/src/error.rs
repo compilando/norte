@@ -169,12 +169,31 @@ impl fmt::Display for RootOverlap {
     }
 }
 
+/// The longest provider explanation [`Error::ProviderRejected`] carries, in
+/// characters: enough for a sentence naming the parameter or the model a
+/// provider refused, not a page of HTML.
+///
+/// ```
+/// assert!(norte_proto::error::PROVIDER_MESSAGE_MAX >= 200);
+/// ```
+pub const PROVIDER_MESSAGE_MAX: usize = 300;
+
+/// `": text"`, or nothing when there is no text: no dangling colon.
+fn colon_then(text: &str) -> String {
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!(": {text}")
+    }
+}
+
 /// norte protocol error (spec §17.7).
 ///
 /// Wire: an object tagged `{"kind": "...", …fields}`. The variant is the API:
 /// frontends match by category and the human-readable detail travels
 /// separately (the JSON-RPC error's `message` field), never inside this
-/// taxonomy.
+/// taxonomy. One exception: [`Error::ProviderRejected`]'s `message`, a
+/// third party's text, bounded and for display only.
 ///
 /// N/N-1 tolerance (ADR 0004): an unknown category deserializes to
 /// [`Error::Unknown`] — the old client degrades to "generic error", it does
@@ -277,6 +296,27 @@ pub enum Error {
         /// set can GROW additively, and whoever does not recognize it must
         /// not invent an explanation.
         reason: String,
+    },
+    /// An AI provider refused the request with a 4xx the other categories
+    /// do not cover (1.1.0) — typically a 400 for a parameter the model does
+    /// not take, or a 404 for a model that does not exist. A 5xx is
+    /// [`Error::ProviderUnavailable`], retryable.
+    ///
+    /// Exists because "internal error" over a provider's 400 left the reader
+    /// with nothing to act on, while the provider had said exactly what was
+    /// wrong. A 1.0 client degrades to [`Error::Unknown`].
+    #[error(
+        "the AI provider refused the request ({status}){}",
+        colon_then(message)
+    )]
+    ProviderRejected {
+        /// The HTTP status.
+        status: u16,
+        /// The provider's own explanation, as it gave it: control characters
+        /// removed, anything shaped like a key or token redacted, at most
+        /// [`PROVIDER_MESSAGE_MAX`] characters. Empty when it gave none.
+        /// Foreign text — a receiver displays it, never interprets it.
+        message: String,
     },
     /// A transcoding would have lost data and was aborted.
     #[error("encoding loss")]

@@ -260,6 +260,10 @@ pub enum AiError {
     Http {
         /// HTTP status code.
         status: u16,
+        /// The provider's own explanation (`error.message` and the like),
+        /// sanitized: control characters removed, key-shaped tokens
+        /// redacted, bounded. `None` when the body said nothing usable.
+        detail: Option<String>,
     },
     /// Malformed or unexpected response (broken JSON, invalid SSE, missing
     /// field): the provider spoke but not in the expected format.
