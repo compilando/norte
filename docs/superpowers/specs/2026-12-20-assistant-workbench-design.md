@@ -245,9 +245,12 @@ Before each script runs, the panel shows a card inline in the conversation
 - A tool `propose_command { shell, line, why }` → a turn of kind
   `command`: a block with the line, one sentence of why, and
   [Abrir en terminal] (and [Copiar]).
-- [Abrir en terminal] opens or focuses the terminal panel (ADR 0176) and
-  TYPES the line without Enter. The reader presses Enter. norte keeps no
-  record beyond the conversation; the shell's own history has it.
+- [Abrir en terminal] opens the terminal panel (ADR 0176) with a NEW tab
+  and pastes the line there (bracketed paste, no newline) once that shell
+  has printed its first output. Never into an existing shell: its line may
+  not be empty, and typing onto it is ADR 0153's bug. The reader presses
+  Enter. norte keeps no record beyond the conversation; the shell's own
+  history has it.
 - The model is told to use it for anything that changes the system rather
   than files, and for anything needing network.
 - Which shell: the block is labelled with the shell it was written for
