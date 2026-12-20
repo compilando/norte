@@ -205,6 +205,15 @@ in the grammar above, which you review and apply with Enter on an empty line
 (it opens the same dialog its key would), or an answer. Esc while it is
 thinking cancels the question; Esc again gives the keys back.
 
+For what changes the system rather than your files — restart a service, kill
+a process, install a package — it replies with a **command**: one line, the
+shell it is for, and why. Enter on an empty line opens it in a new tab of the
+terminal panel, typed and NOT run. The keyboard stays in the assistant, so a
+second Enter runs nothing: go to the tab, read the line, then press Enter
+there yourself, or close the tab. The window also has Copy. A shell without a
+modern line editor (`dash`, `cmd`) gets an empty tab, and so does one whose
+start-up runs a full-screen program such as tmux; copy the line instead.
+
 It is off until you turn it on in `norte.toml` (`[ai] enabled = true` and a
 provider). It never changes anything itself. To answer, it reads names, sizes,
 dates and your recent operations — never the contents of a file — and only

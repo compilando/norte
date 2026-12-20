@@ -1490,7 +1490,9 @@ use crate::{
 /// runs themselves.
 ///
 /// A **1.0 client against a 1.1 daemon** never calls them and loses nothing
-/// it had: `[ai]` is still read at start-up. A **1.1 client against a 1.0
+/// it had: `[ai]` is still read at start-up — except that `ai.chat` may now
+/// answer with a `command` turn where it used to write prose, which a 1.0
+/// client shows as "needs a newer norte". A **1.1 client against a 1.0
 /// daemon** does not negotiate ([`version_compatible`]: a client from the
 /// future); it gets `VERSION_MISMATCH` on connect, which only happens with
 /// a 1.0 daemon left running across the upgrade.
@@ -2607,8 +2609,10 @@ pub const AI_ORGANIZE_PLAN: &str = "ai.organize_plan";
 /// `ai.chat` — one assistant turn over the conversation so far (0.87.0, ADR
 /// 0186). Stateless: the client sends the whole conversation. Reads
 /// metadata only and mutates nothing; an [`AiChatTurn::Order`] is a proposal
-/// the reader applies through the methods that already exist (ADR 0050).
-/// Human connections only, behind the same AI gate as the rename plan.
+/// the reader applies through the methods that already exist (ADR 0050);
+/// an [`AiChatTurn::Command`] the reader runs in their own shell — the
+/// daemon never runs it (ADR 0198). Human connections only, behind the
+/// same AI gate as the rename plan.
 ///
 /// ```
 /// assert_eq!(norte_proto::methods::AI_CHAT, "ai.chat");

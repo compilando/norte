@@ -212,6 +212,16 @@ gramática de arriba, que revisas y aplicas con Intro sobre la línea vacía
 (abre el mismo diálogo que su tecla), o bien una respuesta. Esc mientras
 piensa cancela la pregunta; otro Esc devuelve las teclas.
 
+Para lo que cambia el sistema y no tus ficheros — reiniciar un servicio,
+matar un proceso, instalar un paquete — responde con un **comando**: una
+línea, la shell para la que es y por qué. Intro sobre la línea vacía lo abre
+en una pestaña nueva del panel de terminal, escrito y SIN ejecutar. El teclado
+se queda en el asistente, así que un segundo Intro no ejecuta nada: ve a la
+pestaña, lee la línea y pulsa Intro allí tú, o cierra la pestaña. La ventana
+además tiene Copiar. Una shell sin editor de línea moderno (`dash`, `cmd`)
+recibe una pestaña vacía, y también una cuyo arranque abre un programa a
+pantalla completa como tmux; copia la línea entonces.
+
 Está apagado hasta que lo enciendes en `norte.toml` (`[ai] enabled = true` y
 un proveedor). Nunca cambia nada por sí mismo. Para responder lee nombres,
 tamaños, fechas y tus operaciones recientes — nunca el contenido de un
