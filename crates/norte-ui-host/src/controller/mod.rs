@@ -4160,6 +4160,11 @@ impl State {
                 self.adornar(slot_id, backend, mailbox);
                 (self.applied(), vec![self.patch_rows_of(slot_id)])
             }
+            UiAction::DragOut {
+                slot_id,
+                key,
+                generation,
+            } => self.drag_out(*slot_id, *key, *generation),
             UiAction::SortBy { slot_id, column } => {
                 self.sort_by(*slot_id, column, backend, mailbox)
             }

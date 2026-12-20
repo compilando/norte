@@ -57,6 +57,15 @@ same state the drop reads, so it cannot promise one thing and the drop do
 another — but the terminal only reports the keyboard alongside a mouse report,
 so pressing shift without moving updates it on the next row you cross.
 
+# Dragging out of the window
+
+In the window, press a file and drag it out: to a browser's upload field, a
+mail, a desktop folder. It is the desktop's own drag, so whatever accepts
+files from other programs accepts them from here. Grab a marked file and the
+marks go together; grab an unmarked one and only it goes. The other program
+gets a **copy** — nothing leaves this pane. Only files on this machine can go:
+a remote or archived one says so instead of half a drag.
+
 # The right-click menu
 
 Both frontends open a menu at the pointer, in five places:

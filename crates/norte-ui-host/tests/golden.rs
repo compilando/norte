@@ -177,6 +177,7 @@ fn action_tag(a: &UiAction) -> &'static str {
         UiAction::DirectoryPicked { .. } => "directory_picked",
         UiAction::WindowFocus { .. } => "window_focus",
         UiAction::FilesDropped { .. } => "files_dropped",
+        UiAction::DragOut { .. } => "drag_out",
         UiAction::PanelClick { .. } => "panel_click",
         UiAction::TreeActivateRow { .. } => "tree_activate_row",
         UiAction::TimelineShowRow { .. } => "timeline_show_row",
@@ -427,6 +428,16 @@ fn row_actions() -> Vec<(&'static str, UiAction)> {
                     "/home/oscar/uno.txt".to_owned(),
                     "/home/oscar/dos.txt".to_owned(),
                 ],
+            },
+        ),
+        // Dragging OUT (bridge 124, ADR 0196): the renderer names the row,
+        // never the files — what travels is the host's call.
+        (
+            "drag_out",
+            UiAction::DragOut {
+                slot_id: 1,
+                key: RowKey(3),
+                generation: 7,
             },
         ),
     ]

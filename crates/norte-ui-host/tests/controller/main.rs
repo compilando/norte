@@ -29,6 +29,7 @@ mod columns;
 mod compare;
 mod context_menu;
 mod corpus;
+mod drag_out;
 mod gestures;
 mod go_to;
 mod handoff;

@@ -58,6 +58,16 @@ mismo estado que lee el drop, así que no puede prometer una cosa y hacer otra
 — pero el terminal solo reporta el teclado junto a un evento de ratón, así que
 pulsar mayús sin moverte se refleja en la siguiente fila que cruces.
 
+# Arrastrar fuera de la ventana
+
+En la ventana, pulsa un fichero y arrástralo fuera: al campo de subida de un
+navegador, a un correo, a una carpeta del escritorio. Es el arrastre del
+propio escritorio, así que lo que acepta ficheros de otros programas los
+acepta de aquí. Si agarras un fichero marcado van todas las marcas; si
+agarras uno sin marcar, va solo ese. El otro programa recibe una **copia**:
+nada sale de este panel. Solo pueden ir ficheros de esta máquina: uno remoto o
+dentro de un archivo comprimido lo dice en vez de arrastrar a medias.
+
 # El menú del botón derecho
 
 Los dos frontends abren un menú en el puntero, en cinco sitios:

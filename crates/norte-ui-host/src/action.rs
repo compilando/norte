@@ -391,6 +391,20 @@ pub enum UiAction {
         /// and one that fails to convert is dropped, saying so.
         paths: Vec<String>,
     },
+    /// The pointer left a pressed row while held: drag files OUT of the
+    /// window, to the desktop or another program (bridge 124, ADR 0196).
+    ///
+    /// The renderer names the ROW, not files: what travels is the host's
+    /// call — the marks when the pressed row is one of them, otherwise that
+    /// row alone — and it only travels as native paths of this disk.
+    DragOut {
+        /// Slot of the listing.
+        slot_id: u32,
+        /// The pressed row.
+        key: RowKey,
+        /// The listing generation the row belongs to.
+        generation: u64,
+    },
     /// Types into the open dialog's text field.
     DialogInput {
         /// Dialog.

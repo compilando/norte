@@ -9,6 +9,10 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **Drag files out of the window** (ADR 0196): press a file and drag it to
+  a browser's upload, a mail or a desktop folder. Marked files go together
+  when you grab one of them; the receiving program gets a copy. Only files
+  on this machine — a remote one says so instead.
 - **AI providers in Settings** (ADR 0194). Settings (F11) → AI — in the
   terminal, `ctrl+a` from Settings — lists your providers and adds one in
   a dialog: Anthropic, OpenAI, any OpenAI-compatible endpoint, or Ollama on

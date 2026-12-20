@@ -651,7 +651,9 @@ use serde::{Deserialize, Serialize};
 /// - **123**: Settings → AI (ADR 0194): `SettingsSectionView::Ai`
 ///   (`AiRowView`), `SettingsView.ai_dialog` (`AiDialogView`,
 ///   `AiPresetView`) and the action `ai_dialog { op, form }`.
-pub const BRIDGE_VERSION: u32 = 123;
+/// - **124**: the action `drag_out { slot_id, key, generation }` — files
+///   dragged out of the window to the desktop (ADR 0196).
+pub const BRIDGE_VERSION: u32 = 124;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

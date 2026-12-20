@@ -4645,6 +4645,15 @@ pub enum NativeEffect {
         /// again.
         count: usize,
     },
+    /// Starts the desktop's drag of these files OUT of the window (ADR 0196):
+    /// to a folder, a browser's upload, a mail. Local `file://` paths only —
+    /// the host refuses anything else before asking; whoever hosts it
+    /// converts them to native paths and lets the receiving program decide
+    /// what to do with them (the drag offers a copy, never a move).
+    DragOut {
+        /// What is dragged, in the listing's order.
+        paths: Vec<norte_proto::VPath>,
+    },
     /// Opens THIS entry with whatever application the desktop picks.
     OpenPath {
         /// What is opened. It is a `VPath`: whoever hosts it converts it to

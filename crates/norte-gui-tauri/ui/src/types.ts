@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 123;
+export const BRIDGE_VERSION = 124;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -2063,6 +2063,8 @@ export type UiAction =
   | { action: "set_visible_range"; slot_id: number; first: number; count: number }
   | { action: "focus_slot"; slot_id: number }
   | { action: "sort_by"; slot_id: number; column: string }
+  /** Files dragged OUT of the window (bridge 124): the row, never paths. */
+  | { action: "drag_out"; slot_id: number; key: number; generation: number }
   | { action: "resize_column"; slot_id: number; column: string; cells: number }
   | { action: "breadcrumb_activate"; slot_id: number; depth: number; generation: number }
   | {
