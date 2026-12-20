@@ -1408,7 +1408,7 @@ fn check_methods_ai_chat(fixtures: &BTreeMap<String, Value>) {
 fn check_methods_ai_run(fixtures: &BTreeMap<String, Value>) {
     use norte_proto::methods::{
         AiChatMessage, AiChatRole, AiChatTurn, AiFindKind, AiFindQuery, AiRunEvent, AiRunEvents,
-        AiRunParams, AiSkillContent, AiSkillInfo, AiSkillSource, AiSkillsResult,
+        AiRunParams,
     };
     let messages = vec![AiChatMessage {
         role: AiChatRole::User,
@@ -1489,6 +1489,12 @@ fn check_methods_ai_run(fixtures: &BTreeMap<String, Value>) {
     let later: AiRunEvent =
         serde_json::from_value(fixtures["ai_run_event_later"].clone()).expect("reads");
     assert_eq!(later, AiRunEvent::Unknown);
+    check_methods_ai_skills(fixtures);
+}
+
+/// `ai.skills`: every content and every source, and a broken entry.
+fn check_methods_ai_skills(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::{AiSkillContent, AiSkillInfo, AiSkillSource, AiSkillsResult};
     let skill = |name: &str, content, source, broken: Option<&str>| AiSkillInfo {
         name: name.to_owned(),
         title: name.to_uppercase(),

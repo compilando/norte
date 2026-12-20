@@ -1,0 +1,449 @@
+//! The assistant's skills (ADR 0199): recipe files the model follows. A
+//! skill is DATA plus core tools — instructions and an allow-list of tools
+//! the loop enforces — never a program.
+//!
+//! The format is Markdown with a `+++` TOML front matter (`name`, `title`,
+//! `description`, `family`, `params`, `tools`, `content`). Built-ins are
+//! embedded; the reader's live in `<config>/skills/*.md` and override a
+//! built-in by `name`. A file that cannot be used is LISTED as broken with
+//! its reason, never skipped: a skill that vanishes without a word reads as
+//! "norte forgot it".
+
+use std::path::Path;
+
+use norte_proto::methods::{
+    AI_SKILL_NAME_MAX, AiSkillContent, AiSkillInfo, AiSkillSource, AiSkillsResult,
+};
+use serde::Deserialize;
+
+/// The tools a skill may list in this version.
+pub const TOOLS_KNOWN: &[&str] = &["list", "stat", "sizes", "log", "find"];
+
+/// The largest skill file read; a bigger one is broken.
+pub const SKILL_MAX_BYTES: u64 = 64 * 1024;
+
+/// A usable skill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skill {
+    /// What `/name` types.
+    pub name: String,
+    /// The title.
+    pub title: String,
+    /// One line on what it does.
+    pub description: String,
+    /// `basic`, `documents`, …
+    pub family: String,
+    /// The tools the model may call while following it.
+    pub tools: Vec<String>,
+    /// Whether it may send file content.
+    pub content: AiSkillContent,
+    /// Where it comes from.
+    pub source: AiSkillSource,
+    /// Its parameters, with their defaults.
+    pub params: Vec<SkillParam>,
+    /// The instructions, every `{param}` replaced by its default.
+    pub body: String,
+}
+
+/// A skill's parameter.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillParam {
+    /// Its name, as `{name}` in the body.
+    pub name: String,
+    /// `folder`, `list`, `text`: what a future picker would ask for.
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    /// What it is when nobody says otherwise: a string or a list of them.
+    #[serde(default)]
+    pub default: ParamDefault,
+}
+
+/// A parameter's default.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(untagged)]
+pub enum ParamDefault {
+    /// One value.
+    One(String),
+    /// Several, written comma-separated in the body.
+    Many(Vec<String>),
+    /// None given: the body keeps the empty string.
+    #[default]
+    #[serde(skip)]
+    Empty,
+}
+
+/// Built-in and user skills, and the files that could not be used.
+#[derive(Debug, Clone, Default)]
+pub struct Catalogue {
+    /// The usable skills, built-in first, by name within each source.
+    pub skills: Vec<Skill>,
+    /// `(file name, why)` of each user file that could not be used.
+    pub broken: Vec<(String, String)>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Front {
+    name: String,
+    title: String,
+    description: String,
+    #[serde(default = "basic")]
+    family: String,
+    #[serde(default)]
+    params: Vec<SkillParam>,
+    tools: Vec<String>,
+    #[serde(default = "none")]
+    content: String,
+}
+
+fn basic() -> String {
+    "basic".to_owned()
+}
+
+fn none() -> String {
+    "none".to_owned()
+}
+
+/// One skill file: `Err` says why it cannot be used.
+///
+/// # Errors
+/// The reason, in English, for the broken entry.
+pub fn parse(file: &str, bytes: &[u8], source: AiSkillSource) -> Result<Skill, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| format!("{file}: not UTF-8 text"))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let rest = text
+        .strip_prefix("+++\n")
+        .or_else(|| text.strip_prefix("+++\r\n"))
+        .ok_or_else(|| format!("{file}: no `+++` front matter"))?;
+    let end = rest
+        .find("\n+++")
+        .ok_or_else(|| format!("{file}: the front matter has no closing `+++`"))?;
+    let (front, body) = (&rest[..end], &rest[end + 4..]);
+    let body = body.trim_start_matches(['\r', '\n']);
+    let front: Front = toml::from_str(front).map_err(|e| format!("{file}: {}", e.message()))?;
+    let name_ok = !front.name.is_empty()
+        && front.name.len() <= AI_SKILL_NAME_MAX
+        && front
+            .name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !name_ok {
+        return Err(format!(
+            "{file}: the name must be 1 to {AI_SKILL_NAME_MAX} of a-z, 0-9 and -"
+        ));
+    }
+    if let Some(t) = front
+        .tools
+        .iter()
+        .find(|t| !TOOLS_KNOWN.contains(&t.as_str()))
+    {
+        return Err(format!("{file}: unknown tool: {t}"));
+    }
+    let content = match front.content.as_str() {
+        "none" => AiSkillContent::None,
+        "send" => AiSkillContent::Send,
+        other => return Err(format!("{file}: content must be none or send, not {other}")),
+    };
+    let mut body = body.to_owned();
+    for p in &front.params {
+        let value = match &p.default {
+            ParamDefault::One(s) => s.clone(),
+            ParamDefault::Many(v) => v.join(", "),
+            ParamDefault::Empty => String::new(),
+        };
+        body = body.replace(&format!("{{{}}}", p.name), &value);
+    }
+    Ok(Skill {
+        name: front.name,
+        title: front.title,
+        description: front.description,
+        family: front.family,
+        tools: front.tools,
+        content,
+        source,
+        params: front.params,
+        body,
+    })
+}
+
+/// The skills norte ships, by name.
+///
+/// # Panics
+/// Never in a build whose tests passed: `the_builtins_all_parse` parses
+/// every embedded file.
+#[must_use]
+pub fn builtins() -> Vec<Skill> {
+    [
+        ("count.md", include_str!("../skills/count.md")),
+        ("find.md", include_str!("../skills/find.md")),
+        ("largest.md", include_str!("../skills/largest.md")),
+    ]
+    .into_iter()
+    .map(|(file, text)| {
+        // Invariant: the embedded files are pinned by a test.
+        #[expect(clippy::expect_used, reason = "embedded files, tested")]
+        parse(file, text.as_bytes(), AiSkillSource::Builtin).expect("a built-in skill parses")
+    })
+    .collect()
+}
+
+/// The built-ins plus the reader's `<config_dir>/skills/*.md`. Synchronous
+/// `std::fs` over the daemon's own config directory; async callers go
+/// through `spawn_blocking` (hard rule 2).
+#[must_use]
+pub fn load(config_dir: &Path) -> Catalogue {
+    let mut cat = Catalogue {
+        skills: builtins(),
+        broken: Vec::new(),
+    };
+    let Ok(dir) = std::fs::read_dir(config_dir.join("skills")) else {
+        return cat;
+    };
+    let mut files: Vec<_> = dir
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "md"))
+        .collect();
+    files.sort();
+    let mut users: Vec<(String, Skill)> = Vec::new();
+    for path in files {
+        // Display only: a broken entry names its file.
+        let file = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let read = match std::fs::metadata(&path) {
+            Ok(m) if m.len() > SKILL_MAX_BYTES => {
+                Err(format!("{file}: too big (over {SKILL_MAX_BYTES} bytes)"))
+            }
+            Ok(_) => std::fs::read(&path).map_err(|e| format!("{file}: {e}")),
+            Err(e) => Err(format!("{file}: {e}")),
+        };
+        match read.and_then(|b| parse(&file, &b, AiSkillSource::User)) {
+            Ok(skill) => {
+                if let Some((first, _)) = users.iter().find(|(_, s)| s.name == skill.name) {
+                    cat.broken
+                        .push((file.clone(), format!("{file}: duplicate of {first}")));
+                } else {
+                    users.push((file, skill));
+                }
+            }
+            Err(why) => cat.broken.push((file, why)),
+        }
+    }
+    for (_, mut skill) in users {
+        if let Some(i) = cat.skills.iter().position(|s| s.name == skill.name) {
+            skill.source = AiSkillSource::Overrides;
+            cat.skills[i] = skill;
+        } else {
+            cat.skills.push(skill);
+        }
+    }
+    cat
+}
+
+impl Catalogue {
+    /// The usable skill called `name`.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Skill> {
+        self.skills.iter().find(|s| s.name == name)
+    }
+
+    /// Why `name` cannot be used, when a broken file claims it.
+    #[must_use]
+    pub fn broken_reason(&self, name: &str) -> Option<&str> {
+        self.broken
+            .iter()
+            .find(|(file, _)| stem(file) == name)
+            .map(|(_, why)| why.as_str())
+    }
+
+    /// As `ai.skills` answers it: the usable ones, then the broken ones by
+    /// file name.
+    #[must_use]
+    pub fn to_wire(&self) -> AiSkillsResult {
+        let usable = self.skills.iter().map(|s| AiSkillInfo {
+            name: s.name.clone(),
+            title: s.title.clone(),
+            description: s.description.clone(),
+            family: s.family.clone(),
+            content: s.content,
+            source: s.source,
+            broken: None,
+        });
+        let broken = self.broken.iter().map(|(file, why)| AiSkillInfo {
+            name: stem(file).to_owned(),
+            title: file.clone(),
+            description: String::new(),
+            family: String::new(),
+            content: AiSkillContent::None,
+            source: AiSkillSource::User,
+            broken: Some(why.clone()),
+        });
+        AiSkillsResult {
+            skills: usable.chain(broken).collect(),
+        }
+    }
+}
+
+/// A file name without its `.md`: what a reader types after `/`.
+fn stem(file: &str) -> &str {
+    file.strip_suffix(".md").unwrap_or(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str, tools: &str, body: &str) -> String {
+        format!(
+            "+++\nname = \"{name}\"\ntitle = \"T\"\ndescription = \"D\"\n\
+             params = [{{ name = \"where\", type = \"folder\", default = \"here\" }},\
+             {{ name = \"fields\", type = \"list\", default = [\"a\", \"b\"] }}]\n\
+             tools = [{tools}]\n+++\n{body}\n"
+        )
+    }
+
+    fn user_dir(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("skills")).expect("mkdir");
+        for (name, text) in files {
+            std::fs::write(dir.path().join("skills").join(name), text).expect("write");
+        }
+        dir
+    }
+
+    #[test]
+    fn a_skill_file_parses_and_substitutes_its_defaults() {
+        let s = parse(
+            "x.md",
+            file("x", "\"find\"", "Find under {where}: {fields}.").as_bytes(),
+            AiSkillSource::User,
+        )
+        .expect("parses");
+        assert_eq!(s.name, "x");
+        assert_eq!(s.family, "basic");
+        assert_eq!(s.content, AiSkillContent::None);
+        assert_eq!(s.tools, ["find"]);
+        assert_eq!(s.body.trim(), "Find under here: a, b.");
+    }
+
+    #[test]
+    fn a_bom_is_not_an_error() {
+        let mut bytes = b"\xEF\xBB\xBF".to_vec();
+        bytes.extend_from_slice(file("x", "\"list\"", "b").as_bytes());
+        assert!(parse("x.md", &bytes, AiSkillSource::User).is_ok());
+    }
+
+    #[test]
+    fn an_unknown_tool_is_a_broken_skill() {
+        let e = parse(
+            "x.md",
+            file("x", "\"read\"", "b").as_bytes(),
+            AiSkillSource::User,
+        )
+        .expect_err("broken");
+        assert!(e.contains("read"), "{e}");
+    }
+
+    #[test]
+    fn an_unknown_key_is_a_broken_skill() {
+        let text = file("x", "\"list\"", "b").replacen("+++\n", "+++\nrun = \"rm\"\n", 1);
+        assert!(parse("x.md", text.as_bytes(), AiSkillSource::User).is_err());
+    }
+
+    #[test]
+    fn a_bad_name_is_a_broken_skill() {
+        for name in ["Nóminas", "../x", "", "a b"] {
+            let text = file(name, "\"list\"", "b");
+            assert!(
+                parse("x.md", text.as_bytes(), AiSkillSource::User).is_err(),
+                "{name:?}"
+            );
+        }
+        let long = "a".repeat(AI_SKILL_NAME_MAX + 1);
+        assert!(
+            parse(
+                "x.md",
+                file(&long, "\"list\"", "b").as_bytes(),
+                AiSkillSource::User
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn no_front_matter_is_a_broken_skill() {
+        assert!(parse("x.md", b"just text", AiSkillSource::User).is_err());
+        assert!(parse("x.md", b"+++\nname = \"x\"\n", AiSkillSource::User).is_err());
+    }
+
+    #[test]
+    fn the_builtins_all_parse() {
+        let b = builtins();
+        let names: Vec<&str> = b.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["count", "find", "largest"]);
+        assert!(b.iter().all(|s| s.content == AiSkillContent::None));
+        assert!(b.iter().all(|s| s.source == AiSkillSource::Builtin));
+    }
+
+    #[test]
+    fn a_user_skill_overrides_a_builtin_by_name() {
+        let dir = user_dir(&[("count.md", &file("count", "\"list\"", "mine"))]);
+        let c = load(dir.path());
+        let count = c.get("count").expect("there");
+        assert_eq!(count.source, AiSkillSource::Overrides);
+        assert_eq!(count.body.trim(), "mine");
+        assert_eq!(c.skills.iter().filter(|s| s.name == "count").count(), 1);
+    }
+
+    #[test]
+    fn two_user_files_with_one_name_are_both_reported() {
+        let dir = user_dir(&[
+            ("a.md", &file("mine", "\"list\"", "a")),
+            ("b.md", &file("mine", "\"list\"", "b")),
+        ]);
+        let c = load(dir.path());
+        assert_eq!(c.get("mine").expect("first wins").body.trim(), "a");
+        assert_eq!(c.broken.len(), 1);
+        assert!(c.broken[0].1.contains("duplicate"), "{:?}", c.broken);
+    }
+
+    #[test]
+    fn a_broken_file_is_listed_not_skipped() {
+        let dir = user_dir(&[("bad.md", "no front matter"), ("notes.txt", "ignored")]);
+        let c = load(dir.path());
+        let wire = c.to_wire();
+        let bad: Vec<_> = wire.skills.iter().filter(|s| s.broken.is_some()).collect();
+        assert_eq!(bad.len(), 1, "{wire:?}");
+        assert_eq!(bad[0].name, "bad");
+        assert_eq!(wire.skills.len(), 4, "three built-ins and the broken one");
+    }
+
+    #[test]
+    fn a_broken_file_names_why_its_skill_cannot_be_used() {
+        let dir = user_dir(&[("mine.md", &file("mine", "\"read\"", "b"))]);
+        let c = load(dir.path());
+        assert!(c.get("mine").is_none());
+        assert!(c.broken_reason("mine").is_some_and(|w| w.contains("read")));
+    }
+
+    #[test]
+    fn a_huge_file_is_broken() {
+        let mut big = file("big", "\"list\"", "b");
+        big.push_str(&"x".repeat(usize::try_from(SKILL_MAX_BYTES).expect("fits")));
+        let dir = user_dir(&[("big.md", &big)]);
+        let c = load(dir.path());
+        assert!(c.get("big").is_none());
+        assert!(c.broken_reason("big").is_some_and(|w| w.contains("big")));
+    }
+
+    #[test]
+    fn no_skills_folder_is_only_the_builtins() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let c = load(dir.path());
+        assert_eq!(c.skills.len(), 3);
+        assert!(c.broken.is_empty());
+    }
+}

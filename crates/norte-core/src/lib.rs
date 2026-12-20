@@ -6,6 +6,7 @@
 pub mod ai;
 pub mod ai_chat;
 pub mod ai_settings;
+pub mod ai_skills;
 pub mod anchor;
 pub mod approval;
 pub mod archive_config;
