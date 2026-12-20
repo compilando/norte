@@ -93,6 +93,26 @@ export function isPasteIntoTheBox(k: KeyInput, boxOpen: boolean): boolean {
   return ctrlV || cmdV || shiftInsert;
 }
 
+/**
+ * Is this the clipboard's copy chord, pressed with text selected on the
+ * page (the assistant's conversation, a viewer)?
+ *
+ * Outside a field every key goes to the host with `preventDefault`, which
+ * cancelled the copy itself: selected text could never be copied. So the
+ * chord is let through, unsent, while there is a selection. Ctrl+C (with or
+ * without Shift, the terminal habit), Ctrl+Insert and Cmd+C.
+ */
+export function isCopyOfSelection(k: KeyInput, hasSelection: boolean): boolean {
+  if (!hasSelection || k.alt) {
+    return false;
+  }
+  const c = k.key === "c" || k.key === "C";
+  const ctrlC = k.ctrl && !k.meta && c;
+  const cmdC = k.meta && !k.ctrl && !k.shift && c;
+  const ctrlInsert = k.ctrl && !k.meta && !k.shift && k.key === "Insert";
+  return ctrlC || cmdC || ctrlInsert;
+}
+
 export function keyAction(k: KeyInput): UiAction {
   return { action: "key", ...k };
 }

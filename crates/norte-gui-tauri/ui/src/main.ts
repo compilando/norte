@@ -15,7 +15,14 @@ import "@fontsource/inter/latin-600.css";
 
 import { invokeMetrics, invokeTraceDom, tauriPort } from "./bridge";
 import type { HostPort } from "./bridge";
-import { AltSolo, isForTheField, isPasteIntoTheBox, keyAction, keyInputOf } from "./keys";
+import {
+  AltSolo,
+  isCopyOfSelection,
+  isForTheField,
+  isPasteIntoTheBox,
+  keyAction,
+  keyInputOf,
+} from "./keys";
 import { Screen } from "./render";
 import { installContextMenuGuard } from "./render/contextmenu";
 import { mountTitleBar } from "./render/menus";
@@ -407,6 +414,11 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
     // The open search box's paste chord: its text comes by the `paste` event.
     const barFocused = doc.getElementById("commandbar")?.dataset["focused"] === "true";
     if (isPasteIntoTheBox(k, gotoEl.dataset["open"] === "true" || barFocused)) {
+      return;
+    }
+    // Text selected on the page (the assistant's turns): the native copy.
+    const selection = doc.getSelection();
+    if (isCopyOfSelection(k, selection !== null && selection.toString() !== "")) {
       return;
     }
     // The keys that scroll help also go to the host (bridge 76): it resolves

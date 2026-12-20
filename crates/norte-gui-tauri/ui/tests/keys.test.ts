@@ -1,6 +1,41 @@
 import { describe, expect, it } from "vitest";
 
-import { AltSolo, isForTheField, isPasteIntoTheBox, keyInputOf } from "../src/keys";
+import {
+  AltSolo,
+  isCopyOfSelection,
+  isForTheField,
+  isPasteIntoTheBox,
+  keyInputOf,
+} from "../src/keys";
+
+describe("copying selected text", () => {
+  const k = (
+    key: string,
+    mods: Partial<Record<"ctrl" | "alt" | "meta" | "shift", boolean>> = {},
+  ) => ({
+    key,
+    ctrl: mods.ctrl ?? false,
+    alt: mods.alt ?? false,
+    shift: mods.shift ?? false,
+    meta: mods.meta ?? false,
+  });
+
+  it("lets the copy chords through while text is selected", () => {
+    // Every key outside a field went to the host with `preventDefault`, so
+    // text selected in the assistant could never be copied.
+    expect(isCopyOfSelection(k("c", { ctrl: true }), true)).toBe(true);
+    expect(isCopyOfSelection(k("C", { ctrl: true, shift: true }), true)).toBe(true);
+    expect(isCopyOfSelection(k("Insert", { ctrl: true }), true)).toBe(true);
+    expect(isCopyOfSelection(k("c", { meta: true }), true)).toBe(true);
+  });
+
+  it("with nothing selected, or another chord, the key is the host's", () => {
+    expect(isCopyOfSelection(k("c", { ctrl: true }), false)).toBe(false);
+    expect(isCopyOfSelection(k("c"), true)).toBe(false);
+    expect(isCopyOfSelection(k("c", { ctrl: true, alt: true }), true)).toBe(false);
+    expect(isCopyOfSelection(k("v", { ctrl: true }), true)).toBe(false);
+  });
+});
 
 function ev(init: KeyboardEventInit): KeyboardEvent {
   return new KeyboardEvent("keydown", init);
