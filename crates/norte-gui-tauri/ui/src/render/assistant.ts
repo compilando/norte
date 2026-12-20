@@ -26,6 +26,12 @@ const views = new WeakMap<SlotDom, AssistantSlotView>();
 /** What the field sent: it is emptied only once the host took it — a
  *  refused send keeps the text. */
 const sent = new WeakMap<SlotDom, string>();
+/** What the turn list on screen was painted from: an identical view keeps
+ *  the list, and with it whatever the reader is selecting. */
+const painted = new WeakMap<SlotDom, string>();
+/** The last press on the panel landed on the turns: the reader is
+ *  selecting, and the field must not take the focus (and the selection). */
+const pressedTurns = new WeakMap<SlotDom, boolean>();
 
 /** The index of the newest order turn, or -1. */
 export function lastOrder(slot: AssistantSlotView): number {
@@ -45,7 +51,11 @@ function followTheKeyboard(dom: SlotDom, input: HTMLInputElement): void {
     return;
   }
   wasActive.set(dom, active);
-  if (active && document.activeElement !== input) {
+  // Activated by a press on the turns: focusing the field would move the
+  // selection into it, and the text being dragged over would be lost.
+  const selecting = pressedTurns.get(dom) === true;
+  pressedTurns.delete(dom);
+  if (active && !selecting && document.activeElement !== input) {
     input.focus();
   } else if (!active && document.activeElement === input) {
     input.blur();
@@ -70,6 +80,14 @@ function promptMark(text: string): HTMLElement {
 }
 
 function buildComposer(this: Screen, dom: SlotDom): Composer {
+  dom.scroller.addEventListener(
+    "mousedown",
+    (e) => {
+      const on = e.target instanceof Element ? e.target : null;
+      pressedTurns.set(dom, on?.closest(".assistant-turns") != null);
+    },
+    true,
+  );
   const root = document.createElement("div");
   root.className = "assistant-composer";
   const line = document.createElement("label");
@@ -247,13 +265,26 @@ export function paintAssistant(
   composer.root.dataset["pending"] = String(slot.pending);
   paintHint.call(this, composer.hint, slot);
   // Only the list is replaced: taking the field out of the DOM, even to put
-  // it back, drops its focus and the caret in the middle of a word.
+  // it back, drops its focus and the caret in the middle of a word. And
+  // only when what it shows changed: any update repainted it, and a
+  // replaced list drops the reader's selection.
+  const shown = JSON.stringify([
+    slot.turns,
+    slot.pending,
+    slot.empty,
+    slot.first,
+    this.t("assistant-thinking"),
+  ]);
   const old = dom.scroller.querySelector(":scope > .assistant-turns");
   if (composer.root.parentElement === dom.scroller && old !== null) {
-    old.replaceWith(list);
+    if (painted.get(dom) !== shown) {
+      old.replaceWith(list);
+      list.lastElementChild?.scrollIntoView({ block: "end" });
+    }
   } else {
     dom.scroller.replaceChildren(list, composer.root);
+    list.lastElementChild?.scrollIntoView({ block: "end" });
   }
-  list.lastElementChild?.scrollIntoView({ block: "end" });
+  painted.set(dom, shown);
   followTheKeyboard(dom, input);
 }

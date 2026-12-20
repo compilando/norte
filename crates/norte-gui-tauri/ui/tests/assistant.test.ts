@@ -117,3 +117,47 @@ describe("the assistant's field", () => {
     expect(sent).toEqual([{ action: "assistant_cancel", slot_id: 7 }]);
   });
 });
+
+describe("copying from the conversation", () => {
+  const answer: AssistantTurnView = {
+    kind: "answer",
+    text: "There are 12 PNG files.",
+    note: "",
+    written_for: "",
+  };
+
+  it("a repaint with the same turns keeps the list, and the selection on it", () => {
+    // Replacing the list on every paint dropped whatever the reader was
+    // selecting the moment any update arrived.
+    const { dom, screen } = rig();
+    paintAssistant.call(screen, dom, view({ turns: [reader, answer] }));
+    const before = dom.scroller.querySelector(".assistant-turns");
+    paintAssistant.call(screen, dom, view({ turns: [reader, answer] }));
+    expect(dom.scroller.querySelector(".assistant-turns")).toBe(before);
+    paintAssistant.call(screen, dom, view({ turns: [reader, answer, reader] }));
+    expect(dom.scroller.querySelector(".assistant-turns")).not.toBe(before);
+  });
+
+  it("a click on the turns that activates the panel does not pull focus to the field", () => {
+    // Focusing the field moves the selection into it: the drag that
+    // started on an answer lost its text the moment the panel turned active.
+    const { dom, screen } = rig();
+    document.body.append(dom.root, dom.scroller);
+    dom.root.dataset["role"] = "inactive";
+    paintAssistant.call(screen, dom, view({ turns: [reader, answer] }));
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    const text = dom.scroller.querySelector(".assistant-turns li") as HTMLElement;
+    text.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    dom.root.dataset["role"] = "active";
+    paintAssistant.call(screen, dom, view({ turns: [reader, answer] }));
+    expect(document.activeElement).not.toBe(field);
+    // Activated any other way, the field still follows the keyboard.
+    dom.root.dataset["role"] = "inactive";
+    paintAssistant.call(screen, dom, view({ turns: [reader, answer] }));
+    dom.root.dataset["role"] = "active";
+    paintAssistant.call(screen, dom, view({ turns: [reader, answer] }));
+    expect(document.activeElement).toBe(field);
+    dom.root.remove();
+    dom.scroller.remove();
+  });
+});
