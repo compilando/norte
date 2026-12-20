@@ -254,6 +254,9 @@ pub fn start_pasted(
     profile: &norte_frontend::shell_profiles::ShellProfile,
     line: &str,
 ) -> Result<(), String> {
+    if !norte_frontend::terminals::pasteable(line) {
+        return Err(norte_i18n::t("assistant-unparsable"));
+    }
     if app.terminal_slot().is_none() {
         app.toggle_terminal();
     }

@@ -187,6 +187,16 @@ impl State {
                 outgoing,
             ));
         }
+        Ok(self.open_panel_slot_anywhere(backend, mailbox))
+    }
+
+    /// [`Self::open_panel_slot`] without its local-folder gate: for a
+    /// caller that chose the shell's folder itself.
+    fn open_panel_slot_anywhere(
+        &mut self,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> Acked {
         // A new slot: any shells still listed belonged to a slot that went
         // away without closing them (a layout switch), and are not this
         // panel's to show.
@@ -200,7 +210,69 @@ impl State {
             self.roles.set(norte_frontend::layout::RoleId::Active, id);
             self.reconciles_roles();
         }
-        Ok((ack, updates))
+        (ack, updates)
+    }
+
+    /// Opens a system command the assistant proposed: a NEW tab of the
+    /// panel, from the default shell profile, with `line` typed once its
+    /// line editor reads and never run — the reader presses Enter. Never
+    /// typed into a shell already there (ADR 0153). It starts in the focused
+    /// folder when that is local, else in the home folder: a system command
+    /// does not need the pane's folder, and a remote pane has none a shell
+    /// can enter. The panel gets the keyboard.
+    pub(super) fn start_pasted(
+        &mut self,
+        line: &str,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        if !norte_frontend::terminals::pasteable(line) {
+            return (self.applied(), self.say("assistant-unparsable"));
+        }
+        let here = self.slot().pane.dir().clone();
+        let dir = if norte_frontend::shell::is_local(&here) {
+            here
+        } else {
+            norte_frontend::shell::home_vpath()
+        };
+        let mut out = Vec::new();
+        if self.slot_of_kind(KIND).is_none() {
+            // The slot only: the shell started below is its first.
+            let (_, opened) = self.open_panel_slot_anywhere(backend, mailbox);
+            out.extend(opened);
+            if self.slot_of_kind(KIND).is_some() {
+                let snap = self.snapshot();
+                out.push(self.over(UiUpdate::Snapshot(Box::new(snap))));
+            }
+        }
+        let Some(slot) = self.slot_of_kind(KIND) else {
+            out.extend(self.say("cmd-not-here"));
+            return (
+                ActionAck::Unavailable {
+                    reason_key: "cmd-not-here".to_owned(),
+                },
+                out,
+            );
+        };
+        let profile = self.config.shell_profiles.default_profile().clone();
+        if let Err(said) = self.spawn_instance(&profile, &dir, mailbox) {
+            out.extend(said);
+            return (
+                ActionAck::Unavailable {
+                    reason_key: "host-shell-failed".to_owned(),
+                },
+                out,
+            );
+        }
+        if let Some(id) = self.terminals.active_id() {
+            self.terminals.queue_paste(id, line);
+            let name = norte_i18n::t_in(self.lang, "assistant-open-terminal");
+            self.terminals.rename(id, &name);
+        }
+        self.roles.set(norte_frontend::layout::RoleId::Active, slot);
+        self.reconciles_roles();
+        out.extend(self.republicar_terminal());
+        (self.applied(), out)
     }
 
     /// Starts the shell if the slot exists and does not have one, and

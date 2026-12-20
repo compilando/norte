@@ -87,6 +87,42 @@ async fn apply_opens_the_usual_confirmation() {
     assert!(!snap.dialogs.is_empty(), "the trash asks first");
 }
 
+/// A command turn is projected with its shell, and Apply opens it in a NEW
+/// terminal tab named for what it is — never in a shell already there. The
+/// pane here is `mem://`, not local: the tab starts in the home folder
+/// rather than refusing, because a system command does not need the pane's
+/// folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn applying_a_command_turn_starts_a_terminal_tab_with_the_line() {
+    let turn = AiChatTurn::Command {
+        shell: "sh".into(),
+        line: "echo hi".into(),
+        why: "Says hi.".into(),
+    };
+    let (h, _snap) = host_tree(with_turn(Some(turn))).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "say hi").await;
+    let a = assistant_of(&snap).expect("open");
+    assert_eq!(a.turns[1].kind, "command");
+    assert_eq!(a.turns[1].text, "echo hi");
+    assert_eq!(a.turns[1].note, "Says hi.");
+    assert_eq!(a.turns[1].shell, "sh");
+    assert_eq!(a.turns[0].shell, "", "only a command carries one");
+    let slot_id = a.slot_id;
+    h.dispatch(UiAction::AssistantApply { slot_id, turn: 1 })
+        .await
+        .expect("host alive");
+    let label = norte_i18n::t_in(norte_i18n::Lang::Es, "assistant-open-terminal");
+    let t = super::terminals::terminal_until(&mut sub, |t| {
+        t.instances
+            .iter()
+            .any(|i| i.name.as_deref() == Some(label.as_str()))
+    })
+    .await;
+    assert_eq!(t.instances.len(), 1, "one new tab, nothing else");
+}
+
 /// Review Focus 5 in the window: after the active pane changes — a click, no
 /// `cd` — the order says it was written for another folder.
 #[tokio::test]

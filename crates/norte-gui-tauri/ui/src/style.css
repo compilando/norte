@@ -1930,6 +1930,52 @@ button.status-item:hover {
   background: transparent;
 }
 
+/* A system command: the reader runs it, so it wears the warning colour, not
+   the focus one an order (which norte runs, behind its confirmation) wears. */
+.assistant-turn[data-kind="command"] {
+  padding-left: var(--assistant-gutter);
+}
+.assistant-system {
+  border-color: color-mix(in srgb, var(--warning-fg) 55%, transparent);
+  background: color-mix(in srgb, var(--warning-fg) 7%, var(--panel-bg));
+}
+.assistant-system .assistant-prompt,
+.assistant-system .assistant-text {
+  color: var(--warning-fg);
+}
+.assistant-system .assistant-text {
+  overflow-wrap: anywhere;
+}
+.assistant-shell {
+  flex: none;
+  padding: 0 0.4em;
+  border-radius: 3px;
+  background: var(--badge-bg, var(--selection-bg));
+  color: var(--badge-fg, var(--selection-fg));
+  font-size: 0.85em;
+}
+.assistant-system .assistant-apply {
+  border-color: var(--warning-fg);
+  background: var(--warning-fg);
+}
+.assistant-copy {
+  flex: none;
+  padding: 0.2em 0.7em;
+  border: 1px solid color-mix(in srgb, var(--warning-fg) 55%, transparent);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--warning-fg);
+  font: inherit;
+  cursor: pointer;
+}
+.assistant-copy:hover {
+  background: var(--hover, var(--panel-focus-bg));
+}
+.assistant-copy:focus-visible {
+  outline: 2px solid var(--focus-border, var(--border-focus));
+  outline-offset: 2px;
+}
+
 .assistant-note {
   margin-top: 0.35em;
   padding-left: var(--assistant-gutter);

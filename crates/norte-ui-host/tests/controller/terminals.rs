@@ -59,7 +59,7 @@ async fn local_host_with(
 }
 
 /// Waits (bounded, no sleep) for a terminal view that satisfies `ok`.
-async fn terminal_until(
+pub(super) async fn terminal_until(
     sub: &mut norte_ui_host::UiSubscription,
     ok: impl Fn(&TerminalSlotView) -> bool,
 ) -> TerminalSlotView {

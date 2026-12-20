@@ -145,8 +145,10 @@ pub trait TerminalShell {
 
 /// Can `line` be typed into a shell without running anything? One line, no
 /// control character at all. The core's `vet_command` applies the same rule
-/// before the line leaves it; this is the second check, at the pty.
-fn pasteable(line: &str) -> bool {
+/// before the line leaves it; this is the second check, at the pty. A
+/// frontend asks it BEFORE starting a shell, so a refused line opens no tab.
+#[must_use]
+pub fn pasteable(line: &str) -> bool {
     !line.trim().is_empty() && !line.chars().any(char::is_control)
 }
 
