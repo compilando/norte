@@ -12,39 +12,107 @@ use crate::provider::{AiCaps, AiError, AiProvider, ChatRequest, ChatRole, ChatSt
 
 /// Generic client for an OpenAI-compatible API.
 ///
-/// - `capabilities()` = `STREAMING | EMBEDDINGS | JSON_OUTPUT`.
-/// - `is_local()` = ALWAYS `false`, even if `base_url` points to localhost:
-///   v1 does not guess; the core's `local_only` gate decides (spec §9).
-/// - With no secret configured, `chat`/`embed` return [`AiError::Auth`].
+/// - `capabilities()` = `STREAMING | EMBEDDINGS | JSON_OUTPUT` (plus
+///   documents and vision for models known to read them).
+/// - `is_local()` = only a KEYLESS server on loopback (ADR 0197): a server
+///   on this machine that asks for a key is usually a gateway to the cloud
+///   (`LiteLLM`, a tunnel), so it does not pass `local_only`.
+/// - With no secret, a remote server gets [`AiError::Auth`] before anything
+///   is sent; a loopback one is called with no `Authorization`.
 ///
 /// # Examples
 /// ```
 /// use norte_ai::AiProvider as _;
 /// use norte_ai::openai_compat::OpenAiCompatProvider;
+/// use norte_connect::Secret;
 ///
-/// let p = OpenAiCompatProvider::new(
+/// let local = OpenAiCompatProvider::new(
 ///     "http://localhost:8080".to_string(),
-///     "gpt-4o-mini".to_string(),
+///     "qwen".to_string(),
 ///     None,
 /// );
-/// assert_eq!(p.id(), "openai-compat");
-/// assert!(!p.is_local());
+/// assert_eq!(local.id(), "openai-compat");
+/// assert!(local.is_local());
+/// let gateway = OpenAiCompatProvider::new(
+///     "http://localhost:4000".to_string(),
+///     "gpt-4o".to_string(),
+///     Some(Secret::new("sk-litellm".to_string())),
+/// );
+/// assert!(!gateway.is_local());
 /// ```
 #[derive(Debug, Clone)]
 pub struct OpenAiCompatProvider {
     base_url: String,
     model: String,
-    // The derived Debug is safe: `Secret` redacts its content (rule 10).
-    secret: Option<Secret>,
+    credential: Credential,
+    /// `openai-compat`, or `vertex` when the bearer comes from `gcloud`.
+    id: &'static str,
     client: reqwest::Client,
 }
+
+/// Where the bearer comes from. The derived Debug is safe: `Secret`
+/// redacts its content (rule 10).
+#[derive(Debug, Clone)]
+enum Credential {
+    /// An API key the core injected (`None`: there is none).
+    Key(Option<Secret>),
+    /// A Google access token from `gcloud auth print-access-token` (Vertex
+    /// AI): it expires in an hour, so it is minted on demand and reused
+    /// while fresh — there is no key to store.
+    Gcloud {
+        program: std::path::PathBuf,
+        cache: std::sync::Arc<std::sync::Mutex<Option<(Secret, std::time::Instant)>>>,
+    },
+}
+
+/// How long a minted access token is reused. Short on purpose: `gcloud`
+/// prints ITS cached token, which may have minutes left, and an account
+/// switch or a revoke must not be ignored for long. Asking `gcloud` again is
+/// cheap — it answers from its own cache.
+const TOKEN_REUSE: std::time::Duration = std::time::Duration::from_mins(5);
+/// `gcloud` answers in well under a second when logged in; one asking for
+/// a browser login never answers, and a Test must not wait on it.
+const GCLOUD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 impl OpenAiCompatProvider {
     /// Builds the provider. `base_url` is MANDATORY (there is no reasonable
     /// default: `https://api.openai.com`, `http://localhost:8080`…); the
     /// secret arrives INJECTED by the core.
     #[must_use]
-    pub fn new(mut base_url: String, model: String, secret: Option<Secret>) -> Self {
+    pub fn new(base_url: String, model: String, secret: Option<Secret>) -> Self {
+        Self::with(base_url, model, Credential::Key(secret), "openai-compat")
+    }
+
+    /// Vertex AI's OpenAI-compatible endpoint
+    /// (`…/v1/projects/<p>/locations/<l>/endpoints/openapi`), authenticated
+    /// with the access token `gcloud auth print-access-token` prints:
+    /// `NORTE_GCLOUD` names the program, `gcloud` on the PATH otherwise.
+    #[must_use]
+    pub fn vertex(base_url: String, model: String) -> Self {
+        let program = std::env::var_os("NORTE_GCLOUD")
+            .filter(|p| !p.is_empty())
+            .map_or_else(
+                || std::path::PathBuf::from("gcloud"),
+                std::path::PathBuf::from,
+            );
+        Self::vertex_with_gcloud(base_url, model, program)
+    }
+
+    /// [`Self::vertex`] with the `gcloud` program given.
+    #[must_use]
+    pub fn vertex_with_gcloud(
+        base_url: String,
+        model: String,
+        program: std::path::PathBuf,
+    ) -> Self {
+        let credential = Credential::Gcloud {
+            program,
+            cache: std::sync::Arc::default(),
+        };
+        Self::with(base_url, model, credential, "vertex")
+    }
+
+    fn with(mut base_url: String, model: String, credential: Credential, id: &'static str) -> Self {
         // Normalized IN PLACE (consuming the received String).
         while base_url.ends_with('/') {
             base_url.pop();
@@ -52,26 +120,77 @@ impl OpenAiCompatProvider {
         Self {
             base_url,
             model,
-            secret,
+            credential,
+            id,
             client: crate::http::client(),
         }
     }
 
-    /// The api key, or [`AiError::Auth`] if there is none (fail-closed: with
-    /// no credential nothing gets sent).
-    fn secret(&self) -> Result<&Secret, AiError> {
-        self.secret.as_ref().ok_or(AiError::Auth)
+    /// The API root the endpoints hang from: the base itself when it already
+    /// names a version (`/v1`, `/v1beta/openai`, `/api/v1`), otherwise the
+    /// base plus `/v1` — what every saved `openai-compat` base expects.
+    pub(crate) fn api_root(&self) -> String {
+        let versioned = reqwest::Url::parse(&self.base_url).is_ok_and(|u| {
+            u.path_segments().into_iter().flatten().any(|s| {
+                s.strip_prefix('v')
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+            })
+        });
+        if versioned {
+            self.base_url.clone()
+        } else {
+            format!("{}/v1", self.base_url)
+        }
+    }
+
+    /// `req` with its bearer: the key, a fresh `gcloud` token, or — only
+    /// for a server on THIS machine — none at all. Otherwise
+    /// [`AiError::Auth`] (fail-closed: with no credential nothing leaves).
+    async fn authed(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<reqwest::RequestBuilder, AiError> {
+        match self.bearer().await {
+            Ok(secret) => Ok(req.bearer_auth(secret.expose())),
+            Err(AiError::Auth)
+                if matches!(self.credential, Credential::Key(None))
+                    && is_loopback(&self.base_url) =>
+            {
+                Ok(req)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The bearer, or [`AiError::Auth`] if there is none.
+    async fn bearer(&self) -> Result<Secret, AiError> {
+        match &self.credential {
+            Credential::Key(key) => key.clone().ok_or(AiError::Auth),
+            Credential::Gcloud { program, cache } => {
+                if let Some((token, at)) = cache.lock().ok().and_then(|c| c.clone())
+                    && at.elapsed() < TOKEN_REUSE
+                {
+                    return Ok(token);
+                }
+                let token = mint_token(program).await?;
+                if let Ok(mut c) = cache.lock() {
+                    *c = Some((token.clone(), std::time::Instant::now()));
+                }
+                Ok(token)
+            }
+        }
     }
 
     /// A chat request. Separate from `chat` so it can be repeated without
     /// the contract when the server rejects it.
     async fn send(&self, req: &ChatRequest) -> Result<reqwest::Response, AiError> {
-        let secret = self.secret()?;
         let body = self.build_body(req)?;
-        let resp = self
+        let post = self
             .client
-            .post(format!("{}/v1/chat/completions", self.base_url))
-            .bearer_auth(secret.expose())
+            .post(format!("{}/chat/completions", self.api_root()));
+        let resp = self
+            .authed(post)
+            .await?
             .json(&body)
             .send()
             .await
@@ -138,6 +257,86 @@ fn is_official(base_url: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// A server on THIS machine: `localhost` or a loopback address. Only there
+/// may a request go out without a key — nothing leaves the machine.
+fn is_loopback(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url).ok().is_some_and(|u| {
+        u.host_str().is_some_and(|h| {
+            h.eq_ignore_ascii_case("localhost")
+                || h.trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        })
+    })
+}
+
+/// Whether `base` is Vertex AI's own host over TLS —
+/// `https://aiplatform.googleapis.com` or a regional
+/// `https://<region>-aiplatform.googleapis.com`, with no user info. The only
+/// places a Vertex access token may go: it is the user's whole Google Cloud
+/// identity for an hour (ADR 0197).
+///
+/// ```
+/// use norte_ai::openai_compat::is_vertex_endpoint;
+/// assert!(is_vertex_endpoint("https://us-central1-aiplatform.googleapis.com/v1/x"));
+/// assert!(!is_vertex_endpoint("http://aiplatform.googleapis.com/v1/x"));
+/// assert!(!is_vertex_endpoint("https://evil.example/v1/x"));
+/// ```
+#[must_use]
+pub fn is_vertex_endpoint(base: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(base) else {
+        return false;
+    };
+    let host = u.host_str().unwrap_or_default().to_ascii_lowercase();
+    let region_ok = |r: &str| {
+        !r.is_empty()
+            && r.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    u.scheme() == "https"
+        && u.username().is_empty()
+        && u.password().is_none()
+        && (host == "aiplatform.googleapis.com"
+            || host
+                .strip_suffix("-aiplatform.googleapis.com")
+                .is_some_and(region_ok))
+}
+
+/// Google's endpoints (Gemini on AI Studio, Vertex AI): every current
+/// Gemini model reads PDFs and images.
+fn is_google_gemini(base_url: &str, model: &str) -> bool {
+    let google = reqwest::Url::parse(base_url).ok().is_some_and(|u| {
+        u.host_str().is_some_and(|h| {
+            let h = h.to_ascii_lowercase();
+            h == "generativelanguage.googleapis.com" || h.ends_with("aiplatform.googleapis.com")
+        })
+    });
+    google && model.contains("gemini")
+}
+
+/// `gcloud auth print-access-token`: no shell, no stdin, bounded. Any
+/// failure — not installed, not logged in, a login prompt — is `Auth`.
+async fn mint_token(program: &std::path::Path) -> Result<Secret, AiError> {
+    let run = tokio::process::Command::new(program)
+        .args(["auth", "print-access-token"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = match tokio::time::timeout(GCLOUD_TIMEOUT, run).await {
+        Ok(Ok(out)) if out.status.success() => out,
+        _ => return Err(AiError::Auth),
+    };
+    // The raw stdout is wiped on drop; only the `Secret` keeps a copy.
+    let raw = zeroize::Zeroizing::new(out.stdout);
+    let token = std::str::from_utf8(&raw).map_err(|_| AiError::Auth)?.trim();
+    if token.is_empty() {
+        return Err(AiError::Auth);
+    }
+    Ok(Secret::new(token.to_owned()))
+}
+
 /// The `OpenAI` families that take PDFs and images: GPT-4o, 4.1, 5 and the
 /// o-series. GPT-3.5 and the first GPT-4 take neither.
 fn reads_files(model: &str) -> bool {
@@ -190,12 +389,14 @@ struct EmbeddingItem {
 #[async_trait]
 impl AiProvider for OpenAiCompatProvider {
     fn id(&self) -> &'static str {
-        "openai-compat"
+        self.id
     }
 
     fn capabilities(&self) -> AiCaps {
         let caps = AiCaps::STREAMING | AiCaps::EMBEDDINGS | AiCaps::JSON_OUTPUT;
-        if is_official(&self.base_url) && reads_files(&self.model) {
+        if (is_official(&self.base_url) && reads_files(&self.model))
+            || is_google_gemini(&self.base_url, &self.model)
+        {
             caps | AiCaps::DOCUMENTS | AiCaps::VISION
         } else {
             caps
@@ -203,7 +404,10 @@ impl AiProvider for OpenAiCompatProvider {
     }
 
     fn is_local(&self) -> bool {
-        false
+        // A KEYLESS server on loopback (LM Studio, llama.cpp): nothing leaves
+        // the machine. One that asks for a key is usually a gateway that
+        // forwards to the cloud, so it is not local (ADR 0197).
+        matches!(self.credential, Credential::Key(None)) && is_loopback(&self.base_url)
     }
 
     #[tracing::instrument(level = "debug", skip_all, fields(provider = "openai-compat"))]
@@ -238,12 +442,11 @@ impl AiProvider for OpenAiCompatProvider {
 
     #[tracing::instrument(level = "debug", skip_all, fields(provider = "openai-compat"))]
     async fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, AiError> {
-        let secret = self.secret()?;
         let body = json!({ "model": self.model, "input": inputs });
+        let post = self.client.post(format!("{}/embeddings", self.api_root()));
         let resp = self
-            .client
-            .post(format!("{}/v1/embeddings", self.base_url))
-            .bearer_auth(secret.expose())
+            .authed(post)
+            .await?
             .json(&body)
             .send()
             .await
@@ -257,11 +460,8 @@ impl AiProvider for OpenAiCompatProvider {
 
     /// `GET /v1/models`: what this key can use (Settings → AI → Test).
     async fn list_models(&self) -> Result<Vec<ModelInfo>, AiError> {
-        let secret = self.secret()?;
-        let req = self
-            .client
-            .get(format!("{}/v1/models", self.base_url))
-            .bearer_auth(secret.expose());
+        let get = self.client.get(format!("{}/models", self.api_root()));
+        let req = self.authed(get).await?;
         http::model_ids(req, "data", "id").await
     }
 }
@@ -431,10 +631,11 @@ mod tests {
         assert!(matches!(err, AiError::Auth), "{err:?}");
     }
 
-    /// With no secret, nothing gets sent: immediate `Auth` in chat AND embed.
+    /// With no secret, nothing gets sent to a REMOTE server: immediate
+    /// `Auth` in chat AND embed (a local one is the exception, above).
     #[tokio::test]
     async fn no_secret_is_auth() {
-        let p = provider("http://127.0.0.1:9", None);
+        let p = provider("https://api.example.com", None);
         let err = chat_err(&p, ChatRequest::new(vec![ChatMessage::user("x")])).await;
         assert!(matches!(err, AiError::Auth), "{err:?}");
         let err = p.embed(&["x".to_string()]).await.unwrap_err();
@@ -515,6 +716,138 @@ mod tests {
     async fn list_models_maps_401_to_auth() {
         let srv = serve_once(response(401, "Unauthorized", &[], "{}")).await;
         let p = provider(&srv.base_url, Some("bad"));
+        assert!(matches!(p.list_models().await.unwrap_err(), AiError::Auth));
+    }
+
+    /// A base that already names its API version (Gemini's
+    /// `/v1beta/openai`, `OpenRouter`'s `/api/v1`) is the API root; one
+    /// without (`https://api.openai.com`, as saved until now) gets `/v1`.
+    #[test]
+    fn the_api_root_appends_v1_only_without_a_version() {
+        let root = |b: &str| provider(b, None).api_root();
+        assert_eq!(root("https://api.openai.com"), "https://api.openai.com/v1");
+        assert_eq!(
+            root("https://generativelanguage.googleapis.com/v1beta/openai/"),
+            "https://generativelanguage.googleapis.com/v1beta/openai"
+        );
+        assert_eq!(
+            root("https://openrouter.ai/api/v1"),
+            "https://openrouter.ai/api/v1"
+        );
+        assert_eq!(
+            root("https://api.groq.com/openai/v1"),
+            "https://api.groq.com/openai/v1"
+        );
+        // A word that merely starts with `v` is not a version.
+        assert_eq!(root("http://host/vault"), "http://host/vault/v1");
+    }
+
+    #[tokio::test]
+    async fn a_versioned_base_is_called_as_is() {
+        let srv = serve_once(response(200, "OK", &[], r#"{"data":[]}"#)).await;
+        let p = provider(&format!("{}/v1beta/openai", srv.base_url), Some("k"));
+        p.list_models().await.unwrap();
+        let raw = srv.request().await;
+        assert!(raw.starts_with("GET /v1beta/openai/models"), "{raw}");
+    }
+
+    /// Vertex AI: no stored key — the bearer is a Google access token from
+    /// `gcloud auth print-access-token`, fetched once and reused.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn vertex_sends_the_gcloud_token_and_caches_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("gcloud");
+        let count = dir.path().join("calls");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\necho x >> '{}'\n[ \"$1 $2\" = 'auth print-access-token' ] && echo ya29.fake-token\n",
+                count.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let srv = serve_seq(vec![
+            response(200, "OK", &[], r#"{"data":[]}"#),
+            response(200, "OK", &[], r#"{"data":[]}"#),
+        ])
+        .await;
+        let p = OpenAiCompatProvider::vertex_with_gcloud(
+            format!(
+                "{}/v1/projects/p/locations/global/endpoints/openapi",
+                srv.base_url
+            ),
+            "google/gemini-2.5-flash".to_string(),
+            fake,
+        );
+        assert_eq!(p.id(), "vertex");
+        p.list_models().await.unwrap();
+        p.list_models().await.unwrap();
+        let raw = srv.requests().await.remove(0);
+        assert!(
+            raw.starts_with("GET /v1/projects/p/locations/global/endpoints/openapi/models"),
+            "{raw}"
+        );
+        assert!(
+            raw.to_ascii_lowercase()
+                .contains("authorization: bearer ya29.fake-token"),
+            "{raw}"
+        );
+        let calls = std::fs::read_to_string(&count).unwrap();
+        assert_eq!(
+            calls.lines().count(),
+            1,
+            "the token is reused, not re-minted"
+        );
+    }
+
+    /// A server on this machine (LM Studio, llama.cpp, vLLM) needs no key:
+    /// without one it is called with no `Authorization` at all. A remote
+    /// one without a key is still refused before anything is sent.
+    #[tokio::test]
+    async fn a_local_server_is_called_without_a_key() {
+        let srv = serve_once(response(200, "OK", &[], r#"{"data":[{"id":"qwen"}]}"#)).await;
+        let p = provider(&format!("{}/v1", srv.base_url), None);
+        let ids: Vec<String> = p
+            .list_models()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["qwen"]);
+        let raw = srv.request().await;
+        assert!(!raw.to_ascii_lowercase().contains("authorization"), "{raw}");
+        let remote = provider("https://api.example.com/v1", None);
+        assert!(matches!(
+            remote.list_models().await.unwrap_err(),
+            AiError::Auth
+        ));
+    }
+
+    /// A server on loopback is local — `local_only` lets it through, as it
+    /// should: nothing leaves the machine. Anything else is not.
+    #[test]
+    fn only_a_loopback_server_is_local() {
+        assert!(provider("http://127.0.0.1:1234/v1", None).is_local());
+        assert!(provider("http://localhost:8080", None).is_local());
+        assert!(provider("http://[::1]:8000", None).is_local());
+        assert!(!provider("https://api.openai.com", None).is_local());
+        assert!(!provider("http://192.168.1.10:8000", None).is_local());
+        // A loopback server that wants a key is usually a cloud gateway.
+        assert!(!provider("http://127.0.0.1:4000", Some("sk-gw")).is_local());
+    }
+
+    /// No `gcloud`, or not logged in: `auth`, with nothing sent.
+    #[tokio::test]
+    async fn vertex_without_gcloud_is_auth() {
+        let p = OpenAiCompatProvider::vertex_with_gcloud(
+            "http://127.0.0.1:9/v1/projects/p/locations/global/endpoints/openapi".to_string(),
+            "m".to_string(),
+            std::path::PathBuf::from("/nonexistent/gcloud"),
+        );
         assert!(matches!(p.list_models().await.unwrap_err(), AiError::Auth));
     }
 }

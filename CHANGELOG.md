@@ -9,6 +9,13 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **More AI providers in Settings → AI**: Google Gemini, Google Vertex AI,
+  OpenRouter, Mistral, Groq, DeepSeek, xAI and LM Studio, each a preset
+  with its address filled in. Vertex AI needs no key: norte asks `gcloud`
+  for an access token and renews it (log in with `gcloud auth login`).
+  A server on this machine (LM Studio, llama.cpp, vLLM) needs no key either
+  and counts as local for "local models only"; such providers now read
+  "needs no key" instead of "no key".
 - **Drag files out of the window** (ADR 0196): press a file and drag it to
   a browser's upload, a mail or a desktop folder. Marked files go together
   when you grab one of them; the receiving program gets a copy. Only files
@@ -46,6 +53,10 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **A busy machine no longer fails to open `secrets.age`.** Decrypting
+  calibrated its work limit to the CPU's load at that moment, so under a
+  heavy build it could refuse the file norte itself wrote ("wrong
+  passphrase"). The limit is now fixed.
 - **Sorting by date or size works.** The local listing is fast because it
   does not read each entry's metadata, so folders never had a date and a
   file not yet seen had neither date nor size: "by date" came out by name.

@@ -368,13 +368,47 @@ pub enum Preset {
     OpenAi,
     /// A local Ollama.
     Ollama,
+    /// Google's Gemini through AI Studio's OpenAI-compatible endpoint.
+    Gemini,
+    /// Google Cloud's Vertex AI: no key, a `gcloud` access token.
+    Vertex,
+    /// `OpenRouter`: many vendors' models behind one key.
+    OpenRouter,
+    /// Mistral AI.
+    Mistral,
+    /// Groq.
+    Groq,
+    /// `DeepSeek`.
+    DeepSeek,
+    /// xAI (Grok).
+    Xai,
+    /// LM Studio's local server.
+    LmStudio,
     /// Any `openai-compat` server: the URL is required.
     Other,
 }
 
+/// Vertex AI's endpoint, project and region in the path; `PROJECT-ID` is
+/// what the reader replaces (the `global` region serves every Gemini).
+const VERTEX_ENDPOINT: &str =
+    "https://aiplatform.googleapis.com/v1/projects/PROJECT-ID/locations/global/endpoints/openapi";
+
 impl Preset {
     /// All of them, in the order the dialog cycles.
-    pub const ALL: [Self; 4] = [Self::Anthropic, Self::OpenAi, Self::Ollama, Self::Other];
+    pub const ALL: [Self; 12] = [
+        Self::Anthropic,
+        Self::OpenAi,
+        Self::Gemini,
+        Self::Vertex,
+        Self::OpenRouter,
+        Self::Mistral,
+        Self::Groq,
+        Self::DeepSeek,
+        Self::Xai,
+        Self::Ollama,
+        Self::LmStudio,
+        Self::Other,
+    ];
 
     /// Fluent id of its label.
     #[must_use]
@@ -383,6 +417,14 @@ impl Preset {
             Self::Anthropic => "ai-dialog-preset-anthropic",
             Self::OpenAi => "ai-dialog-preset-openai",
             Self::Ollama => "ai-dialog-preset-ollama",
+            Self::Gemini => "ai-dialog-preset-gemini",
+            Self::Vertex => "ai-dialog-preset-vertex",
+            Self::OpenRouter => "ai-dialog-preset-openrouter",
+            Self::Mistral => "ai-dialog-preset-mistral",
+            Self::Groq => "ai-dialog-preset-groq",
+            Self::DeepSeek => "ai-dialog-preset-deepseek",
+            Self::Xai => "ai-dialog-preset-xai",
+            Self::LmStudio => "ai-dialog-preset-lmstudio",
             Self::Other => "ai-dialog-preset-other",
         }
     }
@@ -390,8 +432,48 @@ impl Preset {
     fn kind(self) -> &'static str {
         match self {
             Self::Anthropic => "anthropic",
-            Self::OpenAi | Self::Other => "openai-compat",
             Self::Ollama => "ollama",
+            Self::Vertex => "vertex",
+            _ => "openai-compat",
+        }
+    }
+
+    /// The name and the base URL a new provider of this preset starts with.
+    fn defaults(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Anthropic => ("anthropic", ""),
+            Self::OpenAi => ("openai", "https://api.openai.com"),
+            Self::Ollama => ("local", "http://127.0.0.1:11434"),
+            Self::Gemini => (
+                "gemini",
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+            ),
+            Self::Vertex => ("vertex", VERTEX_ENDPOINT),
+            Self::OpenRouter => ("openrouter", "https://openrouter.ai/api/v1"),
+            Self::Mistral => ("mistral", "https://api.mistral.ai/v1"),
+            Self::Groq => ("groq", "https://api.groq.com/openai/v1"),
+            Self::DeepSeek => ("deepseek", "https://api.deepseek.com/v1"),
+            Self::Xai => ("xai", "https://api.x.ai/v1"),
+            Self::LmStudio => ("lmstudio", "http://127.0.0.1:1234/v1"),
+            Self::Other => ("", ""),
+        }
+    }
+
+    /// The preset a saved provider came from: by kind, then by its base URL
+    /// among the hosted `openai-compat` ones.
+    fn of(kind: &str, base_url: Option<&str>) -> Self {
+        match kind {
+            "anthropic" => Self::Anthropic,
+            "ollama" => Self::Ollama,
+            "vertex" => Self::Vertex,
+            _ => {
+                let base = base_url.unwrap_or_default().trim_end_matches('/');
+                Self::ALL
+                    .into_iter()
+                    .filter(|p| p.kind() == "openai-compat" && *p != Self::Other)
+                    .find(|p| p.defaults().1 == base)
+                    .unwrap_or(Self::Other)
+            }
         }
     }
 }
@@ -405,6 +487,8 @@ pub enum DialogError {
     NameTaken,
     /// `openai-compat` with no URL.
     NeedsBaseUrl,
+    /// Vertex AI's endpoint still says `PROJECT-ID`.
+    NeedsProject,
     /// No model.
     NeedsModel,
 }
@@ -417,6 +501,7 @@ impl DialogError {
             Self::BadName => "ai-dialog-error-bad-name",
             Self::NameTaken => "ai-dialog-error-name-taken",
             Self::NeedsBaseUrl => "ai-dialog-error-needs-base-url",
+            Self::NeedsProject => "ai-dialog-error-needs-project",
             Self::NeedsModel => "ai-dialog-error-needs-model",
         }
     }
@@ -517,12 +602,7 @@ impl ProviderDialog {
     /// A new provider from `preset`'s defaults.
     #[must_use]
     pub fn new(preset: Preset) -> Self {
-        let (name, base_url) = match preset {
-            Preset::Anthropic => ("anthropic", ""),
-            Preset::OpenAi => ("openai", "https://api.openai.com"),
-            Preset::Ollama => ("local", "http://127.0.0.1:11434"),
-            Preset::Other => ("", ""),
-        };
+        let (name, base_url) = preset.defaults();
         Self {
             preset,
             editing: None,
@@ -543,12 +623,7 @@ impl ProviderDialog {
     /// them alone unless they are cycled ([`Self::save_plan`]).
     #[must_use]
     pub fn edit(p: &AiProviderStatus) -> Self {
-        let preset = match p.kind.as_str() {
-            "anthropic" => Preset::Anthropic,
-            "ollama" => Preset::Ollama,
-            _ if p.base_url.as_deref() == Some("https://api.openai.com") => Preset::OpenAi,
-            _ => Preset::Other,
-        };
+        let preset = Preset::of(&p.kind, p.base_url.as_deref());
         Self {
             preset,
             editing: Some(p.name.clone()),
@@ -629,8 +704,13 @@ impl ProviderDialog {
         if self.editing.is_none() && existing.iter().any(|n| n == name) {
             return Err(DialogError::NameTaken);
         }
-        if self.kind == "openai-compat" && self.base_url.trim().is_empty() {
+        if matches!(self.kind.as_str(), "openai-compat" | "vertex")
+            && self.base_url.trim().is_empty()
+        {
             return Err(DialogError::NeedsBaseUrl);
+        }
+        if self.kind == "vertex" && self.base_url.contains("PROJECT-ID") {
+            return Err(DialogError::NeedsProject);
         }
         if self.model.trim().is_empty() {
             return Err(DialogError::NeedsModel);
@@ -777,6 +857,20 @@ pub fn test_reason_key(r: AiTestReason) -> &'static str {
     }
 }
 
+/// What a provider row says about its key, and whether that is fine: a kind
+/// that takes none (Ollama, Vertex AI through `gcloud`, a server on this
+/// machine) "needs none" instead of reading as missing.
+#[must_use]
+pub fn provider_key_label(p: &AiProviderStatus) -> (&'static str, bool) {
+    use norte_proto::methods::AiKeyOrigin as K;
+    let keyless =
+        matches!(p.kind.as_str(), "ollama" | "vertex") || (p.kind == "openai-compat" && p.is_local);
+    match p.key {
+        K::Missing if keyless => ("ai-key-origin-not-needed", true),
+        k => (key_origin_key(k), !matches!(k, K::Missing | K::Unreadable)),
+    }
+}
+
 /// Fluent id of where a key lives. Exhaustive, like [`test_reason_key`].
 #[must_use]
 pub fn key_origin_key(o: norte_proto::methods::AiKeyOrigin) -> &'static str {
@@ -915,6 +1009,97 @@ mod tests {
             key: "base_url",
             value: "https://api.openai.com".into(),
         }));
+    }
+
+    /// The hosted services are presets over `openai-compat` with their API
+    /// root, Vertex AI is its own kind; each one is recognised again when a
+    /// saved provider is edited.
+    #[test]
+    fn the_hosted_presets_write_their_kind_and_root_and_come_back() {
+        for (preset, kind, base) in [
+            (
+                Preset::OpenRouter,
+                "openai-compat",
+                "https://openrouter.ai/api/v1",
+            ),
+            (
+                Preset::Gemini,
+                "openai-compat",
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+            ),
+            (
+                Preset::Mistral,
+                "openai-compat",
+                "https://api.mistral.ai/v1",
+            ),
+            (
+                Preset::Groq,
+                "openai-compat",
+                "https://api.groq.com/openai/v1",
+            ),
+            (
+                Preset::DeepSeek,
+                "openai-compat",
+                "https://api.deepseek.com/v1",
+            ),
+            (Preset::Xai, "openai-compat", "https://api.x.ai/v1"),
+            (
+                Preset::LmStudio,
+                "openai-compat",
+                "http://127.0.0.1:1234/v1",
+            ),
+        ] {
+            let d = ready(preset);
+            assert_eq!(
+                (d.kind.as_str(), d.base_url.as_str()),
+                (kind, base),
+                "{preset:?}"
+            );
+            let mut saved = provider("p");
+            saved.kind = kind.into();
+            saved.base_url = Some(base.into());
+            assert_eq!(ProviderDialog::edit(&saved).preset, preset, "{preset:?}");
+        }
+    }
+
+    /// Vertex AI: the project travels in the endpoint, so the placeholder
+    /// must be replaced before saving; no key is asked for.
+    #[test]
+    fn vertex_needs_its_project_in_the_endpoint() {
+        let section = AiSection::from_status(&status(&[]));
+        let mut d = ready(Preset::Vertex);
+        assert_eq!(d.kind, "vertex");
+        assert!(d.base_url.contains("PROJECT-ID"), "{}", d.base_url);
+        assert_eq!(d.validate(&[]), Err(DialogError::NeedsProject));
+        d.base_url = d.base_url.replace("PROJECT-ID", "my-proj");
+        let plan = d.save_plan(&section).expect("saves");
+        assert_eq!(plan.secret, None);
+        let mut saved = provider("vertex");
+        saved.kind = "vertex".into();
+        assert_eq!(ProviderDialog::edit(&saved).preset, Preset::Vertex);
+    }
+
+    /// A provider that takes no key — Ollama, Vertex AI (gcloud) or a
+    /// server on this machine — does not read "no key" as if something were
+    /// missing; a cloud one with none still does.
+    #[test]
+    fn a_keyless_kind_says_it_needs_none() {
+        let mut p = provider("x");
+        p.key = AiKeyOrigin::Missing;
+        assert_eq!(provider_key_label(&p), ("ai-key-origin-missing", false));
+        for kind in ["ollama", "vertex"] {
+            p.kind = kind.into();
+            assert_eq!(
+                provider_key_label(&p),
+                ("ai-key-origin-not-needed", true),
+                "{kind}"
+            );
+        }
+        p.kind = "openai-compat".into();
+        p.is_local = true;
+        assert_eq!(provider_key_label(&p), ("ai-key-origin-not-needed", true));
+        p.key = AiKeyOrigin::Keyring;
+        assert_eq!(provider_key_label(&p), ("ai-key-origin-keyring", true));
     }
 
     #[test]

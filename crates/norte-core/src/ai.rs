@@ -242,6 +242,25 @@ pub fn build_provider(
                 secret,
             ))
         }
+        // Vertex AI's OpenAI-compatible endpoint: no stored key, the bearer
+        // is the access token `gcloud` prints (the secret is ignored).
+        "vertex" => {
+            let base = cfg
+                .base_url
+                .clone()
+                .ok_or_else(|| "vertex requires base_url".to_owned())?;
+            // The bearer is the user's Google identity: Google's Vertex host
+            // over TLS, nothing else (ADR 0197).
+            if !norte_ai::openai_compat::is_vertex_endpoint(&base) {
+                return Err(
+                    "vertex only talks to https://[region-]aiplatform.googleapis.com".to_owned(),
+                );
+            }
+            Arc::new(norte_ai::openai_compat::OpenAiCompatProvider::vertex(
+                base,
+                cfg.model.clone(),
+            ))
+        }
         other => return Err(format!("unknown AI provider type: {other}")),
     };
     Ok(norte_ai::with_caps(p, cfg.caps))
@@ -958,6 +977,54 @@ mod tests {
         assert_eq!(cfg.document_provider_config().unwrap().name, "a");
         cfg.document_provider = Some("b".into());
         assert_eq!(cfg.document_provider_config().unwrap().name, "b");
+    }
+
+    /// Vertex AI builds with no key (its bearer comes from `gcloud`) and
+    /// still needs the endpoint, which carries project and region.
+    #[test]
+    fn vertex_builds_without_a_key_and_needs_its_endpoint() {
+        let mut cfg = AiProviderConfig {
+            name: "vx".into(),
+            kind: "vertex".into(),
+            model: "google/gemini-2.5-flash".into(),
+            base_url: Some(
+                "https://aiplatform.googleapis.com/v1/projects/p/locations/global/endpoints/openapi"
+                    .into(),
+            ),
+            caps: norte_ai::CapsOverride::default(),
+        };
+        let p = build_provider(&cfg, None).expect("builds");
+        assert_eq!(p.id(), "vertex");
+        assert!(!p.is_local());
+        assert!(p.capabilities().contains(norte_ai::AiCaps::DOCUMENTS));
+        let regional = "https://europe-west1-aiplatform.googleapis.com/v1/projects/p/locations/europe-west1/endpoints/openapi";
+        cfg.base_url = Some(regional.into());
+        assert!(build_provider(&cfg, None).is_ok(), "a regional endpoint");
+        cfg.base_url = None;
+        assert!(build_provider(&cfg, None).is_err());
+    }
+
+    /// The Google access token is the user's whole cloud identity for an
+    /// hour: it only ever goes to Google's Vertex host, over TLS — never to
+    /// a base URL someone typed or pasted.
+    #[test]
+    fn vertex_refuses_any_endpoint_but_googles_over_https() {
+        for base in [
+            "https://attacker.example/v1/projects/p/locations/global/endpoints/openapi",
+            "http://aiplatform.googleapis.com/v1/projects/p/locations/global/endpoints/openapi",
+            "https://aiplatform.googleapis.com.evil.example/v1/x",
+            "https://evilaiplatform.googleapis.com/v1/x",
+            "https://user@evil.example/aiplatform.googleapis.com/v1",
+        ] {
+            let cfg = AiProviderConfig {
+                name: "vx".into(),
+                kind: "vertex".into(),
+                model: "m".into(),
+                base_url: Some(base.into()),
+                caps: norte_ai::CapsOverride::default(),
+            };
+            assert!(build_provider(&cfg, None).is_err(), "{base}");
+        }
     }
 
     #[test]

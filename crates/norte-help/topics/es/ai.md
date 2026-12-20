@@ -60,9 +60,13 @@ glob, y *aquello del backoff de reintentos* no lo es. De eso va [[finding]].
 
 # Proveedores y claves
 
-Un proveedor es el modelo que hace el trabajo: uno en la nube (Anthropic,
-OpenAI o cualquier servicio compatible con OpenAI) con tu propia clave, o uno
-en esta máquina (Ollama) sin ninguna. Se añaden en Ajustes (F11) → **IA** — en
+Un proveedor es el modelo que hace el trabajo: uno en la nube con tu propia
+clave — Anthropic, OpenAI, Google Gemini, OpenRouter, Mistral, Groq,
+DeepSeek, xAI o cualquier servicio compatible con OpenAI — o uno en esta
+máquina sin ninguna (Ollama, LM Studio, cualquier servidor local). **Google
+Vertex AI** tampoco lleva clave: norte se la pide a `gcloud auth
+print-access-token`, así que entra antes con `gcloud auth login` y pon tu
+proyecto en la dirección en lugar de `PROJECT-ID`. Se añaden en Ajustes (F11) → **IA** — en
 la terminal, `ctrl+a` desde Ajustes abre esa sección. Puedes tener varios.
 
 El diálogo del proveedor pide un nombre, una dirección, un modelo y la clave.

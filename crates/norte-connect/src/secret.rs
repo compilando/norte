@@ -19,6 +19,9 @@ const KEYRING_SERVICE: &str = "norte";
 const SECRETS_FILE: &str = "secrets.age";
 /// Optional file with the `secrets.age` passphrase (must be 0600).
 const SECRETS_KEY_FILE: &str = "secrets.key";
+/// The highest scrypt work factor `secrets.age` is decrypted with (see
+/// `age_decrypt`): fixed, so a busy machine still opens its own file.
+const AGE_MAX_WORK_FACTOR: u8 = 21;
 
 /// A secret (password/passphrase) that is wiped from memory when dropped and
 /// NEVER printed. Its content only comes out through [`Secret::expose`].
@@ -578,8 +581,16 @@ fn age_decrypt(dir: &Path, ciphertext: &[u8]) -> Result<SecretMap, ConnectError>
         age_passphrase(dir).ok_or(ConnectError::SecretStore("no passphrase for secrets.age"))?;
     let decryptor = age::Decryptor::new(ciphertext)
         .map_err(|_| ConnectError::SecretStore("secrets.age unreadable"))?;
-    let identity =
+    let mut identity =
         age::scrypt::Identity::new(age::secrecy::SecretString::from(passphrase.to_string()));
+    // `Identity::new` caps the work factor at what THIS machine computes in
+    // ~1 s right now, plus 4. The file was encrypted with the same kind of
+    // calibration, made at another moment: under heavy load (a build, a
+    // test suite) the cap dropped below the file's own factor and our own
+    // secrets.age read as "wrong passphrase". A fixed cap that does not
+    // move with the load; 2^21 is ~2 GiB of scrypt at most, for a file this
+    // process itself wrote.
+    identity.set_max_work_factor(AGE_MAX_WORK_FACTOR);
     let mut reader = decryptor
         .decrypt(std::iter::once(&identity as &dyn age::Identity))
         .map_err(|_| ConnectError::SecretStore("wrong passphrase"))?;
