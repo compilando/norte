@@ -151,11 +151,7 @@ async fn no_assistant_shows_how_to_turn_it_on() {
     let snap = ask(&h, &mut sub, "hola").await;
     let a = assistant_of(&snap).expect("open");
     assert_eq!(a.turns[1].kind, "failed");
-    assert!(
-        a.turns[1].text.contains("enabled = true"),
-        "{}",
-        a.turns[1].text
-    );
+    assert!(a.turns[1].text.contains("F11"), "{}", a.turns[1].text);
 }
 
 /// Model text arrives masked: no control or bidi character reaches the DOM.
@@ -194,7 +190,7 @@ async fn line_breaks_survive_the_mask() {
     let snap = ask(&h, &mut sub, "hola").await;
     let help = &assistant_of(&snap).expect("open").turns[1].text;
     assert!(!help.contains('\u{FFFD}'), "{help:?}");
-    assert!(help.contains("\n[ai]\n"), "{help:?}");
+    assert_eq!(help.lines().count(), 2, "{help:?}");
 }
 
 /// `assistant_cancel` stops waiting: the panel says "cancelled" at once,

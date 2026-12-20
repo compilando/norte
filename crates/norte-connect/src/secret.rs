@@ -917,8 +917,7 @@ const ANCHOR_KEY_ACCOUNT: &str = "journal-anchor";
 pub fn journal_anchor_key() -> Result<[u8; 32], crate::ConnectError> {
     use crate::ConnectError::SecretStore;
     // Env first (same order as connection secrets, ADR 0015 C): essential in
-    // headless/CI where the keyring has no backend (`linux-keyring` is an
-    // opt-in feature). 64 hex chars.
+    // headless/CI where no Secret Service answers. 64 hex chars.
     if let Ok(hexed) = std::env::var("NORTE_ANCHOR_KEY") {
         let hexed = zeroize::Zeroizing::new(hexed);
         return decode_anchor_key(&hexed)

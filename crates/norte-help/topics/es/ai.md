@@ -1,6 +1,6 @@
 +++
 id = "ai"
-title = "Renombrado con IA y búsqueda semántica"
+title = "IA: proveedores, renombrado, búsqueda"
 tags = ["doing"]
 see_also = ["finding", "agents", "settings"]
 commands = ["pane.ai-rename", "pane.organize", "pane.semantic-search"]
@@ -58,6 +58,27 @@ ordenados por afinidad, y elegir uno te lleva a donde vive.
 Complementa a la búsqueda de siempre, no la sustituye: `*.rs` es trabajo de un
 glob, y *aquello del backoff de reintentos* no lo es. De eso va [[finding]].
 
+# Proveedores y claves
+
+Un proveedor es el modelo que hace el trabajo: uno en la nube (Anthropic,
+OpenAI o cualquier servicio compatible con OpenAI) con tu propia clave, o uno
+en esta máquina (Ollama) sin ninguna. Se añaden en Ajustes (F11) → **IA** — en
+la terminal, `ctrl+a` desde Ajustes abre esa sección. Puedes tener varios.
+
+El diálogo del proveedor pide un nombre, una dirección, un modelo y la clave.
+**Probar** le pide al proveedor sus modelos: vuelve la lista y eliges uno, o
+dice por qué no — clave mala, inalcanzable, demasiado lento. Una prueba no
+envía nada de tus ficheros.
+
+La clave va al daemon, que la guarda en el llavero del sistema (en
+`secrets.age` donde no lo hay). Nunca se escribe en `norte.toml`, no se vuelve
+a mostrar — solo puntos — y la fila del proveedor dice dónde vive.
+
+Tres **papeles** deciden qué proveedor hace qué: el asistente, leer
+documentos y la búsqueda semántica. Cada proveedor dice además si lee PDF e
+imágenes; *lo que diga su tipo* acierta con los conocidos. *Respuesta más
+larga* pone tope a lo que puede producir cualquier petición.
+
 # Qué está encendido, y qué no sale nunca
 
 Tres ajustes, y no son la misma perilla:
@@ -73,7 +94,8 @@ que se declare local sin serlo se rechaza ahí. *Prefijos negados* compara
 segmentos de ruta y no prefijos de cadena — negar `~/.ssh` no niega de rebote
 `~/.sshfs`, y lo que cuelga de un subárbol negado queda negado también.
 
-Los tres viven en `norte.toml` bajo `[ai]`; de eso va [[settings]]. Un rechazo
+Los dos primeros son interruptores en Ajustes → IA; los prefijos negados se
+escriben en `norte.toml` bajo `[ai]`, de eso va [[settings]]. Un rechazo
 dice cuál de los tres paró la petición, porque «la IA falló» no es algo sobre
 lo que puedas actuar.
 
