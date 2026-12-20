@@ -167,6 +167,9 @@ pub struct Engine {
     /// `[ai]` config (opt-in/local-only/denied-paths). Default disabled → the
     /// gate rejects every AI operation.
     ai_config: RwLock<crate::ai::AiConfig>,
+    /// The standing "always" grants for file content (ADR 0200). In memory
+    /// until [`Self::set_ai_consent`] gives it the daemon's file.
+    ai_consent: Arc<std::sync::Mutex<crate::ai_consent::ConsentStore>>,
     /// Search index (M4, ADR 0034). `None` = no index (`index.*` →
     /// `Unsupported`, fail-closed like AI). Injected with
     /// [`Self::with_index`]; the daemon installs it.
@@ -376,6 +379,9 @@ impl Engine {
             ai_embed: RwLock::new(None),
             ai_source: RwLock::new(None),
             ai_config: RwLock::new(crate::ai::AiConfig::default()),
+            ai_consent: Arc::new(std::sync::Mutex::new(
+                crate::ai_consent::ConsentStore::in_memory(),
+            )),
             index: None,
             spool: RwLock::new(None),
             batch_reports: std::sync::Mutex::new(std::collections::VecDeque::new()),
@@ -1384,6 +1390,20 @@ impl Engine {
             .clone()
     }
 
+    /// The store the "always" answers go to and are read from (ADR 0200);
+    /// the daemon opens it in its state directory.
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub fn set_ai_consent(&self, store: crate::ai_consent::ConsentStore) {
+        *self.ai_consent.lock().expect("ai_consent lock is sound") = store;
+    }
+
+    /// See [`Self::set_ai_consent`].
+    pub(crate) fn ai_consent(&self) -> Arc<std::sync::Mutex<crate::ai_consent::ConsentStore>> {
+        Arc::clone(&self.ai_consent)
+    }
+
     /// Sets the `[ai]` config (opt-in/local-only/denied-paths). Without it
     /// the gate rejects every AI operation (default disabled).
     ///
@@ -1808,6 +1828,7 @@ impl Engine {
         (
             TaskHandle,
             tokio::sync::mpsc::Receiver<norte_proto::methods::AiRunEvents>,
+            crate::ai_read::AiRunAnswers,
         ),
         Error,
     > {
@@ -1822,6 +1843,17 @@ impl Engine {
             return Err(Error::Unsupported);
         }
         let (tx, rx) = tokio::sync::mpsc::channel(32);
+        // The name the reader configured: two entries of one kind are two
+        // providers to a consent (ADR 0200).
+        let name = config
+            .chat_provider_config()
+            .map_or_else(|| provider.id().to_owned(), |c| c.name.clone());
+        let (reading, answers) = crate::ai_read::Reading::new(limits, name, provider.is_local());
+        let parts = crate::ai_run::RunParts {
+            provider,
+            config,
+            consent: self.ai_consent(),
+        };
         let engine = Arc::clone(self);
         let handle = self.sched.submit(
             "ai",
@@ -1830,11 +1862,11 @@ impl Engine {
             actor,
             Box::new(move |ctx| {
                 Box::pin(async move {
-                    crate::ai_run::run(&engine, p, skills, limits, provider, config, tx, &ctx).await
+                    crate::ai_run::run(&engine, p, skills, limits, parts, reading, tx, &ctx).await
                 })
             }),
         );
-        Ok((handle, rx))
+        Ok((handle, rx, answers))
     }
 
     /// Live search under a subtree (spec §17.1a, M4): cancelable Task

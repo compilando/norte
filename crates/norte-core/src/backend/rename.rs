@@ -198,7 +198,8 @@ impl Backend {
                     return Err(Error::Internal { panic: false });
                 }
                 let limits = crate::ai_run::AiRunLimits::default();
-                let (handle, rx) =
+                // Answers are wired with `ai.answer` (Task 6 of plan 4a).
+                let (handle, rx, _answers) =
                     engine.ai_run_as(params, skills, limits, crate::journal::Actor::User)?;
                 Ok((TaskRef::from_handle(&handle), rx))
             }

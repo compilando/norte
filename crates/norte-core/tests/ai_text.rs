@@ -36,7 +36,7 @@ async fn put(mem: &MemProvider, wire: &str, body: &[u8]) {
 }
 
 /// A one-page PDF; `text` = None draws a line and writes nothing.
-fn pdf(text: Option<&str>) -> Vec<u8> {
+pub(crate) fn pdf(text: Option<&str>) -> Vec<u8> {
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
     let font_id = doc.add_object(dictionary! {

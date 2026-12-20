@@ -6176,7 +6176,7 @@ async fn handle_ai_run(
         )));
     }
     let limits = crate::ai_run::AiRunLimits::default();
-    let (handle, mut rx) = shared
+    let (handle, mut rx, _answers) = shared
         .engine
         .ai_run_as(p, skills, limits, actor.clone())
         .map_err(RpcError::from)?;

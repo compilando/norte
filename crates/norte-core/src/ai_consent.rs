@@ -47,11 +47,21 @@ struct File {
 /// The grants, as loaded from and written to one file.
 #[derive(Debug)]
 pub struct ConsentStore {
-    path: PathBuf,
+    /// `None`: kept in memory only (an engine with no state directory).
+    path: Option<PathBuf>,
     grants: Vec<Grant>,
 }
 
 impl ConsentStore {
+    /// No grants, and none written anywhere.
+    #[must_use]
+    pub fn in_memory() -> Self {
+        Self {
+            path: None,
+            grants: Vec::new(),
+        }
+    }
+
     /// The grants in `path`. A missing file is no grant; a broken one is
     /// no grant either, with a warning: forgetting a consent asks again,
     /// which is safe, and failing would leave the assistant unusable.
@@ -71,7 +81,10 @@ impl ConsentStore {
                 Vec::new()
             }
         };
-        Self { path, grants }
+        Self {
+            path: Some(path),
+            grants,
+        }
     }
 
     /// A grant for this skill version and provider covers `file`.
@@ -134,20 +147,23 @@ impl ConsentStore {
     /// half a file.
     fn save(&self) -> io::Result<()> {
         static SEQ: AtomicU64 = AtomicU64::new(0);
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
         let body = serde_json::to_vec_pretty(&File {
             grants: self.grants.clone(),
         })
         .map_err(io::Error::other)?;
-        if let Some(dir) = self.path.parent() {
+        if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension(format!(
+        let tmp = path.with_extension(format!(
             "json.{}.{}.tmp",
             std::process::id(),
             SEQ.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::write(&tmp, body)?;
-        std::fs::rename(&tmp, &self.path).inspect_err(|_| {
+        std::fs::rename(&tmp, path).inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
         })
     }

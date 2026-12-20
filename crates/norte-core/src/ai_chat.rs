@@ -111,6 +111,9 @@ pub enum ToolCall {
     Find(FindArgs),
     /// Follow a skill of the catalogue (`ai.run` only).
     Skill(String),
+    /// Read the content of the files a `find` with these arguments
+    /// selects (`ai.run` under a skill that sends content, ADR 0200).
+    Read(FindArgs),
 }
 
 /// What a `find` call asked.
@@ -318,12 +321,8 @@ pub fn parse_reply(raw: &str, here: &VPath) -> Result<Reply, ReplyError> {
         }),
         "tool" => {
             let path = || resolve(here, &raw.path).ok_or(ReplyError::UnknownTool);
-            Ok(Reply::Tool(match raw.tool.as_str() {
-                "list" => ToolCall::List(path()?),
-                "stat" => ToolCall::Stat(path()?),
-                "sizes" => ToolCall::Sizes(path()?),
-                "log" => ToolCall::Log(raw.n.clamp(1, 50)),
-                "find" => ToolCall::Find(FindArgs {
+            let find = || -> Result<FindArgs, ReplyError> {
+                Ok(FindArgs {
                     root: path()?,
                     name: raw.name.trim().to_owned(),
                     min_bytes: (raw.min_bytes > 0).then_some(raw.min_bytes),
@@ -335,7 +334,15 @@ pub fn parse_reply(raw: &str, here: &VPath) -> Result<Reply, ReplyError> {
                         "dir" => norte_proto::methods::AiFindKind::Dir,
                         _ => norte_proto::methods::AiFindKind::Any,
                     },
-                }),
+                })
+            };
+            Ok(Reply::Tool(match raw.tool.as_str() {
+                "list" => ToolCall::List(path()?),
+                "stat" => ToolCall::Stat(path()?),
+                "sizes" => ToolCall::Sizes(path()?),
+                "log" => ToolCall::Log(raw.n.clamp(1, 50)),
+                "find" => ToolCall::Find(find()?),
+                "read" => ToolCall::Read(find()?),
                 "skill" => ToolCall::Skill(raw.path.trim().to_owned()),
                 _ => return Err(ReplyError::UnknownTool),
             }))
