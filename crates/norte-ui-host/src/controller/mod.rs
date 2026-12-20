@@ -1126,9 +1126,14 @@ enum Background {
     /// The rows an order's `sel` needed measured (#52 lazy listing), with
     /// what each stat said; the order runs once they are in.
     OrderMeasured(Box<orders::OrderMeasured>),
-    /// The assistant's turn (ADR 0186), or why not, with the number of the
-    /// request it answers: a cancelled or older one is dropped.
-    AssistantTurn(u64, Result<norte_proto::methods::AiChatTurn, Error>),
+    /// A batch of the assistant's run (ADR 0186, 0199) — its steps, and at
+    /// last its turn — with the number of the request it answers: a
+    /// cancelled or older one is dropped.
+    AssistantEvents(u64, Vec<norte_proto::methods::AiRunEvent>),
+    /// The run ended without a turn, and why.
+    AssistantEnded(u64, Error),
+    /// What `ai.skills` listed, for the `/` picker.
+    AssistantSkills(Vec<norte_proto::methods::AiSkillInfo>),
     /// The connections for "go to" (#357), with the OPENING that requested
     /// them: an answer from a previous opening does not fill in the current
     /// one.
@@ -2784,8 +2789,9 @@ struct State {
     order_preview: String,
     /// The assistant panel's conversation (ADR 0186): outlives the panel.
     assistant: norte_frontend::assistant::Assistant,
-    /// The assistant's request in flight, to stop it on cancel.
-    assistant_task: Option<tokio::task::AbortHandle>,
+    /// The assistant's run in flight: dropping it stops the run's driver,
+    /// which cancels the task.
+    assistant_stop: Option<tokio::sync::oneshot::Sender<()>>,
     /// The active slot's marks when the box went into `:` mode: Esc puts
     /// them back after a live `sel` preview. `None` = not previewing.
     order_marks_before: Option<Vec<norte_proto::VPath>>,
@@ -3557,7 +3563,7 @@ impl State {
             ir_a: None,
             order_preview: String::new(),
             assistant: norte_frontend::assistant::Assistant::default(),
-            assistant_task: None,
+            assistant_stop: None,
             order_marks_before: None,
             gen_ir_a: 0,
             go_to_index: None,
@@ -4504,7 +4510,8 @@ impl State {
             UiAction::AssistantSubmit { .. }
             | UiAction::AssistantApply { .. }
             | UiAction::AssistantCopy { .. }
-            | UiAction::AssistantCancel { .. } => self.assistant_action(action, backend, mailbox),
+            | UiAction::AssistantCancel { .. }
+            | UiAction::AssistantUnfold { .. } => self.assistant_action(action, backend, mailbox),
             UiAction::SearchPanelEdit { .. }
             | UiAction::SearchPanelGo { .. }
             | UiAction::SearchPanelOpenListing { .. }

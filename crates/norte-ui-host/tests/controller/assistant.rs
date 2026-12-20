@@ -455,3 +455,195 @@ async fn cancel_stops_waiting_and_drops_the_late_answer() {
     assert_eq!(a.turns.len(), turns, "the late answer is dropped");
     assert!(a.turns.iter().all(|t| t.text != "late"));
 }
+
+// ---------------------------------------------------------------------------
+// A run's steps (ADR 0199).
+// ---------------------------------------------------------------------------
+
+use norte_proto::methods::{AiFindKind, AiFindQuery, AiRunEvent};
+
+fn txt_query() -> AiFindQuery {
+    AiFindQuery {
+        root: dir(),
+        name: "*.txt".into(),
+        min_bytes: None,
+        max_bytes: None,
+        days: None,
+        recursive: true,
+        kind: AiFindKind::File,
+    }
+}
+
+/// One `find` that counted three files.
+fn find_steps() -> Vec<AiRunEvent> {
+    vec![
+        AiRunEvent::Step {
+            step: 1,
+            tool: "find".into(),
+            path: Some(dir()),
+        },
+        AiRunEvent::StepDone {
+            step: 1,
+            count: Some(3),
+            at_least: false,
+            unreadable: None,
+            refused: false,
+            ms: 40,
+            find: Some(txt_query()),
+        },
+    ]
+}
+
+fn with_steps(gate: Option<Arc<backend_fake::Gate>>) -> Arc<Fake> {
+    let mut f = Fake {
+        ai_turn: Some(AiChatTurn::Answer {
+            text: "three".into(),
+        }),
+        ai_steps: find_steps(),
+        gate_chat: gate,
+        ..Fake::default()
+    };
+    // The root too: a results tab checks it is there before searching.
+    f.put("mem:///", vec![(b"casa".to_vec(), true)]);
+    f.put("mem:///casa", vec![(b"notas.txt".to_vec(), false)]);
+    Arc::new(f)
+}
+
+/// While the run works, its steps are published as rows, masked.
+#[tokio::test]
+async fn a_run_publishes_its_live_steps() {
+    let gate = Arc::new(backend_fake::Gate::default());
+    let fake = with_steps(Some(Arc::clone(&gate)));
+    let (h, _snap) = host_tree(Arc::clone(&fake)).await;
+    let mut sub = h.subscribe();
+    h.dispatch(ctrl_g()).await.expect("host alive");
+    for c in "@cuantos".chars() {
+        h.dispatch(press(&c.to_string())).await.expect("host alive");
+    }
+    h.dispatch(press("Enter")).await.expect("host alive");
+    let snap = wait_snapshot(&h, &mut sub, "a live step", |s| {
+        assistant_of(s).is_some_and(|a| a.pending && !a.live.is_empty())
+    })
+    .await;
+    let live = &assistant_of(&snap).expect("open").live;
+    assert!(
+        live[0].contains("find") && live[0].contains('3'),
+        "{live:?}"
+    );
+    // Cancelling stops the task itself, not only the wait.
+    let slot_id = assistant_of(&snap).expect("open").slot_id;
+    h.dispatch(UiAction::AssistantCancel { slot_id })
+        .await
+        .expect("host alive");
+    wait_snapshot(&h, &mut sub, "cancelled", |s| {
+        assistant_of(s).is_some_and(|a| !a.pending)
+    })
+    .await;
+    settle().await;
+    assert!(
+        fake.ai
+            .run_cancelled
+            .load(std::sync::atomic::Ordering::SeqCst),
+        "the run's task is cancelled"
+    );
+    gate.open();
+}
+
+/// A finished run files its steps as one turn before the answer; unfolding
+/// it lists each step.
+#[tokio::test]
+async fn unfolding_a_steps_turn_lists_each_step() {
+    let (h, _snap) = host_tree(with_steps(None)).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "cuantos").await;
+    let a = assistant_of(&snap).expect("open");
+    let kinds: Vec<&str> = a.turns.iter().map(|t| t.kind.as_str()).collect();
+    assert_eq!(kinds, ["reader", "steps", "answer"]);
+    assert!(!a.turns[1].unfolded);
+    assert!(a.turns[1].found.contains('3'), "{}", a.turns[1].found);
+    let slot_id = a.slot_id;
+    let turn = a.first + 1;
+    h.dispatch(UiAction::AssistantUnfold { slot_id, turn })
+        .await
+        .expect("host alive");
+    let snap = wait_snapshot(&h, &mut sub, "unfolded", |s| {
+        assistant_of(s).is_some_and(|a| a.turns[1].unfolded)
+    })
+    .await;
+    let rows = &assistant_of(&snap).expect("open").turns[1].rows;
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].contains("find"), "{rows:?}");
+}
+
+/// Apply on a steps turn opens what its `find` found as a results tab, with
+/// the same query.
+#[tokio::test]
+async fn applying_a_steps_turn_opens_a_results_tab_with_its_find() {
+    let fake = with_steps(None);
+    let (h, _snap) = host_tree(Arc::clone(&fake)).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "cuantos").await;
+    let a = assistant_of(&snap).expect("open");
+    let (slot_id, turn) = (a.slot_id, a.first + 1);
+    h.dispatch(UiAction::AssistantApply { slot_id, turn })
+        .await
+        .expect("host alive");
+    // The search is spawned after the last message the host publishes: a
+    // `wait_snapshot` would wait for one that never comes.
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while fake.params_search.lock().expect("params").is_empty() {
+            settle().await;
+        }
+    })
+    .await
+    .expect("the search runs");
+    let p = fake.params_search.lock().expect("params")[0].clone();
+    assert_eq!(p.root, dir());
+    assert_eq!(p.name_glob.as_deref(), Some("*.txt"));
+    assert_eq!(p.kinds, vec![norte_proto::EntryKind::File]);
+}
+
+/// The panel asks for the skills when it opens, and publishes them for
+/// `/`, a broken one with its reason.
+#[tokio::test]
+async fn the_panel_asks_for_the_skills_when_it_opens() {
+    use norte_proto::methods::{AiSkillContent, AiSkillInfo, AiSkillSource};
+    let skill = |name: &str, broken: Option<&str>| AiSkillInfo {
+        name: name.into(),
+        title: name.into(),
+        description: format!("does {name}"),
+        family: "basic".into(),
+        source: AiSkillSource::Builtin,
+        content: AiSkillContent::None,
+        broken: broken.map(str::to_owned),
+    };
+    let mut f = Fake {
+        ai_skill_list: vec![skill("count", None), skill("bad", Some("no body"))],
+        ..Fake::default()
+    };
+    f.put("mem:///casa", vec![(b"notas.txt".to_vec(), false)]);
+    let fake = Arc::new(f);
+    let (h, _snap) = host_tree(Arc::clone(&fake)).await;
+    let mut sub = h.subscribe();
+    super::search::run_by_palette(&h, &mut sub, "layout.assistant").await;
+    let snap = wait_snapshot(&h, &mut sub, "the skills arrive", |s| {
+        assistant_of(s).is_some_and(|a| !a.skills.is_empty())
+    })
+    .await;
+    let skills = &assistant_of(&snap).expect("open").skills;
+    let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names.len(), 2, "a broken skill is listed too: {names:?}");
+    let count = skills.iter().find(|s| s.name == "count").expect("count");
+    assert_eq!(count.description, "does count");
+    assert_eq!(count.broken, "");
+    let broken = skills.iter().find(|s| s.name != "count").expect("broken");
+    assert!(!broken.broken.is_empty(), "with its reason: {broken:?}");
+    assert!(
+        fake.ai
+            .calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|c| c == "ai_skills")
+    );
+}

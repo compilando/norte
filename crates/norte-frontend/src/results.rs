@@ -142,6 +142,36 @@ impl SavedSearch {
         }
     }
 
+    /// What the assistant's `find` asked (ADR 0199), as a search the
+    /// results tab can run and refresh. Sizes are written in plain bytes,
+    /// which [`crate::search::parse_size`] reads back exactly; a bare name
+    /// matches anywhere, as the core's `find` does.
+    #[must_use]
+    pub fn from_find(q: &norte_proto::methods::AiFindQuery) -> Self {
+        use norte_proto::methods::AiFindKind;
+        let text = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_default();
+        Self {
+            root: q.root.clone(),
+            name: q.name.clone(),
+            content: String::new(),
+            exclude: String::new(),
+            min_size: text(q.min_bytes),
+            max_size: text(q.max_bytes),
+            days: q.days.map(|d| d.to_string()).unwrap_or_default(),
+            encoding: String::new(),
+            regex: false,
+            case: false,
+            whole_word: false,
+            recursive: q.recursive,
+            kinds: match q.kind {
+                AiFindKind::File => SavedKinds::Files,
+                AiFindKind::Dir => SavedKinds::Folders,
+                // `Any`, and a kind a later daemon may send: everything.
+                _ => SavedKinds::All,
+            },
+        }
+    }
+
     /// The form this was made from, focused on the name field.
     #[must_use]
     pub fn form(&self) -> SearchForm {
@@ -560,5 +590,44 @@ mod tests {
                 && set.expected().is_empty()
                 && set.match_of(&vp("mem:///casa/a")).is_none()
         );
+    }
+
+    /// What the assistant's `find` asked is what the results tab searches:
+    /// "See the N" must reopen the same N.
+    #[test]
+    fn a_find_query_round_trips_through_a_saved_search() {
+        use norte_proto::methods::{AiFindKind, AiFindQuery};
+        let now = 1_000 * 86_400_000;
+        for (name, kind, wire) in [
+            (
+                "*.pdf",
+                AiFindKind::File,
+                vec![norte_proto::EntryKind::File],
+            ),
+            ("pdf", AiFindKind::Dir, vec![norte_proto::EntryKind::Dir]),
+            ("", AiFindKind::Any, Vec::new()),
+        ] {
+            let q = AiFindQuery {
+                root: vp("mem:///casa"),
+                name: name.into(),
+                min_bytes: Some(1024),
+                max_bytes: Some(5_000_000),
+                days: Some(7),
+                recursive: false,
+                kind,
+            };
+            let p = SavedSearch::from_find(&q).params(now);
+            assert_eq!(p.root, q.root);
+            let glob = match name {
+                "" => None,
+                "pdf" => Some("*pdf*".to_owned()),
+                n => Some(n.to_owned()),
+            };
+            assert_eq!(p.name_glob, glob, "{name}");
+            assert_eq!((p.min_size, p.max_size), (Some(1024), Some(5_000_000)));
+            assert_eq!(p.mtime_after, Some(now - 7 * 86_400_000));
+            assert!(!p.recursive);
+            assert_eq!(p.kinds, wire);
+        }
     }
 }

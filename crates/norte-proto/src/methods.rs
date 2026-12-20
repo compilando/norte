@@ -1487,7 +1487,9 @@ use crate::{
 /// [`Error::ProviderRejected`](crate::Error::ProviderRejected): an AI
 /// provider's refusal with its status and its own words, instead of an
 /// internal error. And [`AiChatTurn::Command`]: a system command the reader
-/// runs themselves.
+/// runs themselves. And the assistant as a task: [`AI_RUN`], its
+/// [`AI_EVENTS`] and [`AI_SKILLS`] (ADR 0199), with
+/// [`TaskKind::AiRun`](crate::TaskKind::AiRun); [`AI_CHAT`] is unchanged.
 ///
 /// A **1.0 client against a 1.1 daemon** never calls them and loses nothing
 /// it had: `[ai]` is still read at start-up — except that `ai.chat` may now
@@ -2618,6 +2620,36 @@ pub const AI_ORGANIZE_PLAN: &str = "ai.organize_plan";
 /// assert_eq!(norte_proto::methods::AI_CHAT, "ai.chat");
 /// ```
 pub const AI_CHAT: &str = "ai.chat";
+/// `ai.run` — the assistant as a TASK (1.1.0): the [`AI_CHAT`] loop, with
+/// `find` and skills, streaming its steps as [`AI_EVENTS`]. Answers
+/// [`FsTaskResult`]. Human connections only. A daemon that serves 1.1.0
+/// without it answers `METHOD_NOT_FOUND`; a 1.0 daemon refuses a 1.1 client
+/// at `initialize` already.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::AI_RUN, "ai.run");
+/// ```
+pub const AI_RUN: &str = "ai.run";
+/// `ai.events` — server→client notification with a batch of one
+/// [`AI_RUN`]'s events ([`AiRunEvents`]). It ONLY travels to the connection
+/// that started the run, like [`SEARCH_HITS`]; an owner that stops reading
+/// ends the run as `Cancelled`, and so does one that disconnects. After the
+/// last batch the owner gets the task's terminal snapshot directly, but the
+/// broadcast copy of that terminal may arrive BEFORE the last batch: read
+/// the events until the run's [`AiRunEvent::Turn`] or a short grace after
+/// the terminal, not up to the first terminal seen.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::AI_EVENTS, "ai.events");
+/// ```
+pub const AI_EVENTS: &str = "ai.events";
+/// `ai.skills` — the assistant's skills, built-in and the reader's, broken
+/// ones included with their reason (1.1.0). Human connections only.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::AI_SKILLS, "ai.skills");
+/// ```
+pub const AI_SKILLS: &str = "ai.skills";
 /// `ai.status` — what `[ai]` holds as the daemon loaded it: roles,
 /// providers, what each reads and WHERE its key lives — never the key
 /// (1.1.0). Human connections only.
@@ -3826,6 +3858,271 @@ pub enum AiChatTurn {
 pub struct AiChatResult {
     /// The turn.
     pub turn: AiChatTurn,
+}
+
+/// The longest skill `name` (1.1.0): `[a-z0-9-]`, 1 to this many bytes.
+pub const AI_SKILL_NAME_MAX: usize = 64;
+
+/// Params of [`AI_RUN`] (1.1.0): an [`AI_CHAT`] conversation, run as a task
+/// that may follow a skill.
+///
+/// ```
+/// use norte_proto::methods::{AiChatMessage, AiChatRole, AiRunParams};
+/// let p = AiRunParams {
+///     messages: vec![AiChatMessage { role: AiChatRole::User, text: "cuántos pdf".into() }],
+///     here: norte_proto::VPath::parse("file:///home").unwrap(),
+///     other: None,
+///     skill: Some("count".into()),
+/// };
+/// assert!(serde_json::to_string(&p).unwrap().contains("\"skill\":\"count\""));
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiRunParams {
+    /// Oldest first, the last one the reader's new message; the same caps as
+    /// [`AiChatParams::messages`].
+    pub messages: Vec<AiChatMessage>,
+    /// The focused pane's folder, as in [`AiChatParams::here`].
+    pub here: VPath,
+    /// The other pane's folder, as in [`AiChatParams::other`].
+    #[serde(default)]
+    pub other: Option<VPath>,
+    /// The `name` of the skill the reader chose (`/count`), from
+    /// [`AI_SKILLS`]; `None` is the generic assistant. An unknown or broken
+    /// one is `INVALID_PARAMS`, and no task starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+}
+
+/// Payload of [`AI_EVENTS`]: a batch of one run's events, in order.
+///
+/// ```
+/// use norte_proto::methods::{AiRunEvent, AiRunEvents};
+/// let e = AiRunEvents { task_id: norte_proto::TaskId::new(3), events: vec![AiRunEvent::Unknown] };
+/// assert_eq!(e.events.len(), 1);
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiRunEvents {
+    /// The run's task.
+    pub task_id: crate::TaskId,
+    /// Oldest first.
+    pub events: Vec<AiRunEvent>,
+}
+
+/// One thing that happened in an [`AI_RUN`] (1.1.0).
+///
+/// The last event of a run that completes is [`AiRunEvent::Turn`]; then the
+/// owner gets the task's terminal snapshot. A run that fails or is cancelled
+/// ends with that snapshot alone.
+///
+/// ```
+/// use norte_proto::methods::AiRunEvent;
+/// let e: AiRunEvent = serde_json::from_str(r#"{"kind":"skill","name":"count"}"#).unwrap();
+/// assert_eq!(e, AiRunEvent::Skill { name: "count".into() });
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiRunEvent {
+    /// A tool call started.
+    Step {
+        /// 1-based, in the run.
+        step: u32,
+        /// The tool: `list`, `stat`, `sizes`, `log`, `find`, `skill`.
+        tool: String,
+        /// What it looks at, when it is a path.
+        #[serde(default)]
+        path: Option<VPath>,
+    },
+    /// The tool call `step` ended.
+    StepDone {
+        /// The step it ends.
+        step: u32,
+        /// How many things it found or listed; `None` when it counts none.
+        #[serde(default)]
+        count: Option<u64>,
+        /// `count` is a lower bound: the walk stopped at its cap.
+        #[serde(default)]
+        at_least: bool,
+        /// What the walk could not read; `None` = not counted (as
+        /// [`crate::TaskProgress::unreadable`]).
+        #[serde(default)]
+        unreadable: Option<u64>,
+        /// The call was refused (outside the panes, a tool the skill does
+        /// not allow); the model was told why.
+        #[serde(default)]
+        refused: bool,
+        /// How long it took.
+        ms: u64,
+        /// For a `find`, its query: what "See the N" opens as a results tab.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        find: Option<AiFindQuery>,
+    },
+    /// The model chose a skill from the catalogue mid-run.
+    Skill {
+        /// Its `name`.
+        name: String,
+    },
+    /// The answer; the run's last event.
+    Turn {
+        /// As [`AiChatResult::turn`].
+        turn: AiChatTurn,
+    },
+    /// A kind from a newer daemon: skipped, never emitted.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a `find` step searched (1.1.0): enough to run the same search
+/// again as an `fs.search` results tab.
+///
+/// ```
+/// use norte_proto::methods::{AiFindKind, AiFindQuery};
+/// let q = AiFindQuery {
+///     root: norte_proto::VPath::parse("file:///d").unwrap(),
+///     name: "*.pdf".into(), min_bytes: None, max_bytes: None,
+///     days: None, recursive: true, kind: AiFindKind::File,
+/// };
+/// assert!(serde_json::to_string(&q).unwrap().contains("\"kind\":\"file\""));
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiFindQuery {
+    /// Where it searched.
+    pub root: VPath,
+    /// A name glob; empty = any name.
+    #[serde(default)]
+    pub name: String,
+    /// At least this many bytes.
+    #[serde(default)]
+    pub min_bytes: Option<u64>,
+    /// At most this many bytes.
+    #[serde(default)]
+    pub max_bytes: Option<u64>,
+    /// Modified in the last N days.
+    #[serde(default)]
+    pub days: Option<u32>,
+    /// Into subfolders.
+    pub recursive: bool,
+    /// Which entries count.
+    pub kind: AiFindKind,
+}
+
+/// Which entries an [`AiFindQuery`] counts.
+///
+/// ```
+/// use norte_proto::methods::AiFindKind;
+/// assert_eq!(serde_json::to_string(&AiFindKind::Dir).unwrap(), "\"dir\"");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiFindKind {
+    /// Files and folders.
+    Any,
+    /// Files only.
+    File,
+    /// Folders only.
+    Dir,
+    /// A kind from a newer daemon; a client treats it as [`Self::Any`].
+    #[serde(other)]
+    Unknown,
+}
+
+/// Params of [`AI_SKILLS`]: none.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSkillsParams {}
+
+/// Result of [`AI_SKILLS`]: every skill, usable or broken, built-in first.
+///
+/// ```
+/// use norte_proto::methods::AiSkillsResult;
+/// let r: AiSkillsResult = serde_json::from_str(r#"{"skills":[]}"#).unwrap();
+/// assert!(r.skills.is_empty());
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSkillsResult {
+    /// The catalogue.
+    pub skills: Vec<AiSkillInfo>,
+}
+
+/// One skill of the catalogue, as the picker shows it.
+///
+/// ```
+/// use norte_proto::methods::{AiSkillContent, AiSkillInfo, AiSkillSource};
+/// let s = AiSkillInfo {
+///     name: "count".into(), title: "Count".into(), description: "d".into(),
+///     family: "basic".into(), content: AiSkillContent::None,
+///     source: AiSkillSource::Builtin, broken: None,
+/// };
+/// assert!(!serde_json::to_string(&s).unwrap().contains("broken"));
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSkillInfo {
+    /// What `/name` types; the file's file name for a broken one that has
+    /// no readable name.
+    pub name: String,
+    /// The title.
+    pub title: String,
+    /// One line on what it does.
+    pub description: String,
+    /// `basic`, `documents`, …
+    pub family: String,
+    /// Whether it may send file content to a model.
+    pub content: AiSkillContent,
+    /// Where it comes from.
+    pub source: AiSkillSource,
+    /// Why it cannot be used; `None` = usable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broken: Option<String>,
+}
+
+/// Whether a skill may send file content to a model.
+///
+/// ```
+/// use norte_proto::methods::AiSkillContent;
+/// assert_eq!(serde_json::to_string(&AiSkillContent::Send).unwrap(), "\"send\"");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiSkillContent {
+    /// Names and metadata only.
+    None,
+    /// May send file content (asks first).
+    Send,
+    /// From a newer daemon; a client treats it as [`Self::Send`].
+    #[serde(other)]
+    Unknown,
+}
+
+/// Where a skill comes from.
+///
+/// ```
+/// use norte_proto::methods::AiSkillSource;
+/// assert_eq!(serde_json::to_string(&AiSkillSource::Overrides).unwrap(), "\"overrides\"");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiSkillSource {
+    /// Shipped in norte.
+    Builtin,
+    /// The reader's, in the config folder.
+    User,
+    /// The reader's, replacing a built-in of the same name.
+    Overrides,
+    /// From a newer daemon.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The most bytes of a provider key in [`AI_SECRET_SET`] and

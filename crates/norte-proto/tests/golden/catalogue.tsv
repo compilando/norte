@@ -1,10 +1,13 @@
 ai.chat	Request	Direct	methods::AiChatParams	methods::AiChatResult	
+ai.events	Notification	Stream	methods::AiRunEvents	()	
 ai.organize_plan	Request	Direct	methods::AiOrganizePlanParams	methods::AiOrganizePlanResult	
 ai.provider_test	Request	Direct	methods::AiProviderTestParams	methods::AiProviderTestResult	
 ai.reload	Request	Direct	()	methods::AiReloadResult	
 ai.rename_plan	Request	Direct	methods::AiRenamePlanParams	methods::AiRenamePlanResult	
+ai.run	Request	Stream	methods::AiRunParams	methods::FsTaskResult	ai.events
 ai.secret_forget	Request	Direct	methods::AiSecretForgetParams	methods::AiSecretForgetResult	
 ai.secret_set	Request	Direct	methods::AiSecretSetParams	methods::AiSecretSetResult	
+ai.skills	Request	Direct	methods::AiSkillsParams	methods::AiSkillsResult	
 ai.status	Request	Direct	()	methods::AiStatusResult	
 archive.pack	Request	Task	methods::ArchivePackParams	methods::FsTaskResult	
 archive.pack_report	Request	Direct	methods::ArchivePackReportParams	methods::ArchivePackReportResult	

@@ -13,6 +13,8 @@
 mod ai_chat;
 #[path = "ai_rename.rs"]
 mod ai_rename;
+#[path = "ai_run.rs"]
+mod ai_run;
 #[path = "backend_embedded.rs"]
 mod backend_embedded;
 #[path = "backend_embedded_anchor.rs"]

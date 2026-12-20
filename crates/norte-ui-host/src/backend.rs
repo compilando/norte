@@ -620,14 +620,22 @@ pub trait HostBackend: Send + Sync + 'static {
         self.journal_list(None, limit)
     }
 
-    /// One assistant turn (`ai.chat`, ADR 0186). The default answers
-    /// `Unsupported`: a backend with no assistant says so, and the panel
-    /// shows it.
-    fn ai_chat(
+    /// The assistant as a task (`ai.run`, ADR 0186, 0199): its steps and
+    /// then its turn on the receiver. The default answers `Unsupported`: a
+    /// backend with no assistant says so, and the panel shows it.
+    fn ai_run(
         &self,
-        params: methods::AiChatParams,
-    ) -> BoxFuture<'static, Result<methods::AiChatTurn, Error>> {
+        params: methods::AiRunParams,
+    ) -> BoxFuture<
+        'static,
+        Result<(HostTask, tokio::sync::mpsc::Receiver<methods::AiRunEvents>), Error>,
+    > {
         let _ = params;
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
+    /// `ai.skills` (1.1.0): the assistant's recipes, usable and broken.
+    fn ai_skills(&self) -> BoxFuture<'static, Result<Vec<methods::AiSkillInfo>, Error>> {
         Box::pin(async { Err(Error::Unsupported) })
     }
 
@@ -1773,12 +1781,35 @@ impl HostBackend for norte_client::RemoteBackend {
         Box::pin(async move { backend.journal_list(None, limit, Some("user")).await })
     }
 
-    fn ai_chat(
+    fn ai_run(
         &self,
-        params: methods::AiChatParams,
-    ) -> BoxFuture<'static, Result<methods::AiChatTurn, Error>> {
+        params: methods::AiRunParams,
+    ) -> BoxFuture<
+        'static,
+        Result<(HostTask, tokio::sync::mpsc::Receiver<methods::AiRunEvents>), Error>,
+    > {
         let backend = self.clone();
-        Box::pin(async move { backend.ai_chat(&params).await.map(|r| r.turn) })
+        Box::pin(async move {
+            let (task, rx) = backend.ai_run(&params).await?;
+            let canceller = task.canceller();
+            Ok((
+                HostTask {
+                    id: task.id(),
+                    progress: task.progress(),
+                    cancel: Arc::new(move || canceller.cancel()),
+                    // Observation, not board work: nothing to pause or queue.
+                    pause: None,
+                    cola: None,
+                    foreign: false,
+                },
+                rx,
+            ))
+        })
+    }
+
+    fn ai_skills(&self) -> BoxFuture<'static, Result<Vec<methods::AiSkillInfo>, Error>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.ai_skills().await.map(|r| r.skills) })
     }
 
     fn ai_status(&self) -> BoxFuture<'static, Result<methods::AiStatusResult, Error>> {

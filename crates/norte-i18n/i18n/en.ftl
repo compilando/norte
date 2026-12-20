@@ -857,6 +857,14 @@ assistant-placeholder = Ask in plain words, then Enter
 assistant-thinking = thinking…
 assistant-thinking-esc = Esc cancels
 assistant-cancelled = cancelled
+assistant-no-skill = there is no skill called { $name }: type / to see them
+assistant-skill-broken = the skill { $name } cannot be used: { $why }
+assistant-skill-broken-mark = broken
+assistant-steps = { $n } steps · { $secs } s
+assistant-steps-one = 1 step · { $secs } s
+assistant-see-found = See the { $n }
+assistant-at-least = at least { $n }
+assistant-step-refused = refused
 assistant-cancel = Cancel
 assistant-unparsable = this order does not parse here; type it with : to see why
 assistant-empty = Ask in plain words: "copy this month's PDFs to the other pane", "what takes the most space here?". Every order it proposes waits for you.
@@ -2409,6 +2417,7 @@ gui-task-kind-split = split
 gui-task-kind-combine = combine
 gui-task-kind-sync-plan = plan
 gui-task-kind-sync = sync
+gui-task-kind-ai-run = assistant
 # It was launched by ANOTHER client of the same session. It is painted the
 # same and cancelled the same — it is the same session — but the board says
 # so: an operation you did not ask for, and indistinguishable from your own,

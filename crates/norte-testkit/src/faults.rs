@@ -71,6 +71,7 @@ struct FaultState {
     copy_native_entered: bool,
     /// Number of `Provider::read` calls served (a counter, not a fault).
     read_calls: u64,
+    list_calls: u64,
 }
 
 impl Faults {
@@ -171,6 +172,7 @@ impl Faults {
     /// cancels the token on reaching zero.
     pub fn tick_list(&self) {
         let mut s = self.lock();
+        s.list_calls += 1;
         let Some(remaining) = s.cancel_after_lists else {
             return;
         };
@@ -264,6 +266,13 @@ impl Faults {
     #[must_use]
     pub fn read_calls(&self) -> u64 {
         self.lock().read_calls
+    }
+
+    /// Number of `Provider::list` calls served: a walk that should have
+    /// stopped and did not keeps raising it.
+    #[must_use]
+    pub fn list_calls(&self) -> u64 {
+        self.lock().list_calls
     }
 
     pub(crate) fn count_read(&self) {

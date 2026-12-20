@@ -2,7 +2,7 @@
 //! and the input line. Model text is masked before it reaches the terminal —
 //! a name the model echoes can carry an escape sequence.
 
-use norte_frontend::assistant::Turn;
+use norte_frontend::assistant::{Found, StepRow, Turn};
 use norte_i18n::t;
 use norte_theme::Role;
 use ratatui::Frame;
@@ -121,17 +121,27 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
     let width = usize::from(inner.width).saturating_sub(4);
     let a = &app.assistant;
     let (mut lines, selected_from) = conversation(app, width, with_keyboard);
-    let room = usize::from(inner.height).saturating_sub(1);
+    let mut picker = skill_picker(app, width);
+    // The picker never takes the whole panel: the conversation keeps a row.
+    picker.truncate(usize::from(inner.height).saturating_sub(2));
+    let below = u16::try_from(picker.len()).unwrap_or(0) + 1;
+    let room = usize::from(inner.height.saturating_sub(below));
     // Anchored at the bottom, unless that hides the selected turn's start.
     let skip = lines
         .len()
         .saturating_sub(room)
         .min(selected_from.unwrap_or(usize::MAX));
     let body = Rect {
-        height: inner.height.saturating_sub(1),
+        height: inner.height.saturating_sub(below),
         ..inner
     };
     frame.render_widget(Paragraph::new(lines.split_off(skip)), body);
+    let picker_at = Rect {
+        y: body.y + body.height,
+        height: below - 1,
+        ..inner
+    };
+    frame.render_widget(Paragraph::new(picker), picker_at);
     let input = norte_encoding::mask_terminal_hazards(a.input());
     let tail = tail_cells(&input, width);
     let caret = if with_keyboard { "_" } else { "" };
@@ -145,6 +155,74 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
         ..inner
     };
     frame.render_widget(Paragraph::new(line), at);
+}
+
+/// One step as a row; masked where it is painted (`wrapped`), since a name
+/// the model chose is in it.
+fn step_text(row: &StepRow) -> String {
+    norte_frontend::assistant::step_line(row, norte_i18n::active())
+}
+
+/// A `Steps` turn: one line folded, a row per step unfolded, and what a
+/// `find` counted, which Enter opens.
+fn steps_turn(
+    rows: &[StepRow],
+    ms: u64,
+    found: Option<&Found>,
+    unfolded: bool,
+    selected: bool,
+    push: &mut dyn FnMut(&str, &str, Role),
+) {
+    let summary = norte_frontend::assistant::steps_summary(rows, ms, norte_i18n::active());
+    push(if unfolded { "▾ " } else { "▸ " }, &summary, Role::Info);
+    if unfolded {
+        for row in rows {
+            push("  · ", &step_text(row), Role::Info);
+        }
+    }
+    if let Some(found) = found {
+        let see = norte_frontend::assistant::see_found(found, norte_i18n::active());
+        let see = if selected {
+            format!("[Enter] {see}")
+        } else {
+            see
+        };
+        push("  ", &see, Role::Match);
+    }
+}
+
+/// Up to five skills `/` could be, under the input: `/count — Counts…`; a
+/// broken one muted, with why.
+fn skill_picker(app: &App, width: usize) -> Vec<Line<'static>> {
+    let mark = norte_i18n::t("assistant-skill-broken-mark");
+    app.assistant
+        .skill_matches()
+        .into_iter()
+        .take(5)
+        .map(|s| {
+            let (what, role) = match &s.broken {
+                Some(why) => (format!("{mark}: {why}"), Role::Muted),
+                None => (s.description.clone(), Role::Info),
+            };
+            let text = norte_encoding::mask_terminal_hazards(&format!("/{} — {what}", s.name));
+            Line::styled(
+                format!("  {}", head_cells(&text, width)),
+                app.theme.role(role),
+            )
+        })
+        .collect()
+}
+
+/// The start of `s` that fits `width` cells.
+fn head_cells(s: &str, width: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+    let mut cells = 0;
+    s.chars()
+        .take_while(|c| {
+            cells += c.width().unwrap_or(0);
+            cells <= width
+        })
+        .collect()
 }
 
 /// The conversation's lines, and where the selected turn starts.
@@ -234,9 +312,26 @@ fn conversation(
                 }
             }
             Turn::Failed(s) => push("! ", s, Role::Warning),
+            Turn::Steps { rows, ms, find } => {
+                let unfolded = a.unfolded(a.first() + i);
+                steps_turn(rows, *ms, find.as_ref(), unfolded, selected, &mut push);
+            }
         }
     }
+    after_the_turns(app, width, with_keyboard, &mut lines);
+    (lines, selected_from)
+}
+
+/// Below the turns: the run in flight's steps and its spinner line, or the
+/// first-time hint.
+fn after_the_turns(app: &App, width: usize, with_keyboard: bool, lines: &mut Vec<Line<'static>>) {
+    let (a, info) = (&app.assistant, app.theme.role(Role::Info));
     if a.pending() {
+        for row in a.live_steps() {
+            for l in wrapped(&step_text(row), width) {
+                lines.push(Line::styled(format!("· {l}"), info));
+            }
+        }
         // Esc cancels only from inside the panel: the hint says so only there.
         let hint = if with_keyboard {
             format!(" ({})", t("assistant-thinking-esc"))
@@ -245,15 +340,13 @@ fn conversation(
         };
         lines.push(Line::styled(
             format!("  {}{hint}", t("assistant-thinking")),
-            theme.role(Role::Info),
+            info,
         ));
-    }
-    if a.turns().is_empty() && !a.pending() {
+    } else if a.turns().is_empty() {
         for l in wrapped(&t("assistant-empty"), width) {
-            lines.push(Line::styled(format!("  {l}"), theme.role(Role::Info)));
+            lines.push(Line::styled(format!("  {l}"), info));
         }
     }
-    (lines, selected_from)
 }
 
 #[cfg(test)]

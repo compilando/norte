@@ -285,7 +285,7 @@ impl State {
 
     /// The rows, the header and the tab strip (the title counts) of the
     /// results tab `slot`.
-    fn repaint_results(&mut self, slot: u32) -> Vec<BridgeEnvelope<UiUpdate>> {
+    pub(super) fn repaint_results(&mut self, slot: u32) -> Vec<BridgeEnvelope<UiUpdate>> {
         if !self.slots.contains_key(&slot) {
             return Vec::new();
         }

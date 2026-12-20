@@ -150,7 +150,14 @@ impl State {
                 .collect(),
             Background::OrderUndo(generation, n, res) => self.order_undo_landed(generation, n, res),
             Background::OrderMeasured(landed) => self.order_measured(*landed, backend, mailbox),
-            Background::AssistantTurn(generation, res) => self.assistant_landed(generation, res),
+            Background::AssistantEvents(generation, events) => {
+                self.assistant_events(generation, &events)
+            }
+            Background::AssistantEnded(generation, why) => self.assistant_ended(generation, &why),
+            Background::AssistantSkills(skills) => {
+                self.assistant.set_skills(skills);
+                self.repaint_assistant()
+            }
             Background::GoToConnections(opening, res) => {
                 self.goto_connections(opening, res).into_iter().collect()
             }

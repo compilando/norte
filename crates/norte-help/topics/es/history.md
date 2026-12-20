@@ -230,3 +230,38 @@ un proveedor). Nunca cambia nada por sí mismo. Para responder lee nombres,
 tamaños, fechas y tus operaciones recientes — nunca el contenido de un
 fichero — y solo bajo las carpetas de tus dos paneles, menos las rutas que
 vetes en `[ai]`.
+
+### Pasos y habilidades
+
+Para responder, el asistente mira: lista una carpeta, suma tamaños, busca por
+nombre. Mientras trabaja, cada paso aparece bajo tu pregunta («find /d …
+212»). Al terminar se pliegan en una línea, «3 pasos · 1.2 s»: Espacio con la
+línea vacía (o un clic en la ventana) los despliega. Si un paso encontró
+ficheros, la respuesta ofrece **Ver los N**: Intro con la línea vacía abre una
+pestaña de resultados con esa misma búsqueda, para que compruebes la
+respuesta contra los ficheros. Tras 12 pasos se detiene y dice que no
+terminó.
+
+Una **habilidad** es una receta escrita para una pregunta que se repite.
+Teclea `/` con la línea vacía para verlas, Tab para completar un nombre, y
+luego `/largest`, `/count pdf` o `/find facturas` e Intro. Sin `/`, el
+asistente puede seguir una habilidad por su cuenta, pero solo una que no
+envía contenido de ficheros.
+
+Las tuyas son ficheros Markdown en `<config>/skills/*.md`; una con el nombre
+de una incorporada la sustituye. El fichero empieza con TOML entre líneas
+`+++`:
+
+```
++++
+name = "largest"          # lo que tecleas tras /: a-z, 0-9 y -
+title = "What takes the most space"
+description = "Finds the biggest folders and files here."
+family = "basic"
+tools = ["list", "sizes", "find", "stat"]   # también "log"
+content = "none"          # "send" solo corre cuando la nombras
++++
+```
+
+seguido de las instrucciones, en palabras normales. Un fichero que norte no
+puede usar sigue en la lista, marcado como roto, con el motivo.

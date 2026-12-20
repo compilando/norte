@@ -107,6 +107,29 @@ pub enum ToolCall {
     Sizes(VPath),
     /// The newest N journal operations.
     Log(u32),
+    /// A recursive search (`ai.run` only; `ai.chat` refuses it).
+    Find(FindArgs),
+    /// Follow a skill of the catalogue (`ai.run` only).
+    Skill(String),
+}
+
+/// What a `find` call asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindArgs {
+    /// Where to search.
+    pub root: VPath,
+    /// A name glob; empty = any name.
+    pub name: String,
+    /// At least this many bytes.
+    pub min_bytes: Option<u64>,
+    /// At most this many bytes.
+    pub max_bytes: Option<u64>,
+    /// Modified in the last N days.
+    pub days: Option<u32>,
+    /// Into subfolders.
+    pub recursive: bool,
+    /// Which entries count.
+    pub kind: norte_proto::methods::AiFindKind,
 }
 
 /// Why a reply is not usable.
@@ -157,7 +180,7 @@ fn contract() -> JsonContract {
     )
 }
 
-fn system_prompt(here: &VPath, other: Option<&VPath>) -> String {
+pub(crate) fn system_prompt(here: &VPath, other: Option<&VPath>) -> String {
     let show = |p: &VPath| norte_orders::escape_name(p.to_wire().as_bytes());
     let other = other.map_or_else(|| "(none)".to_owned(), show);
     format!(
@@ -246,6 +269,19 @@ struct Raw {
     path: String,
     #[serde(default)]
     n: u32,
+    // `find`'s fields (`ai.run`); 0 and "" mean "not set".
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    min_bytes: u64,
+    #[serde(default)]
+    max_bytes: u64,
+    #[serde(default)]
+    days: u32,
+    #[serde(default)]
+    recursive: bool,
+    #[serde(default, rename = "type")]
+    entry_type: String,
 }
 
 /// The JSON object of a reply: the whole trimmed text, or one fenced block
@@ -287,6 +323,20 @@ pub fn parse_reply(raw: &str, here: &VPath) -> Result<Reply, ReplyError> {
                 "stat" => ToolCall::Stat(path()?),
                 "sizes" => ToolCall::Sizes(path()?),
                 "log" => ToolCall::Log(raw.n.clamp(1, 50)),
+                "find" => ToolCall::Find(FindArgs {
+                    root: path()?,
+                    name: raw.name.trim().to_owned(),
+                    min_bytes: (raw.min_bytes > 0).then_some(raw.min_bytes),
+                    max_bytes: (raw.max_bytes > 0).then_some(raw.max_bytes),
+                    days: (raw.days > 0).then_some(raw.days),
+                    recursive: raw.recursive,
+                    kind: match raw.entry_type.as_str() {
+                        "file" => norte_proto::methods::AiFindKind::File,
+                        "dir" => norte_proto::methods::AiFindKind::Dir,
+                        _ => norte_proto::methods::AiFindKind::Any,
+                    },
+                }),
+                "skill" => ToolCall::Skill(raw.path.trim().to_owned()),
                 _ => return Err(ReplyError::UnknownTool),
             }))
         }
@@ -456,39 +506,6 @@ impl crate::Engine {
                 }
             };
             match reply {
-                Reply::Answer { text } => return Ok(AiChatTurn::Answer { text }),
-                // Same one-retry rule as an order: a refusal goes back to the
-                // model once, then ends in an answer that says so.
-                Reply::Command { line, why } => match vet_command(&line) {
-                    Ok(()) => {
-                        return Ok(AiChatTurn::Command {
-                            shell: shell_label().to_owned(),
-                            line,
-                            why,
-                        });
-                    }
-                    Err(e) if !vetted_out => {
-                        vetted_out = true;
-                        rounds.push((raw, format!("refused: {e}")));
-                    }
-                    Err(e) => {
-                        return Ok(AiChatTurn::Answer {
-                            text: format!("(the assistant's command was refused: {e})"),
-                        });
-                    }
-                },
-                Reply::Order { text, note } => match vet_order_in(&text, &p.here, &roots) {
-                    Ok(()) => return Ok(AiChatTurn::Order { text, note }),
-                    Err(e) if !vetted_out => {
-                        vetted_out = true;
-                        rounds.push((raw, format!("refused: {e}")));
-                    }
-                    Err(e) => {
-                        return Ok(AiChatTurn::Answer {
-                            text: format!("(the assistant's order was refused: {e})"),
-                        });
-                    }
-                },
                 Reply::Tool(call) => {
                     if rounds.len() >= MAX_TOOL_ROUNDS {
                         return Ok(AiChatTurn::Answer {
@@ -498,13 +515,17 @@ impl crate::Engine {
                     let result = self.run_tool(&call, &roots, &config, cancel).await;
                     rounds.push((raw, result));
                 }
+                last => match settle(last, &p.here, &roots, &mut vetted_out) {
+                    Settled::Turn(turn) => return Ok(turn),
+                    Settled::Retry(why) => rounds.push((raw, why)),
+                },
             }
         }
     }
 
     /// One read-only tool, confined to the panes and the AI gate. A refusal
     /// is the RESULT the model reads, not an error of the turn.
-    async fn run_tool(
+    pub(crate) async fn run_tool(
         &self,
         call: &ToolCall,
         roots: &[&VPath],
@@ -519,13 +540,31 @@ impl crate::Engine {
                     .any(|d| crate::policy::is_under(d, path))
         };
         let refused = || "refused: outside the reader's panes".to_owned();
+        let linked = || LINK_REFUSAL.to_owned();
         match call {
-            ToolCall::List(dir) if allowed(dir) => self.tool_list(dir, config).await,
-            ToolCall::Stat(path) if allowed(path) => match self.stat(path).await {
-                Ok(e) => serde_json::json!(entry_json(&e)).to_string(),
-                Err(e) => tool_error(&e),
-            },
-            ToolCall::Sizes(dir) if allowed(dir) => self.tool_sizes(dir, cancel).await,
+            ToolCall::List(dir) if allowed(dir) => {
+                if self.through_a_link(roots, dir, true).await {
+                    return linked();
+                }
+                self.tool_list(dir, config).await
+            }
+            // `stat` describes a link without following it: only what is
+            // above the leaf has to be checked.
+            ToolCall::Stat(path) if allowed(path) => {
+                if self.through_a_link(roots, path, false).await {
+                    return linked();
+                }
+                match self.stat(path).await {
+                    Ok(e) => serde_json::json!(entry_json(&e)).to_string(),
+                    Err(e) => tool_error(&e),
+                }
+            }
+            ToolCall::Sizes(dir) if allowed(dir) => {
+                if self.through_a_link(roots, dir, true).await {
+                    return linked();
+                }
+                self.tool_sizes(dir, cancel).await
+            }
             ToolCall::Log(n) => match self.journal_page(None, *n, Some("user")).await {
                 Ok(rows) => {
                     let page = crate::journal::page_to_wire(&rows, *n);
@@ -608,10 +647,100 @@ impl crate::Engine {
     }
 }
 
+/// What the model reads when a path goes through a link.
+pub(crate) const LINK_REFUSAL: &str = "refused: the path goes through a link";
+
+impl crate::Engine {
+    /// Whether `path` passes through a symlink below the pane that holds
+    /// it (`leaf`: the last component counts too). Confinement is checked
+    /// on the path's bytes, and the provider FOLLOWS a link when it opens a
+    /// folder: a cloned repo's `docs -> /home` would otherwise be a way out
+    /// of the panes and past every denied prefix. A component that cannot
+    /// be read stops the check; the tool then fails on its own.
+    pub(crate) async fn through_a_link(&self, roots: &[&VPath], path: &VPath, leaf: bool) -> bool {
+        let Some(root) = roots
+            .iter()
+            .filter(|r| crate::policy::is_under(r, path))
+            .max_by_key(|r| r.segments().count())
+        else {
+            return false;
+        };
+        let below: Vec<Vec<u8>> = path
+            .segments()
+            .skip(root.segments().count())
+            .map(<[u8]>::to_vec)
+            .collect();
+        let upto = if leaf {
+            below.len()
+        } else {
+            below.len().saturating_sub(1)
+        };
+        let mut at = (*root).clone();
+        for seg in below.into_iter().take(upto) {
+            let Ok(seg) = norte_proto::Segment::new(seg) else {
+                return false;
+            };
+            at = at.join(seg);
+            match self.stat(&at).await {
+                Ok(e) if e.kind == norte_proto::EntryKind::Symlink => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+}
+
+/// Where a reply that is not a tool call leaves the turn.
+pub(crate) enum Settled {
+    /// The turn to hand back.
+    Turn(norte_proto::methods::AiChatTurn),
+    /// Refused once: what the model is told before it tries again.
+    Retry(String),
+}
+
+/// An answer, a command or an order, vetted. A refusal goes back to the
+/// model ONCE (`vetted_out`), then ends in an answer that says so.
+pub(crate) fn settle(
+    reply: Reply,
+    here: &VPath,
+    roots: &[&VPath],
+    vetted_out: &mut bool,
+) -> Settled {
+    use norte_proto::methods::AiChatTurn;
+    let refused = |what: &str, e: &dyn std::fmt::Display, vetted_out: &mut bool| {
+        if *vetted_out {
+            Settled::Turn(AiChatTurn::Answer {
+                text: format!("(the assistant's {what} was refused: {e})"),
+            })
+        } else {
+            *vetted_out = true;
+            Settled::Retry(format!("refused: {e}"))
+        }
+    };
+    match reply {
+        Reply::Answer { text } => Settled::Turn(AiChatTurn::Answer { text }),
+        Reply::Command { line, why } => match vet_command(&line) {
+            Ok(()) => Settled::Turn(AiChatTurn::Command {
+                shell: shell_label().to_owned(),
+                line,
+                why,
+            }),
+            Err(e) => refused("command", &e, vetted_out),
+        },
+        Reply::Order { text, note } => match vet_order_in(&text, here, roots) {
+            Ok(()) => Settled::Turn(AiChatTurn::Order { text, note }),
+            Err(e) => refused("order", &e, vetted_out),
+        },
+        // A caller settles a tool call itself; reaching here is a refusal.
+        Reply::Tool(_) => Settled::Retry("refused: not a final reply".to_owned()),
+    }
+}
+
 /// A tool's failure as the model reads it: the error's CATEGORY only. Some
 /// error texts interpolate a host or a name, and a tool result is a
 /// user-role message — raw text there could pose as the reader.
-fn tool_error(e: &norte_proto::Error) -> String {
+pub(crate) fn tool_error(e: &norte_proto::Error) -> String {
     let kind = serde_json::to_value(e)
         .ok()
         .and_then(|v| v.get("kind").and_then(|k| k.as_str().map(str::to_owned)))
@@ -640,7 +769,7 @@ fn confine_log<'a>(
 /// Cancels the walk it guards when dropped: a turn abandoned mid-`sizes`
 /// (`rpc.cancel`, the peer gone, a timeout) must not leave a full-tree walk
 /// holding a scheduler slot.
-struct CancelOnDrop(tokio_util::sync::CancellationToken);
+pub(crate) struct CancelOnDrop(pub(crate) tokio_util::sync::CancellationToken);
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
@@ -667,7 +796,7 @@ fn entry_json(e: &norte_proto::Entry) -> serde_json::Value {
 
 /// The whole reply, capped: a provider that never stops is cut, not
 /// buffered.
-async fn drain(
+pub(crate) async fn drain(
     provider: &dyn norte_ai::AiProvider,
     req: ChatRequest,
 ) -> Result<String, norte_proto::Error> {

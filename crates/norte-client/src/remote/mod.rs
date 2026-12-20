@@ -202,6 +202,8 @@ struct Inner {
     /// depend on how the runtime wakes two receivers; with one it is the
     /// queue.
     sync_routes: Mutex<BatchRoutes<SyncPlanEvent>>,
+    /// And the same for an `ai.run`'s `ai.events` (1.1.0, ADR 0199).
+    ai_routes: Mutex<BatchRoutes<methods::AiRunEvents>>,
     /// The OPAQUE identity of the directories this client has LISTED (#295,
     /// ADR 0073), to be able to say, on copying, "the destination was
     /// THAT one".
@@ -471,6 +473,7 @@ impl RemoteBackend {
                 search_routes: Mutex::new(BatchRoutes::default()),
                 compare_routes: Mutex::new(BatchRoutes::default()),
                 sync_routes: Mutex::new(BatchRoutes::default()),
+                ai_routes: Mutex::new(BatchRoutes::default()),
                 anchors: Mutex::new(AnchorCache::default()),
             }),
             foreign_rx: Mutex::new(Some(foreign_rx)),
@@ -733,6 +736,20 @@ impl RemoteBackend {
                     };
                     if schedule {
                         schedule_route_removal(&self.inner, id.get(), |i| &i.sync_routes);
+                    }
+                }
+                TaskKind::AiRun => {
+                    let schedule = {
+                        let mut ar = self
+                            .inner
+                            .ai_routes
+                            .lock()
+                            .expect("ai_routes lock is sound");
+                        let newly = ar.mark_terminated(id.get());
+                        newly && ar.routes.contains_key(&id.get())
+                    };
+                    if schedule {
+                        schedule_route_removal(&self.inner, id.get(), |i| &i.ai_routes);
                     }
                 }
                 _ => {}
@@ -1263,6 +1280,34 @@ impl RemoteBackend {
         params: &methods::AiChatParams,
     ) -> Result<methods::AiChatResult, Error> {
         self.call_timed_guarded_with(crate::types::AI_CHAT_TIMEOUT, methods::AI_CHAT, params)
+            .await
+    }
+
+    /// `ai.run` (1.1.0, ADR 0199): the assistant as a task. Its steps and
+    /// its turn arrive on the returned `rx` as `ai.events`; the task's
+    /// terminal ends it. Same startup-race handling as [`Self::search`].
+    ///
+    /// # Errors
+    /// `Unsupported` from a daemon without it; otherwise the daemon's
+    /// (an unknown skill is `INVALID_PARAMS`, an agent `PolicyDenied`).
+    pub async fn ai_run(
+        &self,
+        params: &methods::AiRunParams,
+    ) -> Result<(RemoteTask, mpsc::Receiver<methods::AiRunEvents>), Error> {
+        let result: FsTaskResult = self
+            .call_no_method_is_unsupported(methods::AI_RUN, params)
+            .await?;
+        let id = result.task_id;
+        let rx = register_route(&self.inner, id.get(), methods::AI_EVENTS, |i| &i.ai_routes);
+        Ok((self.own_task(id, TaskKind::AiRun), rx))
+    }
+
+    /// `ai.skills` (1.1.0): the assistant's recipes, usable and broken.
+    ///
+    /// # Errors
+    /// `Unsupported` from a daemon without it; `PolicyDenied` for an agent.
+    pub async fn ai_skills(&self) -> Result<methods::AiSkillsResult, Error> {
+        self.call_no_method_is_unsupported(methods::AI_SKILLS, &methods::AiSkillsParams {})
             .await
     }
 
@@ -3185,6 +3230,32 @@ async fn pump_loop(
                 );
                 continue;
             }
+            // An assistant run's steps and turn (1.1.0): same treatment.
+            if n.method == methods::AI_EVENTS {
+                let Some(params) = n.params else {
+                    tracing::debug!("ai.events with no params: discarded");
+                    continue;
+                };
+                let events = match serde_json::from_value::<methods::AiRunEvents>(params) {
+                    Ok(events) => events,
+                    Err(e) => {
+                        tracing::debug!(error = %e, "malformed ai.events: discarded");
+                        continue;
+                    }
+                };
+                let Some(inner) = weak.upgrade() else { return };
+                let id = events.task_id.get();
+                // Not paint: the last batch carries the turn, and a run
+                // with a hole reads as finished. Close, as `sync.plan`.
+                route_batch(
+                    &inner.ai_routes,
+                    id,
+                    events,
+                    methods::AI_EVENTS,
+                    OnFull::CloseFeed,
+                );
+                continue;
+            }
             // A live plan's two events (0.40.0) go to the SAME `rx`, wrapped
             // in the same enum the embedded arm returns: the order "steps*
             // and then the close" is that channel's queue, not a race
@@ -3284,6 +3355,14 @@ async fn pump_loop(
                 .lock()
                 .expect("sync_routes lock is sound");
             sr.clear();
+        }
+        {
+            let mut ar = backend
+                .inner
+                .ai_routes
+                .lock()
+                .expect("ai_routes lock is sound");
+            ar.clear();
         }
         let _ = backend.inner.events_tx.send(ConnEvent::Lost);
         drop(backend);
@@ -3749,6 +3828,7 @@ mod tests {
             search_routes: Mutex::new(BatchRoutes::default()),
             compare_routes: Mutex::new(BatchRoutes::default()),
             sync_routes: Mutex::new(BatchRoutes::default()),
+            ai_routes: Mutex::new(BatchRoutes::default()),
             anchors: Mutex::new(AnchorCache::default()),
         })
     }
@@ -4052,6 +4132,41 @@ mod tests {
         assert!(matches!(err, Error::Unsupported));
     }
 
+    /// A daemon without `ai.run`/`ai.skills` is `Unsupported`, which the
+    /// assistant turns into a sentence — not a raw protocol error.
+    #[tokio::test]
+    async fn ai_run_on_a_daemon_without_it_is_unsupported() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let socket = dir.path().join("stub.sock");
+        let _stub = stub_daemon_with(&socket, |method| {
+            if method == methods::AI_RUN || method == methods::AI_SKILLS {
+                norte_proto::wire::Response::err(
+                    None,
+                    norte_proto::wire::RpcError::protocol(
+                        norte_proto::wire::codes::METHOD_NOT_FOUND,
+                        "unknown method",
+                    ),
+                )
+            } else {
+                unexpected_method_response(method)
+            }
+        });
+        let inner = test_inner_for(socket);
+        let backend = backend_for(Arc::clone(&inner));
+        backend.establish(false).await.expect("handshake");
+        let params = methods::AiRunParams {
+            messages: Vec::new(),
+            here: VPath::parse("mem:///").expect("wire"),
+            other: None,
+            skill: None,
+        };
+        assert!(matches!(
+            backend.ai_run(&params).await.map(|_| ()),
+            Err(Error::Unsupported)
+        ));
+        assert!(matches!(backend.ai_skills().await, Err(Error::Unsupported)));
+    }
+
     /// The daemon may answer a level MORE verbose than the one asked for —
     /// it never lowers it (ADR 0092) — and the SDK delivers exactly that,
     /// with no reinterpretation.
@@ -4258,6 +4373,7 @@ mod tests {
             search_routes: Mutex::new(BatchRoutes::default()),
             compare_routes: Mutex::new(BatchRoutes::default()),
             sync_routes: Mutex::new(BatchRoutes::default()),
+            ai_routes: Mutex::new(BatchRoutes::default()),
             anchors: Mutex::new(AnchorCache::default()),
         });
         let backend = RemoteBackend {
@@ -4323,6 +4439,7 @@ mod tests {
             search_routes: Mutex::new(BatchRoutes::default()),
             compare_routes: Mutex::new(BatchRoutes::default()),
             sync_routes: Mutex::new(BatchRoutes::default()),
+            ai_routes: Mutex::new(BatchRoutes::default()),
             anchors: Mutex::new(AnchorCache::default()),
         });
         let backend = RemoteBackend {

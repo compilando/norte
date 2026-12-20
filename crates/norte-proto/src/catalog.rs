@@ -250,6 +250,10 @@ rpc_catalog! {
     AI_ORGANIZE_PLAN, Request, Direct, methods::AiOrganizePlanParams, methods::AiOrganizePlanResult;
     // The assistant (0.87.0, ADR 0186): one turn, metadata reads, no effect.
     AI_CHAT, Request, Direct, methods::AiChatParams, methods::AiChatResult;
+    // The assistant as a task (1.1.0, ADR 0199): its steps to the owner only.
+    AI_RUN, Request, Stream, methods::AiRunParams, methods::FsTaskResult, [AI_EVENTS];
+    AI_EVENTS, Notification, Stream, methods::AiRunEvents, ();
+    AI_SKILLS, Request, Direct, methods::AiSkillsParams, methods::AiSkillsResult;
     // Settings → AI (1.1.0, ADR 0194): status, test, keys and reload.
     AI_STATUS, Request, Direct, (), methods::AiStatusResult;
     AI_PROVIDER_TEST, Request, Direct, methods::AiProviderTestParams, methods::AiProviderTestResult;

@@ -821,6 +821,14 @@ pub enum UiAction {
         /// The panel's slot.
         slot_id: u32,
     },
+    /// Fold or unfold the steps of turn `turn` (bridge 127, ADR 0199). A
+    /// turn that is no `steps` is stale.
+    AssistantUnfold {
+        /// The panel's slot.
+        slot_id: u32,
+        /// The turn's number, as in `AssistantApply`.
+        turn: u32,
+    },
     /// "Open as listing" (bridge 119): the files the panel shows become a
     /// results TAB next to the active listing, and a run still streaming
     /// moves to it. Refused with `search-panel-nothing-to-list` when the

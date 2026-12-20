@@ -2,12 +2,16 @@
 //! a job of the loop, and Apply — which hands the order to the box's own
 //! executor (`crate::orders::run`), so every confirmation still asks.
 
+use std::time::Duration;
+
 use crossterm::event::{KeyCode, KeyModifiers};
 use norte_core::backend::Backend;
 use norte_frontend::assistant::Actionable;
 use norte_frontend::shell_profiles::ShellProfile;
-use norte_proto::Error;
-use norte_proto::methods::AiChatTurn;
+use norte_proto::methods::{AiRunEvent, AiRunParams};
+use norte_proto::{Error, TaskState};
+use tokio::sync::mpsc;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::app::{App, KeyOwner};
 use crate::console::Console;
@@ -20,12 +24,14 @@ pub const KIND: &str = "assistant";
 /// Whether this key belongs to the panel's input: plain keys the input uses,
 /// with the panel holding the keyboard. A chord with ctrl/alt writes
 /// nothing, so `alt+Y` still closes the panel from inside; Tab and the F
-/// keys reach the panel commands, as in the window.
+/// keys reach the panel commands, as in the window — except Tab while `/`
+/// offers skills, which completes the name.
 #[must_use]
 pub fn types_text(app: &App, mods: KeyModifiers, code: KeyCode) -> bool {
+    let completes = code == KeyCode::Tab && !app.assistant.skill_matches().is_empty();
     app.key_owner() == KeyOwner::Assistant
         && (mods.is_empty() || mods == KeyModifiers::SHIFT)
-        && !matches!(code, KeyCode::Tab | KeyCode::BackTab | KeyCode::F(_))
+        && (completes || !matches!(code, KeyCode::Tab | KeyCode::BackTab | KeyCode::F(_)))
 }
 
 /// Sends what is typed, if anything and if nothing is in flight.
@@ -35,7 +41,7 @@ pub fn submit(app: &mut App, backend: &Backend, work: &mut InFlight) {
     let Some(params) = app.assistant.submit(&here, other.as_ref()) else {
         return;
     };
-    send(backend, work, params);
+    send(app, backend, work, params);
 }
 
 /// Sends `text` as the reader's message without touching the input (`@` in
@@ -44,7 +50,7 @@ pub fn ask(app: &mut App, backend: &Backend, work: &mut InFlight, text: &str) {
     let here = app.focused().dir().clone();
     let other = app.target_index().map(|i| app.panes[i].dir().clone());
     match app.assistant.ask(text, &here, other.as_ref()) {
-        Some(params) => send(backend, work, params),
+        Some(params) => send(app, backend, work, params),
         None if app.assistant.pending() => {
             app.message = Some(norte_i18n::t("assistant-busy"));
         }
@@ -52,30 +58,132 @@ pub fn ask(app: &mut App, backend: &Backend, work: &mut InFlight, text: &str) {
     }
 }
 
-fn send(backend: &Backend, work: &mut InFlight, params: norte_proto::methods::AiChatParams) {
-    let b = backend.clone();
-    let handle = tokio::spawn(async move { b.ai_chat(&params).await });
-    if let Some(old) = work.assistant.replace(handle) {
-        old.abort();
+/// What a run's driver tells the loop.
+#[derive(Debug)]
+pub enum RunMsg {
+    /// A batch of the run's events; the last one carries its turn.
+    Events(Vec<AiRunEvent>),
+    /// The run ended without a turn, and why.
+    Ended(Error),
+}
+
+/// The run in flight (ADR 0199): at most one. Closing the panel does not
+/// stop it — the conversation outlives the panel — but dropping it does.
+pub struct RunJob {
+    generation: u64,
+    rx: mpsc::UnboundedReceiver<RunMsg>,
+    _stop: DropGuard,
+}
+
+impl RunJob {
+    /// The driver's next message; `None` once it is done.
+    pub async fn next(&mut self) -> Option<RunMsg> {
+        self.rx.recv().await
     }
 }
 
-/// The turn arrived (or why not).
-pub fn harvest(
-    app: &mut App,
-    work: &mut InFlight,
-    res: Result<Result<AiChatTurn, Error>, tokio::task::JoinError>,
+/// How long a run may take, the daemon's own bound for a turn: a provider
+/// that stalls without closing must not leave the panel waiting.
+const RUN_MAX: Duration = Duration::from_mins(5);
+
+fn send(app: &App, backend: &Backend, work: &mut InFlight, params: AiRunParams) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let stop = CancellationToken::new();
+    tokio::spawn(drive(backend.clone(), params, tx, stop.clone()));
+    // A run still in flight is dropped, which stops it.
+    work.assistant = Some(RunJob {
+        generation: app.assistant.generation(),
+        rx,
+        _stop: stop.drop_guard(),
+    });
+}
+
+/// Starts the run and forwards its events until its turn. The start is
+/// awaited whole even if `stop` fires: a run the daemon already began must
+/// be cancelled, not forgotten.
+async fn drive(
+    backend: Backend,
+    params: AiRunParams,
+    tx: mpsc::UnboundedSender<RunMsg>,
+    stop: CancellationToken,
 ) {
-    work.assistant = None;
-    let lang = norte_i18n::active();
-    let turn = match res {
-        Ok(Ok(turn)) => Ok(turn),
-        Ok(Err(e)) => Err(norte_frontend::assistant::failure_text(&e, lang)),
-        // The task died: said, or the panel would wait forever.
-        Err(_) => Err(norte_i18n::t_in(lang, "err-internal")),
+    let (task, mut rx) = match backend.ai_run(params).await {
+        Ok(started) => started,
+        Err(e) => {
+            let _ = tx.send(RunMsg::Ended(e));
+            return;
+        }
     };
-    app.assistant.land(turn);
+    let deadline = tokio::time::sleep(RUN_MAX);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => {
+                task.cancel();
+                return;
+            }
+            () = &mut deadline => {
+                task.cancel();
+                let _ = tx.send(RunMsg::Ended(Error::ProviderUnavailable { retryable: true }));
+                return;
+            }
+            batch = rx.recv() => {
+                let Some(batch) = batch else { break };
+                let turned = batch
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, AiRunEvent::Turn { .. }));
+                if tx.send(RunMsg::Events(batch.events)).is_err() {
+                    task.cancel();
+                    return;
+                }
+                if turned {
+                    return;
+                }
+            }
+        }
+    }
+    // The feed closed before a turn: the run ended without one, or its feed
+    // overflowed. Stopped either way; its end says why.
+    task.cancel();
+    let why = match task.join().await {
+        TaskState::Failed { error } => error,
+        _ => Error::Internal { panic: false },
+    };
+    let _ = tx.send(RunMsg::Ended(why));
+}
+
+/// A message of the run's driver; `None` is the driver gone.
+pub fn harvest(app: &mut App, work: &mut InFlight, msg: Option<RunMsg>) {
     app.needs_frame = true;
+    let Some(generation) = work.assistant.as_ref().map(|j| j.generation) else {
+        return;
+    };
+    let lang = norte_i18n::active();
+    match msg {
+        Some(RunMsg::Events(events)) => app.assistant.on_events(generation, &events),
+        Some(RunMsg::Ended(e)) => {
+            work.assistant = None;
+            let why = norte_frontend::assistant::failure_text(&e, lang);
+            app.assistant.land_for(generation, Err(why));
+        }
+        None => {
+            work.assistant = None;
+            // After its turn this lands nothing; a driver that died without
+            // one is said, or the panel would wait forever.
+            let why = norte_i18n::t_in(lang, "err-internal");
+            app.assistant.land_for(generation, Err(why));
+        }
+    }
+}
+
+/// The skills, fetched again each time `/` starts a message: a recipe
+/// written meanwhile is offered. A daemon that cannot list them offers none.
+async fn refresh_skills(app: &mut App, backend: &Backend) {
+    if let Ok(skills) = backend.ai_skills().await {
+        app.assistant.set_skills(skills);
+    }
 }
 
 /// A key with the panel holding the keyboard. Enter sends what is typed;
@@ -100,8 +208,24 @@ pub async fn on_key(
         copy(app).await;
         return;
     }
+    let empty = app.assistant.input().is_empty();
     match code {
-        KeyCode::Char(c) if plain => app.assistant.push_char(c),
+        // With nothing typed, Space folds or unfolds the steps under the
+        // cursor; on any other turn it types.
+        KeyCode::Char(' ')
+            if plain && empty && {
+                let abs = app.assistant.first() + app.assistant.cursor();
+                app.assistant.toggle_unfold(abs)
+            } => {}
+        KeyCode::Char(c) if plain => {
+            app.assistant.push_char(c);
+            if c == '/' && empty {
+                refresh_skills(app, backend).await;
+            }
+        }
+        KeyCode::Tab if plain => {
+            app.assistant.complete_skill();
+        }
         KeyCode::Backspace if plain => app.assistant.backspace(),
         KeyCode::Up if plain => app.assistant.up(),
         KeyCode::Down if plain => app.assistant.down(),
@@ -109,9 +233,8 @@ pub async fn on_key(
         // back.
         KeyCode::Esc if plain => {
             if app.assistant.cancel(norte_i18n::active()) {
-                if let Some(h) = work.assistant.take() {
-                    h.abort();
-                }
+                // Dropping the job stops the run.
+                work.assistant = None;
             } else {
                 app.return_keys_to_panes();
             }
@@ -172,6 +295,15 @@ pub async fn apply(
             if let Err(msg) = crate::termpanel::start_pasted(app, shell, &line) {
                 app.message = Some(msg);
             }
+            return;
+        }
+        // What a `find` found opens as a results tab: the same query, run
+        // again, so it can be worked in and refreshed.
+        Some(Actionable::Found(q)) => {
+            let search = norte_frontend::results::SavedSearch::from_find(q);
+            app.return_keys_to_panes();
+            let _slot =
+                crate::jobs::launch_results(app, backend, &mut work.search, search, None).await;
             return;
         }
         None => return,

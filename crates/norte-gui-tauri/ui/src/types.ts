@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 126;
+export const BRIDGE_VERSION = 127;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -657,16 +657,35 @@ export interface AssistantSlotView {
   /** The number of `turns[0]` (bridge 118): Apply sends `first + index`,
    *  which stays the turn's name when older turns are dropped. */
   first?: number;
+  /** The run in flight's steps so far, one masked row each (bridge 127). */
+  live?: string[];
+  /** The usable skills, for the `/` picker this renderer filters (127). */
+  skills?: AssistantSkillView[];
+}
+
+/** A skill `/` offers (bridge 127). */
+export interface AssistantSkillView {
+  name: string;
+  description: string;
+  /** "broken: <why>", translated and masked; empty or absent when it can
+   *  be used. Shown, never completed. */
+  broken?: string;
 }
 
 /** One turn. `note` is painted below and smaller than `text`. */
 export interface AssistantTurnView {
-  kind: "reader" | "order" | "answer" | "command" | "failed";
+  /** `steps` (bridge 127): `text` is the folded line. */
+  kind: "reader" | "order" | "answer" | "command" | "failed" | "steps";
   text: string;
   note: string;
   written_for: string;
   /** For a command, the shell it was written for; empty otherwise (125). */
   shell: string;
+  /** For `steps`, one masked row per step, shown when `unfolded` (127). */
+  rows?: string[];
+  unfolded?: boolean;
+  /** For `steps` whose find counted something, `See the N`; else empty. */
+  found?: string;
 }
 
 /** A color exactly as the shell SAID it, unresolved (bridge 95).
@@ -2189,6 +2208,8 @@ export type UiAction =
   | { action: "assistant_copy"; slot_id: number; turn: number }
   /** Stop waiting for the turn in flight (bridge 118). */
   | { action: "assistant_cancel"; slot_id: number }
+  /** Fold or unfold a run's steps (bridge 127). */
+  | { action: "assistant_unfold"; slot_id: number; turn: number }
   /** "Search here": the focused listing's folder. */
   | { action: "search_panel_reroot"; slot_id: number }
   | { action: "search_panel_filters"; slot_id: number }

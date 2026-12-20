@@ -9,6 +9,15 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **The assistant looks before it answers, and follows skills** (ADR 0199).
+  It lists folders, adds up sizes and finds by name, step by step, as a task
+  you can cancel with Esc; the steps show while it works and fold into one
+  line ("3 steps · 1.2 s") that Space or a click unfolds. When a step found
+  files, Enter on an empty line opens **See the N**, a results tab running
+  that same search. `/` lists the skills — recipes for recurring questions
+  such as `/largest` or `/count pdf` — and Tab completes a name; your own go
+  in `<config>/skills/*.md` (help: "The assistant: `@`"). Protocol 1.1.0
+  gains `ai.run`, the `ai.events` notification and `ai.skills`; bridge 127.
 - **The assistant proposes system commands** (ADR 0198). Ask it to restart
   a service, kill a process or install a package and it replies with one
   command line, the shell it is for and why. Enter on an empty line (or its

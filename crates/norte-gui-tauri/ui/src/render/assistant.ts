@@ -8,15 +8,19 @@
 // Apply, and the composer docked at the foot like a shell's prompt line.
 
 import type { Screen } from "../render";
-import type { AssistantSlotView } from "../types";
+import type { AssistantSkillView, AssistantSlotView, AssistantTurnView } from "../types";
 import type { SlotDom } from "./dom";
 
-/** The docked prompt line: its field, the hint under it. */
+/** The docked prompt line: its field, the skills `/` offers, the hint. */
 interface Composer {
   root: HTMLElement;
   input: HTMLInputElement;
+  picker: HTMLElement;
   hint: HTMLElement;
 }
+
+/** How many skills the picker lists at once. */
+const PICKER_ROWS = 5;
 
 const composers = new WeakMap<SlotDom, Composer>();
 const wasActive = new WeakMap<SlotDom, boolean>();
@@ -33,16 +37,78 @@ const painted = new WeakMap<SlotDom, string>();
  *  selecting, and the field must not take the focus (and the selection). */
 const pressedTurns = new WeakMap<SlotDom, boolean>();
 
-/** The index of the newest turn Apply acts on (an order or a system
- *  command), or -1. */
+/** Whether Apply acts on `turn`: an order, a system command, or steps whose
+ *  find counted something (bridge 127). */
+function actionable(turn: AssistantTurnView | undefined): boolean {
+  if (turn === undefined) {
+    return false;
+  }
+  return (
+    turn.kind === "order" ||
+    turn.kind === "command" ||
+    (turn.kind === "steps" && (turn.found ?? "") !== "")
+  );
+}
+
+/** The index of the newest turn Apply acts on, or -1. */
 export function lastActionable(slot: AssistantSlotView): number {
   for (let i = slot.turns.length - 1; i >= 0; i--) {
-    const kind = slot.turns[i]?.kind;
-    if (kind === "order" || kind === "command") {
+    if (actionable(slot.turns[i])) {
       return i;
     }
   }
   return -1;
+}
+
+/** The skills `/` could be while a name is typed — every one, for Tab to
+ *  know whether a single one matches. None once a space follows it. */
+export function skillMatches(
+  slot: AssistantSlotView,
+  typed: string,
+): AssistantSkillView[] {
+  if (!typed.startsWith("/") || /\s/.test(typed)) {
+    return [];
+  }
+  const prefix = typed.slice(1);
+  return (slot.skills ?? []).filter((s) => s.name.startsWith(prefix));
+}
+
+/** A skill `/` may complete: a broken one is shown, with why, and that is
+ *  all. */
+const usable = (s: AssistantSkillView): boolean => (s.broken ?? "") === "";
+
+/** The picker under the prompt line, for what is typed now. A click on a
+ *  usable skill completes its name, as Tab does. */
+function paintPicker(composer: Composer, slot: AssistantSlotView): void {
+  const items = skillMatches(slot, composer.input.value)
+    .slice(0, PICKER_ROWS)
+    .map((s) => {
+      const li = document.createElement("li");
+      li.className = "assistant-skill";
+      const name = document.createElement("span");
+      name.className = "assistant-skill-name";
+      name.textContent = `/${s.name}`;
+      const what = document.createElement("span");
+      what.className = "assistant-skill-desc";
+      what.textContent = usable(s) ? s.description : (s.broken ?? "");
+      li.append(name, what);
+      if (!usable(s)) {
+        li.dataset["broken"] = "true";
+        li.setAttribute("aria-disabled", "true");
+        // Not a blur, and not a completion.
+        li.addEventListener("mousedown", (e) => e.preventDefault());
+        return li;
+      }
+      li.addEventListener("mousedown", (e) => {
+        // Not a blur: the field keeps the caret.
+        e.preventDefault();
+        composer.input.value = `/${s.name} `;
+        paintPicker(composer, slot);
+      });
+      return li;
+    });
+  composer.picker.replaceChildren(...items);
+  composer.picker.hidden = items.length === 0;
 }
 
 /** The input takes the caret when the panel becomes active, and lets go of
@@ -119,6 +185,15 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
     }
     e.preventDefault();
     e.stopPropagation();
+    // Tab completes the skill name when only one matches.
+    if (e.key === "Tab") {
+      const only = skillMatches(now, field.value).filter(usable);
+      if (only.length === 1 && only[0] !== undefined) {
+        field.value = `/${only[0].name} `;
+        paintPicker(composer, now);
+      }
+      return;
+    }
     if (e.key !== "Enter" || now.pending) {
       return;
     }
@@ -136,11 +211,21 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
     sent.set(dom, field.value);
     this.send({ action: "assistant_submit", slot_id: now.slot_id, text: field.value });
   });
+  field.addEventListener("input", () => {
+    const now = views.get(dom);
+    if (now !== undefined) {
+      paintPicker(composer, now);
+    }
+  });
   line.append(promptMark("›"), field);
+  const picker = document.createElement("ul");
+  picker.className = "assistant-skills";
+  picker.hidden = true;
   const hint = document.createElement("div");
   hint.className = "assistant-hint";
-  root.append(line, hint);
-  return { root, input: field, hint };
+  root.append(picker, line, hint);
+  const composer: Composer = { root, input: field, picker, hint };
+  return composer;
 }
 
 /** `line` as text runs, each character outside printable ASCII in its own
@@ -177,13 +262,67 @@ function paintHint(this: Screen, hint: HTMLElement, slot: AssistantSlotView): vo
   } else {
     parts.push(kbd("Enter"), " ", this.t("assistant-hint-send"));
     const newest = slot.turns[lastActionable(slot)];
-    if (newest !== undefined) {
+    if (newest?.kind === "steps") {
+      // Already translated by the host: "See the 3".
+      parts.push("  ·  ", kbd("Enter"), " ", newest.found ?? "");
+    } else if (newest !== undefined) {
       const what =
         newest.kind === "command" ? "assistant-hint-open" : "assistant-hint-apply";
       parts.push("  ·  ", kbd("Enter"), " ", this.t(what));
     }
   }
   hint.replaceChildren(...parts);
+}
+
+/** A run's steps (bridge 127): one line that folds and unfolds them, a row
+ *  per step when unfolded, and "See the N" when its find counted files. */
+function paintSteps(
+  this: Screen,
+  item: HTMLElement,
+  slot: AssistantSlotView,
+  turn: AssistantTurnView,
+  i: number,
+  newest: boolean,
+): void {
+  const number = (slot.first ?? 0) + i;
+  const open = turn.unfolded === true;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "assistant-steps";
+  toggle.setAttribute("aria-expanded", String(open));
+  const label = document.createElement("span");
+  label.className = "assistant-text";
+  label.textContent = turn.text;
+  toggle.append(promptMark(open ? "▾" : "▸"), label);
+  toggle.addEventListener("click", () => {
+    this.send({ action: "assistant_unfold", slot_id: slot.slot_id, turn: number });
+  });
+  item.append(toggle);
+  if (open) {
+    const rows = document.createElement("ol");
+    rows.className = "assistant-step-list";
+    for (const row of turn.rows ?? []) {
+      const li = document.createElement("li");
+      li.className = "assistant-step-row";
+      li.textContent = row;
+      rows.append(li);
+    }
+    item.append(rows);
+  }
+  const found = turn.found ?? "";
+  if (found !== "") {
+    const see = document.createElement("button");
+    see.type = "button";
+    see.className = "assistant-found";
+    if (newest) {
+      see.append(kbd("↵"), " ");
+    }
+    see.append(found);
+    see.addEventListener("click", () => {
+      this.send({ action: "assistant_apply", slot_id: slot.slot_id, turn: number });
+    });
+    item.append(see);
+  }
 }
 
 export function paintAssistant(
@@ -275,6 +414,8 @@ export function paintAssistant(
         warn.textContent = this.t("assistant-command-non-ascii");
         item.append(warn);
       }
+    } else if (turn.kind === "steps") {
+      paintSteps.call(this, item, slot, turn, i, i === newestActionable);
     } else {
       item.append(text);
     }
@@ -293,6 +434,13 @@ export function paintAssistant(
     list.append(item);
   });
   if (slot.pending) {
+    // What the run has done so far, one row per step, above the cursor.
+    for (const row of slot.live ?? []) {
+      const live = document.createElement("li");
+      live.className = "assistant-live-row";
+      live.textContent = row;
+      list.append(live);
+    }
     const thinking = document.createElement("li");
     thinking.className = "assistant-thinking";
     const cursor = document.createElement("span");
@@ -336,6 +484,8 @@ export function paintAssistant(
   input.setAttribute("aria-label", this.t("assistant-placeholder"));
   composer.root.dataset["pending"] = String(slot.pending);
   paintHint.call(this, composer.hint, slot);
+  // The skills may arrive after the `/` was typed.
+  paintPicker(composer, slot);
   // Only the list is replaced: taking the field out of the DOM, even to put
   // it back, drops its focus and the caret in the middle of a word. And
   // only when what it shows changed: any update repainted it, and a
@@ -343,6 +493,7 @@ export function paintAssistant(
   const shown = JSON.stringify([
     slot.turns,
     slot.pending,
+    slot.live,
     slot.empty,
     slot.first,
     this.t("assistant-thinking"),

@@ -30,6 +30,8 @@ pub struct AiFake {
     pub gate_test: Option<Arc<Gate>>,
     /// Set when the held test's future is dropped.
     pub test_dropped: Arc<std::sync::atomic::AtomicBool>,
+    /// Set when a run's task is cancelled.
+    pub run_cancelled: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Flips its flag when dropped: a future that holds it was abandoned.
@@ -543,10 +545,14 @@ pub struct Fake {
     >,
     /// The directories that were asked to be created.
     pub created: std::sync::Mutex<Vec<VPath>>,
-    /// What `ai.chat` answers (ADR 0186); `None` = `Unsupported`, like a
-    /// daemon with no assistant.
+    /// The turn an `ai.run` ends with (ADR 0186, 0199); `None` =
+    /// `Unsupported`, like a daemon with no assistant.
     pub ai_turn: Option<norte_proto::methods::AiChatTurn>,
-    /// Holds `ai.chat`'s answer until opened: "still thinking" as a fact.
+    /// The run's events before its turn, sent at once.
+    pub ai_steps: Vec<norte_proto::methods::AiRunEvent>,
+    /// What `ai.skills` lists.
+    pub ai_skill_list: Vec<norte_proto::methods::AiSkillInfo>,
+    /// Holds the run's turn until opened: "still thinking" as a fact.
     pub gate_chat: Option<Arc<Gate>>,
     /// Settings → AI (ADR 0194).
     pub ai: AiFake,
@@ -1443,18 +1449,83 @@ impl HostBackend for Fake {
         })
     }
 
-    fn ai_chat(
+    fn ai_run(
         &self,
-        _params: norte_proto::methods::AiChatParams,
-    ) -> BoxFuture<'static, Result<norte_proto::methods::AiChatTurn, Error>> {
+        params: norte_proto::methods::AiRunParams,
+    ) -> BoxFuture<
+        'static,
+        Result<
+            (
+                norte_ui_host::backend::HostTask,
+                tokio::sync::mpsc::Receiver<norte_proto::methods::AiRunEvents>,
+            ),
+            Error,
+        >,
+    > {
+        use norte_proto::methods::{AiRunEvent, AiRunEvents};
+        self.ai
+            .calls
+            .lock()
+            .expect("lock")
+            .push(format!("ai_run:{}", params.skill.unwrap_or_default()));
         let turn = self.ai_turn.clone();
+        let steps = self.ai_steps.clone();
         let gate = self.gate_chat.clone();
+        let cancelled = Arc::clone(&self.ai.run_cancelled);
         Box::pin(async move {
-            if let Some(g) = gate {
-                g.wait().await;
-            }
-            turn.ok_or(Error::Unsupported)
+            let turn = turn.ok_or(Error::Unsupported)?;
+            let task_id = norte_proto::TaskId::new(900);
+            let (ptx, prx) = tokio::sync::watch::channel(norte_proto::TaskProgress {
+                task_id,
+                kind: norte_proto::TaskKind::AiRun,
+                state: norte_proto::TaskState::Running,
+                bytes_done: 0,
+                bytes_total: None,
+                entries_done: 0,
+                entries_total: None,
+                current: None,
+                unreadable: None,
+                unvisited: None,
+            });
+            let (tx, rx) = tokio::sync::mpsc::channel(8);
+            tokio::spawn(async move {
+                let _progress = ptx;
+                if !steps.is_empty() {
+                    let _ = tx
+                        .send(AiRunEvents {
+                            task_id,
+                            events: steps,
+                        })
+                        .await;
+                }
+                if let Some(g) = gate {
+                    g.wait().await;
+                }
+                let events = vec![AiRunEvent::Turn { turn }];
+                let _ = tx.send(AiRunEvents { task_id, events }).await;
+            });
+            let task = norte_ui_host::backend::HostTask {
+                id: task_id,
+                progress: prx,
+                cancel: Arc::new(move || cancelled.store(true, Ordering::SeqCst)),
+                pause: None,
+                cola: None,
+                foreign: false,
+            };
+            Ok((task, rx))
         })
+    }
+
+    fn ai_skills(
+        &self,
+    ) -> BoxFuture<'static, Result<Vec<norte_proto::methods::AiSkillInfo>, Error>> {
+        self.ai
+            .calls
+            .lock()
+            .expect("lock")
+            .push("ai_skills".to_owned());
+        let list = self.ai_skill_list.clone();
+        Box::pin(async move { Ok(list) })
     }
 
     fn ai_status(&self) -> BoxFuture<'static, Result<norte_proto::methods::AiStatusResult, Error>> {

@@ -1315,14 +1315,14 @@ pub async fn run(
             } => {
                 crate::jobs::harvest_goto_index(app, &mut work, res);
             }
-            res = async {
-                // The assistant's turn (ADR 0186).
+            msg = async {
+                // The assistant's run (ADR 0186, 0199): its steps, then its turn.
                 match &mut work.assistant {
-                    Some(h) => h.await,
+                    Some(job) => job.next().await,
                     None => std::future::pending().await,
                 }
             } => {
-                crate::assistant::harvest(app, &mut work, res);
+                crate::assistant::harvest(app, &mut work, msg);
             }
             Some(res) = work.ai_settings.join_next(), if !work.ai_settings.is_empty() => {
                 // Settings → AI (ADR 0194).

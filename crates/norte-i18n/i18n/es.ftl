@@ -860,6 +860,14 @@ assistant-placeholder = Pide en palabras y pulsa Intro
 assistant-thinking = pensando…
 assistant-thinking-esc = Esc cancela
 assistant-cancelled = cancelado
+assistant-no-skill = no hay ninguna skill llamada { $name }: escribe / para verlas
+assistant-skill-broken = la skill { $name } no se puede usar: { $why }
+assistant-skill-broken-mark = rota
+assistant-steps = { $n } pasos · { $secs } s
+assistant-steps-one = 1 paso · { $secs } s
+assistant-see-found = Ver los { $n }
+assistant-at-least = al menos { $n }
+assistant-step-refused = rechazado
 assistant-cancel = Cancelar
 assistant-unparsable = esta orden no se entiende aquí; escríbela con : para ver por qué
 assistant-empty = Pide en palabras: «copia los PDF de este mes al otro panel», «¿qué ocupa más aquí?». Cada orden que proponga te espera.
@@ -2348,6 +2356,7 @@ gui-task-kind-split = partir
 gui-task-kind-combine = juntar
 gui-task-kind-sync-plan = plan
 gui-task-kind-sync = sincronizar
+gui-task-kind-ai-run = asistente
 # La lanzó OTRO cliente de la misma sesión. Se pinta igual y se cancela igual
 # —es la misma sesión—, pero el tablero lo dice: una operación que uno no ha
 # pedido y no se distingue de las suyas es una sorpresa.

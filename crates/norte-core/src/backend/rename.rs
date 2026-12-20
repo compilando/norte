@@ -6,6 +6,14 @@ use norte_proto::{Error, TaskId, VPath};
 
 use super::{AI_CALL_TIMEOUT, AI_CHAT_TIMEOUT, Backend, TaskRef};
 
+/// The skill files, read off the loop (rule 2).
+async fn load_skills(engine: &crate::Engine) -> Result<crate::ai_skills::Catalogue, Error> {
+    let dir = super::ai_settings::config_dir(engine);
+    crate::blocking::spawn_blocking(move || crate::ai_skills::load(&dir))
+        .await
+        .map_err(|_| Error::Internal { panic: true })
+}
+
 impl Backend {
     /// The REVIEWABLE plan for a batch of renames inside `dir` (spec §17,
     /// ADR 0042). Mutates NOTHING: no Task, no journal.
@@ -159,6 +167,57 @@ impl Backend {
                     .map_err(|_| Error::ProviderUnavailable { retryable: true })?
             }
             Self::Remote(r) => r.ai_chat(params).await.map(|res| res.turn),
+        }
+    }
+
+    /// The assistant as a task (`ai.run`, 1.1.0, ADR 0199): its steps and
+    /// its turn arrive on the receiver; the task's end says why a run gave
+    /// no turn. Reads metadata, mutates nothing.
+    ///
+    /// # Errors
+    /// `Unsupported` with no provider; the AI gate with its reason;
+    /// `Internal` for a skill that is not (or no longer) usable — the panel
+    /// refuses an unknown one before sending.
+    pub async fn ai_run(
+        &self,
+        params: norte_proto::methods::AiRunParams,
+    ) -> Result<
+        (
+            TaskRef,
+            tokio::sync::mpsc::Receiver<norte_proto::methods::AiRunEvents>,
+        ),
+        Error,
+    > {
+        match self {
+            Self::Embedded(engine) => {
+                let skills = load_skills(engine).await?;
+                if let Some(name) = &params.skill
+                    && skills.get(name).is_none()
+                {
+                    tracing::debug!(skill = %name, "ai.run: no such usable skill");
+                    return Err(Error::Internal { panic: false });
+                }
+                let limits = crate::ai_run::AiRunLimits::default();
+                let (handle, rx) =
+                    engine.ai_run_as(params, skills, limits, crate::journal::Actor::User)?;
+                Ok((TaskRef::from_handle(&handle), rx))
+            }
+            Self::Remote(r) => r
+                .ai_run(&params)
+                .await
+                .map(|(t, rx)| (TaskRef::from(t), rx)),
+        }
+    }
+
+    /// The assistant's skills (`ai.skills`, 1.1.0): usable and broken, as
+    /// the `/` picker lists them.
+    ///
+    /// # Errors
+    /// `Unsupported` from a daemon without it.
+    pub async fn ai_skills(&self) -> Result<Vec<norte_proto::methods::AiSkillInfo>, Error> {
+        match self {
+            Self::Embedded(engine) => Ok(load_skills(engine).await?.to_wire().skills),
+            Self::Remote(r) => r.ai_skills().await.map(|res| res.skills),
         }
     }
 

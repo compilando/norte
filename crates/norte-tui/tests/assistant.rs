@@ -14,6 +14,20 @@ use norte_tui::jobs::InFlight;
 
 struct Scripted(Mutex<Vec<String>>);
 
+/// A reply that never comes: the run stays in flight.
+const PENDING: &str = "<pending>";
+
+/// Set when a [`PENDING`] reply's stream is dropped — the run was
+/// cancelled. A static is safe: nextest runs each test in its own process.
+static PENDING_DROPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct OnDrop;
+impl Drop for OnDrop {
+    fn drop(&mut self) {
+        PENDING_DROPPED.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 #[async_trait]
 impl AiProvider for Scripted {
     #[expect(clippy::unnecessary_literal_bound, reason = "the trait's signature")]
@@ -28,6 +42,15 @@ impl AiProvider for Scripted {
     }
     async fn chat(&self, _req: ChatRequest) -> Result<ChatStream, AiError> {
         let next = self.0.lock().expect("script").remove(0);
+        if next == PENDING {
+            let guard = OnDrop;
+            return Ok(futures::stream::pending()
+                .map(move |x: Result<String, AiError>| {
+                    let _ = &guard;
+                    x
+                })
+                .boxed());
+        }
         Ok(futures::stream::iter(vec![Ok(next)]).boxed())
     }
     async fn list_models(&self) -> Result<Vec<ModelInfo>, AiError> {
@@ -50,8 +73,28 @@ fn entry(dir: &VPath, name: &str) -> Entry {
 }
 
 fn rig(script: &[&str], enabled: bool) -> (App, Backend) {
+    rig_on(script, enabled, Arc::new(norte_testkit::MemProvider::new()))
+}
+
+/// [`rig`] over a provider holding `mem:///d/a.pdf` and `mem:///d/b.txt`,
+/// so a `find` counts something.
+async fn rig_with_files(script: &[&str]) -> (App, Backend) {
+    use norte_vfs::Provider as _;
+    let mem = Arc::new(norte_testkit::MemProvider::new());
+    mem.mkdir(&vp("mem:///d")).await.expect("mkdir");
+    for f in ["mem:///d/a.pdf", "mem:///d/b.txt"] {
+        let mut sink = mem.write(&vp(f)).await.expect("write");
+        sink.write(bytes::Bytes::from_static(b"x"))
+            .await
+            .expect("chunk");
+        sink.commit().await.expect("commit");
+    }
+    rig_on(script, true, mem)
+}
+
+fn rig_on(script: &[&str], enabled: bool, mem: Arc<norte_testkit::MemProvider>) -> (App, Backend) {
     let engine = norte_core::Engine::new();
-    engine.register_provider(Arc::new(norte_testkit::MemProvider::new()));
+    engine.register_provider(mem);
     engine.set_ai_provider(Arc::new(Scripted(Mutex::new(
         script.iter().map(|s| (*s).to_owned()).collect(),
     ))));
@@ -69,10 +112,229 @@ fn rig(script: &[&str], enabled: bool) -> (App, Backend) {
 async fn ask(app: &mut App, backend: &Backend, work: &mut InFlight, text: &str) {
     app.assistant.push_str(text);
     norte_tui::assistant::submit(app, backend, work);
-    let handle = work.assistant.take().expect("a turn in flight");
-    let res = handle.await;
-    work.assistant = None;
-    norte_tui::assistant::harvest(app, work, res);
+    assert!(work.assistant.is_some(), "a run in flight");
+    while work.assistant.is_some() {
+        pump_once(app, work).await;
+    }
+}
+
+/// One message of the run's driver, handled as the loop does.
+async fn pump_once(app: &mut App, work: &mut InFlight) {
+    let msg = work.assistant.as_mut().expect("a run").next().await;
+    norte_tui::assistant::harvest(app, work, msg);
+}
+
+/// Pumps until the run's first step has its count.
+async fn until_a_step_is_done(app: &mut App, work: &mut InFlight) {
+    while app
+        .assistant
+        .live_steps()
+        .first()
+        .is_none_or(|r| r.count.is_none())
+    {
+        pump_once(app, work).await;
+    }
+}
+
+const FIND_PDF: &str = r#"{"kind":"tool","text":"","note":"","tool":"find","path":".","n":0,"name":"*.pdf","min_bytes":0,"max_bytes":0,"days":0,"recursive":true,"type":"file"}"#;
+const ANSWER: &str = r#"{"kind":"answer","text":"one pdf","note":""}"#;
+
+fn key(
+    c: crossterm::event::KeyCode,
+) -> (crossterm::event::KeyModifiers, crossterm::event::KeyCode) {
+    (crossterm::event::KeyModifiers::NONE, c)
+}
+
+async fn press(
+    app: &mut App,
+    backend: &Backend,
+    work: &mut InFlight,
+    code: crossterm::event::KeyCode,
+) {
+    let mut stream = futures::stream::pending();
+    let mut events = norte_tui::console::Console::detached(&mut stream);
+    let (m, c) = key(code);
+    norte_tui::assistant::on_key(app, backend, &mut events, work, &sh(), m, c).await;
+}
+
+#[tokio::test]
+async fn a_run_paints_its_steps_while_it_works() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend) = rig_with_files(&[FIND_PDF, PENDING]).await;
+    let mut work = InFlight::default();
+    app.open_assistant();
+    app.assistant.push_str("how many pdfs");
+    norte_tui::assistant::submit(&mut app, &backend, &mut work);
+    until_a_step_is_done(&mut app, &mut work).await;
+    let screen = painted(&app, 160, 40);
+    assert!(screen.contains("· find"), "the live step: {screen}");
+    assert!(app.assistant.pending(), "still working");
+}
+
+#[tokio::test]
+async fn a_finished_run_folds_its_steps_into_one_line() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend) = rig_with_files(&[FIND_PDF, ANSWER]).await;
+    let mut work = InFlight::default();
+    app.open_assistant();
+    ask(&mut app, &backend, &mut work, "how many pdfs").await;
+    let turns = app.assistant.turns();
+    assert!(
+        matches!(&turns[1], Turn::Steps { rows, .. } if rows.len() == 1),
+        "{turns:?}"
+    );
+    assert!(matches!(&turns[2], Turn::Answer(s) if s == "one pdf"));
+    let screen = painted(&app, 160, 40);
+    assert!(screen.contains("1 step ·"), "{screen}");
+    assert!(screen.contains("See the 1"), "{screen}");
+    assert!(!screen.contains("· find"), "folded: no row per step");
+}
+
+#[tokio::test]
+async fn space_unfolds_the_steps() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend) = rig_with_files(&[FIND_PDF, ANSWER]).await;
+    let mut work = InFlight::default();
+    app.open_assistant();
+    ask(&mut app, &backend, &mut work, "how many pdfs").await;
+    while app.assistant.cursor() > 1 {
+        app.assistant.up();
+    }
+    let steps = app.assistant.first() + 1;
+    press(
+        &mut app,
+        &backend,
+        &mut work,
+        crossterm::event::KeyCode::Char(' '),
+    )
+    .await;
+    assert!(app.assistant.unfolded(steps));
+    assert!(
+        app.assistant.input().is_empty(),
+        "Space unfolded, it did not type"
+    );
+    assert!(painted(&app, 160, 40).contains("· find"));
+    press(
+        &mut app,
+        &backend,
+        &mut work,
+        crossterm::event::KeyCode::Char(' '),
+    )
+    .await;
+    assert!(!app.assistant.unfolded(steps));
+}
+
+#[tokio::test]
+async fn enter_on_found_files_opens_a_results_tab() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend) = rig_with_files(&[FIND_PDF, ANSWER]).await;
+    let mut work = InFlight::default();
+    app.open_assistant();
+    ask(&mut app, &backend, &mut work, "how many pdfs").await;
+    while app.assistant.cursor() > 1 {
+        app.assistant.up();
+    }
+    press(
+        &mut app,
+        &backend,
+        &mut work,
+        crossterm::event::KeyCode::Enter,
+    )
+    .await;
+    let pane = app.focused();
+    assert!(pane.is_results(), "a results tab has the focus");
+    assert_eq!(pane.results().expect("results").root(), &vp("mem:///d"));
+}
+
+#[tokio::test]
+async fn a_slash_shows_the_matching_skills() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend) = rig(&[], true);
+    let mut work = InFlight::default();
+    app.open_assistant();
+    for c in ['/', 'c'] {
+        press(
+            &mut app,
+            &backend,
+            &mut work,
+            crossterm::event::KeyCode::Char(c),
+        )
+        .await;
+    }
+    let screen = painted(&app, 160, 40);
+    assert!(
+        screen.contains("count"),
+        "the built-in skill is offered: {screen}"
+    );
+    assert!(!screen.contains("largest"), "only the ones that match");
+    assert!(norte_tui::assistant::types_text(
+        &app,
+        crossterm::event::KeyModifiers::NONE,
+        crossterm::event::KeyCode::Tab
+    ));
+    press(
+        &mut app,
+        &backend,
+        &mut work,
+        crossterm::event::KeyCode::Tab,
+    )
+    .await;
+    assert_eq!(app.assistant.input(), "/count ");
+}
+
+/// A broken skill file is listed with its reason, not left out: the reader
+/// wrote it and would otherwise never learn why `/` does not offer it.
+#[tokio::test]
+async fn a_broken_skill_is_listed_with_its_reason() {
+    use norte_proto::methods::{AiSkillContent, AiSkillInfo, AiSkillSource};
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, _backend) = rig(&[], true);
+    app.open_assistant();
+    app.assistant.set_skills(vec![AiSkillInfo {
+        name: "bad".into(),
+        title: "bad".into(),
+        description: String::new(),
+        family: "basic".into(),
+        content: AiSkillContent::None,
+        source: AiSkillSource::User,
+        broken: Some("bad.md: unknown tool read".into()),
+    }]);
+    app.assistant.push_str("/b");
+    let screen = painted(&app, 160, 40);
+    assert!(screen.contains("/bad"), "{screen}");
+    assert!(screen.contains("unknown tool read"), "{screen}");
+    assert!(screen.contains("broken"), "{screen}");
+}
+
+#[tokio::test]
+async fn esc_cancels_the_run() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend) = rig_with_files(&[FIND_PDF, PENDING]).await;
+    let mut work = InFlight::default();
+    app.open_assistant();
+    app.assistant.push_str("how many pdfs");
+    norte_tui::assistant::submit(&mut app, &backend, &mut work);
+    until_a_step_is_done(&mut app, &mut work).await;
+    press(
+        &mut app,
+        &backend,
+        &mut work,
+        crossterm::event::KeyCode::Esc,
+    )
+    .await;
+    assert!(work.assistant.is_none());
+    assert!(matches!(
+        app.assistant.turns().last(),
+        Some(Turn::Failed(s)) if s == &norte_i18n::t("assistant-cancelled")
+    ));
+    // The run itself stops: the provider's pending reply is dropped.
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !PENDING_DROPPED.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the run was cancelled");
 }
 
 const ORDER: &str = r#"{"kind":"order","text":"sel ext:pdf | cp >other","note":"copies the pdf"}"#;
@@ -233,12 +495,14 @@ async fn a_command_with_a_letter_outside_ascii_says_so() {
     let mut work = InFlight::default();
     ask(&mut app, &backend, &mut work, "fetch it").await;
     app.open_assistant();
-    let screen = painted(&app, 120, 16);
+    // The panel takes a third of the row: wide enough for the warning's
+    // first line.
+    let screen = painted(&app, 160, 16);
     assert!(screen.contains(&warning), "{screen}");
     let (mut app, backend) = rig(&[COMMAND], true);
     ask(&mut app, &backend, &mut work, "say hi").await;
     app.open_assistant();
-    let screen = painted(&app, 120, 16);
+    let screen = painted(&app, 160, 16);
     assert!(
         !screen.contains(&warning),
         "plain ASCII says nothing: {screen}"

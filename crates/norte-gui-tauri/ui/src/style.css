@@ -2006,6 +2006,126 @@ button.status-item:hover {
   font-size: 0.92em;
 }
 
+/* A run's steps (ADR 0199): the trail of what it looked at, folded to one
+   muted line that opens; what a find counted is the one thing to act on. */
+.assistant-turn[data-kind="steps"] {
+  padding-left: var(--assistant-gutter);
+}
+.assistant-steps {
+  display: flex;
+  align-items: baseline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted, var(--info-fg));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.assistant-steps .assistant-prompt,
+.assistant-steps .assistant-text {
+  color: inherit;
+  font-weight: 400;
+}
+.assistant-steps:hover {
+  color: var(--fg);
+}
+.assistant-steps:focus-visible,
+.assistant-found:focus-visible {
+  outline: 2px solid var(--focus-border, var(--border-focus));
+  outline-offset: 2px;
+}
+.assistant-step-list {
+  margin: 0.35em 0 0 0.3ch;
+  padding: 0 0 0 calc(var(--assistant-gutter) - 0.3ch);
+  border-left: 1px solid var(--separator, var(--border));
+  list-style: none;
+  color: var(--info-fg);
+  font-size: 0.92em;
+}
+.assistant-step-row,
+.assistant-live-row {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.assistant-step-row::before,
+.assistant-live-row::before {
+  content: "· ";
+  color: var(--muted, var(--info-fg));
+}
+.assistant-live-row {
+  padding-left: var(--assistant-gutter);
+  color: var(--info-fg);
+  font-size: 0.92em;
+}
+.assistant-found {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  margin-top: 0.45em;
+  padding: 0.2em 0.7em;
+  border: 1px solid var(--border-focus);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--border-focus) 10%, transparent);
+  color: var(--border-focus);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease-out;
+}
+.assistant-found:hover {
+  background: color-mix(in srgb, var(--border-focus) 20%, transparent);
+}
+
+/* The skills `/` could be, just above the prompt line. */
+.assistant-skills {
+  margin: 0 0 0.5em;
+  padding: 0.3em 0;
+  border: 1px solid var(--separator, var(--border));
+  border-radius: 6px;
+  background: var(--widget-bg, var(--panel-bg));
+  box-shadow: 0 3px 14px -6px var(--widget-shadow, rgb(0 0 0 / 40%));
+  list-style: none;
+}
+.assistant-skills[hidden] {
+  display: none;
+}
+.assistant-skill {
+  display: flex;
+  gap: 1ch;
+  padding: 0.15em 0.8em;
+  cursor: pointer;
+}
+.assistant-skill:hover {
+  background: var(--hover, var(--panel-focus-bg));
+}
+.assistant-skill[data-broken="true"] {
+  cursor: default;
+}
+.assistant-skill[data-broken="true"]:hover {
+  background: transparent;
+}
+.assistant-skill[data-broken="true"] .assistant-skill-name {
+  color: var(--muted, var(--info-fg));
+  font-weight: 400;
+  text-decoration: line-through;
+}
+.assistant-skill[data-broken="true"] .assistant-skill-desc {
+  color: var(--warning-fg);
+}
+.assistant-skill-name {
+  flex: none;
+  color: var(--title-fg);
+  font-weight: 600;
+}
+.assistant-skill-desc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted, var(--info-fg));
+}
+
 /* Nothing yet: the prompt waits, with an example of what to ask. */
 .assistant-empty {
   display: flex;
