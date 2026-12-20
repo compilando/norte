@@ -16,8 +16,9 @@ expect-query :sel ext:pdf
 expect-shown :sel ext:pdf
 key Escape
 wait 0.5
-# And from the title bar's search button (native title bar: it sits here).
-click 775 10
+# And from the title bar's search button (native title bar: it sits at the
+# right, before the layout buttons, since 9394d79b).
+click 950 12
 type :sel ext:pdf
 shot button
 expect-query :sel ext:pdf
