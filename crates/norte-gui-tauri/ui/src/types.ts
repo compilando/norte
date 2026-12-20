@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 124;
+export const BRIDGE_VERSION = 125;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -661,10 +661,12 @@ export interface AssistantSlotView {
 
 /** One turn. `note` is painted below and smaller than `text`. */
 export interface AssistantTurnView {
-  kind: "reader" | "order" | "answer" | "failed";
+  kind: "reader" | "order" | "answer" | "command" | "failed";
   text: string;
   note: string;
   written_for: string;
+  /** For a command, the shell it was written for; empty otherwise (125). */
+  shell: string;
 }
 
 /** A color exactly as the shell SAID it, unresolved (bridge 95).

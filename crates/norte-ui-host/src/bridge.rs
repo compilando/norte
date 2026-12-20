@@ -653,7 +653,9 @@ use serde::{Deserialize, Serialize};
 ///   `AiPresetView`) and the action `ai_dialog { op, form }`.
 /// - **124**: the action `drag_out { slot_id, key, generation }` — files
 ///   dragged out of the window to the desktop (ADR 0196).
-pub const BRIDGE_VERSION: u32 = 124;
+/// - **125**: an assistant turn of kind `command` and its `shell` — a
+///   system command the reader opens in a new terminal tab.
+pub const BRIDGE_VERSION: u32 = 125;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

@@ -87,6 +87,187 @@ async fn apply_opens_the_usual_confirmation() {
     assert!(!snap.dialogs.is_empty(), "the trash asks first");
 }
 
+/// A command turn is projected with its shell, and Apply opens it in a NEW
+/// terminal tab named for what it is — never in a shell already there. The
+/// pane here is `mem://`, not local: the tab starts in the home folder
+/// rather than refusing, because a system command does not need the pane's
+/// folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn applying_a_command_turn_starts_a_terminal_tab_with_the_line() {
+    let turn = AiChatTurn::Command {
+        shell: "sh".into(),
+        line: "echo hi".into(),
+        why: "Says hi.".into(),
+    };
+    let (h, _snap) = host_tree(with_turn(Some(turn))).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "say hi").await;
+    let a = assistant_of(&snap).expect("open");
+    assert_eq!(a.turns[1].kind, "command");
+    assert_eq!(a.turns[1].text, "echo hi");
+    assert_eq!(a.turns[1].note, "Says hi.");
+    assert_eq!(a.turns[1].shell, "sh");
+    assert_eq!(a.turns[0].shell, "", "only a command carries one");
+    let slot_id = a.slot_id;
+    h.dispatch(UiAction::AssistantApply { slot_id, turn: 1 })
+        .await
+        .expect("host alive");
+    let label = norte_i18n::t_in(norte_i18n::Lang::Es, "assistant-open-terminal");
+    let t = super::terminals::terminal_until(&mut sub, |t| {
+        t.instances
+            .iter()
+            .any(|i| i.name.as_deref() == Some(label.as_str()))
+    })
+    .await;
+    assert_eq!(t.instances.len(), 1, "one new tab, nothing else");
+    // The keyboard stays on the assistant: a second or held Enter must not
+    // reach the shell and submit a line nobody has read yet.
+    let snap = wait_snapshot(&h, &mut sub, "the frame after the tab", has_terminal).await;
+    assert_eq!(
+        active_slot(&snap),
+        Some(slot_id),
+        "the assistant keeps the keys"
+    );
+}
+
+/// The slot whose role is Active: where the keys go.
+fn active_slot(snap: &norte_ui_host::ViewSnapshot) -> Option<u32> {
+    snap.layout
+        .placements
+        .iter()
+        .find(|p| p.role == Some(norte_ui_host::dto::SlotRole::Active))
+        .map(|p| p.slot_id)
+}
+
+/// A terminal panel behind another bottom tab comes forward with the new
+/// shell: otherwise Apply looks dead and the line lands unseen.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_brings_a_terminal_behind_a_tab_forward() {
+    use norte_frontend::layout::{Dir, KindId, Node, SlotId};
+    let turn = AiChatTurn::Command {
+        shell: "sh".into(),
+        line: "echo hi".into(),
+        why: "Says hi.".into(),
+    };
+    let layout = Node::Split {
+        dir: Dir::Vertical,
+        children: vec![
+            Node::Split {
+                dir: Dir::Horizontal,
+                children: vec![
+                    Node::slot(SlotId(1), KindId::browser()),
+                    Node::slot(SlotId(5), KindId::new("assistant")),
+                ],
+                sizes: vec![
+                    norte_frontend::layout::Size::Weight(1),
+                    norte_frontend::layout::Size::Fixed(44),
+                ],
+            },
+            Node::Tabs {
+                children: vec![
+                    Node::slot(SlotId(8), KindId::new("log")),
+                    Node::slot(SlotId(9), KindId::new("terminal")),
+                ],
+                active: 0,
+            },
+        ],
+        sizes: vec![
+            norte_frontend::layout::Size::Weight(1),
+            norte_frontend::layout::Size::Fixed(12),
+        ],
+    };
+    let (h, _snap) = host_with_layout(with_turn(Some(turn)), layout).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "say hi").await;
+    let slot_id = assistant_of(&snap).expect("open").slot_id;
+    h.dispatch(UiAction::AssistantApply { slot_id, turn: 1 })
+        .await
+        .expect("host alive");
+    let snap = wait_snapshot(&h, &mut sub, "the terminal in front", |s| {
+        s.layout.placements.iter().any(|p| p.slot_id == 9)
+    })
+    .await;
+    assert!(
+        !snap.layout.placements.iter().any(|p| p.slot_id == 8),
+        "the log went behind"
+    );
+    assert_eq!(
+        active_slot(&snap),
+        Some(slot_id),
+        "the assistant keeps the keys"
+    );
+}
+
+/// A read-only window starts no program, and leaves no empty panel behind
+/// saying it tried.
+#[tokio::test]
+async fn a_read_only_window_opens_no_panel_for_a_command() {
+    let turn = AiChatTurn::Command {
+        shell: "sh".into(),
+        line: "echo hi".into(),
+        why: "Says hi.".into(),
+    };
+    let (h, _snap) = host_read_only(with_turn(Some(turn))).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "say hi").await;
+    let slot_id = assistant_of(&snap).expect("open").slot_id;
+    let ack = h
+        .dispatch(UiAction::AssistantApply { slot_id, turn: 1 })
+        .await
+        .expect("host alive");
+    assert!(matches!(ack, ActionAck::Unavailable { .. }), "{ack:?}");
+    let snap = wait_snapshot(&h, &mut sub, "a frame", |_| true).await;
+    assert!(!has_terminal(&snap), "no panel");
+}
+
+fn has_terminal(s: &norte_ui_host::ViewSnapshot) -> bool {
+    s.slots.iter().any(|x| matches!(x, SlotView::Terminal(_)))
+}
+
+/// A host over `layout`, with `effects`.
+async fn host_over(
+    backend: Arc<Fake>,
+    layout: norte_frontend::layout::Node,
+    effects: norte_ui_host::commands::Effects,
+) -> (UiHost, norte_ui_host::ViewSnapshot) {
+    UiHost::start(UiHostOptions {
+        backend,
+        initial_dir: dir(),
+        initial_dir_requested: false,
+        attach: false,
+        locale: "es".to_owned(),
+        keymap: norte_ui_host::keys::keymap_de_preset("orthodox").expect("preset"),
+        keymap_viewer: norte_ui_host::keys::keymap_visor_de_preset("orthodox").expect("preset"),
+        keymap_dialog: norte_ui_host::keys::preset_dialog_keymap("orthodox").expect("preset"),
+        layout,
+        viewport: (120, 40),
+        settings: test_settings(),
+        paths: norte_ui_host::settings::HostPaths::default(),
+        theme: norte_ui_host::pickers::HostTheme::default(),
+        user_layouts: Vec::new(),
+        profile: None,
+        columns: norte_ui_host::default_columns(),
+        effects,
+        log_ring: None,
+    })
+    .await
+    .expect("starts")
+}
+
+async fn host_with_layout(
+    backend: Arc<Fake>,
+    layout: norte_frontend::layout::Node,
+) -> (UiHost, norte_ui_host::ViewSnapshot) {
+    host_over(backend, layout, norte_ui_host::commands::Effects::Full).await
+}
+
+async fn host_read_only(backend: Arc<Fake>) -> (UiHost, norte_ui_host::ViewSnapshot) {
+    let layout = norte_frontend::layout::presets::tree("simple").expect("layout");
+    host_over(backend, layout, norte_ui_host::commands::Effects::SoloRead).await
+}
+
 /// Review Focus 5 in the window: after the active pane changes — a click, no
 /// `cd` — the order says it was written for another folder.
 #[tokio::test]

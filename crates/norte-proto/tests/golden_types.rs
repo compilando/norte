@@ -1273,10 +1273,10 @@ fn golden_methods() {
     // result once per turn kind, and one of a kind a later daemon may add.
     // 236 → 249 in 1.1.0: Settings → AI. Every key origin and every test
     // reason appears, plus the shapes a later daemon may send. 249 → 250:
-    // `fs.list { sized }`.
+    // `fs.list { sized }`. 250 → 251: `AiChatTurn::Command`.
     assert_eq!(
         fixtures.len(),
-        250,
+        251,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -1354,6 +1354,18 @@ fn check_methods_ai_chat(fixtures: &BTreeMap<String, Value>) {
             turn: AiChatTurn::Order {
                 text: "sel ext:pdf age<30d | cp >other".to_owned(),
                 note: "copia 14 pdf de este mes".to_owned(),
+            },
+        },
+    );
+    // 1.1.0: a system command the reader runs in a new terminal tab.
+    check_one(
+        fixtures,
+        "ai_chat_result_command",
+        &AiChatResult {
+            turn: AiChatTurn::Command {
+                shell: "sh".to_owned(),
+                line: "systemctl --user restart pipewire".to_owned(),
+                why: "Restarts the sound server.".to_owned(),
             },
         },
     );

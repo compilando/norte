@@ -1486,10 +1486,13 @@ use crate::{
 /// size and mtime, which is what sorting by date or size needs. And
 /// [`Error::ProviderRejected`](crate::Error::ProviderRejected): an AI
 /// provider's refusal with its status and its own words, instead of an
-/// internal error.
+/// internal error. And [`AiChatTurn::Command`]: a system command the reader
+/// runs themselves.
 ///
 /// A **1.0 client against a 1.1 daemon** never calls them and loses nothing
-/// it had: `[ai]` is still read at start-up. A **1.1 client against a 1.0
+/// it had: `[ai]` is still read at start-up — except that `ai.chat` may now
+/// answer with a `command` turn where it used to write prose, which a 1.0
+/// client shows as "needs a newer norte". A **1.1 client against a 1.0
 /// daemon** does not negotiate ([`version_compatible`]: a client from the
 /// future); it gets `VERSION_MISMATCH` on connect, which only happens with
 /// a 1.0 daemon left running across the upgrade.
@@ -2606,8 +2609,10 @@ pub const AI_ORGANIZE_PLAN: &str = "ai.organize_plan";
 /// `ai.chat` — one assistant turn over the conversation so far (0.87.0, ADR
 /// 0186). Stateless: the client sends the whole conversation. Reads
 /// metadata only and mutates nothing; an [`AiChatTurn::Order`] is a proposal
-/// the reader applies through the methods that already exist (ADR 0050).
-/// Human connections only, behind the same AI gate as the rename plan.
+/// the reader applies through the methods that already exist (ADR 0050);
+/// an [`AiChatTurn::Command`] the reader runs in their own shell — the
+/// daemon never runs it (ADR 0198). Human connections only, behind the
+/// same AI gate as the rename plan.
 ///
 /// ```
 /// assert_eq!(norte_proto::methods::AI_CHAT, "ai.chat");
@@ -3786,6 +3791,21 @@ pub enum AiChatTurn {
     Answer {
         /// What to show.
         text: String,
+    },
+    /// A system command for the reader to run THEMSELVES (1.1.0): restart a
+    /// service, kill a process, install a package — what changes the system
+    /// rather than files in the panes. norte never runs it; a frontend
+    /// offers it in a new terminal tab, typed and not submitted. A 1.0
+    /// client reads it as [`AiChatTurn::Unknown`].
+    Command {
+        /// The shell it was written for: `"sh"` (Unix) or `"powershell"`
+        /// (Windows), chosen by the daemon from its OS.
+        shell: String,
+        /// One line, vetted by the daemon: no newline and no control
+        /// character, so it can be typed without being submitted.
+        line: String,
+        /// One sentence on why, from the model.
+        why: String,
     },
     /// A kind this client does not know yet: a newer daemon inside the
     /// window may add one. Never emitted; a client says it needs a newer

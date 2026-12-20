@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Screen } from "../src/render";
-import { lastOrder, paintAssistant } from "../src/render/assistant";
+import { lastActionable, paintAssistant } from "../src/render/assistant";
 import type { SlotDom } from "../src/render/dom";
 import type { AssistantSlotView, AssistantTurnView, UiAction } from "../src/types";
 
@@ -41,12 +41,21 @@ const order: AssistantTurnView = {
   text: "sel ext:pdf | cp >other",
   note: "",
   written_for: "",
+  shell: "",
 };
 const reader: AssistantTurnView = {
   kind: "reader",
   text: "copy",
   note: "",
   written_for: "",
+  shell: "",
+};
+const command: AssistantTurnView = {
+  kind: "command",
+  text: "systemctl --user restart pipewire",
+  note: "Restarts the sound server.",
+  written_for: "",
+  shell: "sh",
 };
 
 function key(field: HTMLInputElement, k: string): void {
@@ -59,9 +68,44 @@ function key(field: HTMLInputElement, k: string): void {
 Element.prototype.scrollIntoView = (): void => {};
 
 describe("the assistant's field", () => {
-  it("finds the newest order", () => {
-    expect(lastOrder(view({}))).toBe(-1);
-    expect(lastOrder(view({ turns: [order, reader, order, reader] }))).toBe(2);
+  it("finds the newest order or command", () => {
+    expect(lastActionable(view({}))).toBe(-1);
+    expect(lastActionable(view({ turns: [order, reader, order, reader] }))).toBe(2);
+    expect(lastActionable(view({ turns: [order, command, reader] }))).toBe(1);
+  });
+
+  it("paints a command with its shell, opens it, and copies it", async () => {
+    const { dom, screen, sent } = rig();
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (s: string): Promise<void> => {
+          copied = s;
+          return Promise.resolve();
+        },
+      },
+    });
+    paintAssistant.call(screen, dom, view({ turns: [reader, command], first: 4 }));
+    const item = dom.scroller.querySelector('li[data-kind="command"]') as HTMLElement;
+    expect(item.textContent).toContain("systemctl --user restart pipewire");
+    expect(item.textContent).toContain("Restarts the sound server.");
+    expect(item.querySelector(".assistant-shell")?.textContent).toBe("sh");
+    (item.querySelector(".assistant-apply") as HTMLButtonElement).click();
+    expect(sent.at(-1)).toEqual({ action: "assistant_apply", slot_id: 7, turn: 5 });
+    expect(item.querySelector(".assistant-apply")?.textContent).toContain(
+      "assistant-open-terminal",
+    );
+    (item.querySelector(".assistant-copy") as HTMLButtonElement).click();
+    await Promise.resolve();
+    expect(copied).toBe("systemctl --user restart pipewire");
+
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    key(field, "Enter");
+    expect(sent.at(-1)).toEqual({ action: "assistant_apply", slot_id: 7, turn: 5 });
+    expect(dom.scroller.querySelector(".assistant-hint")?.textContent).toContain(
+      "assistant-hint-open",
+    );
   });
 
   it("Esc while thinking cancels; an empty Enter applies the newest order", () => {
@@ -124,6 +168,7 @@ describe("copying from the conversation", () => {
     text: "There are 12 PNG files.",
     note: "",
     written_for: "",
+    shell: "",
   };
 
   it("a repaint with the same turns keeps the list, and the selection on it", () => {

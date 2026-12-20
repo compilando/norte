@@ -517,16 +517,22 @@ pub struct AssistantSlotView {
 /// One turn of the assistant panel, already sanitized and translated.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssistantTurnView {
-    /// `reader`, `order`, `answer` or `failed`.
+    /// `reader`, `order`, `answer`, `command` (bridge 125) or `failed`.
     pub kind: String,
-    /// The text: what was typed, the order's line, the answer, or why not.
+    /// The text: what was typed, the order's or the command's line, the
+    /// answer, or why not.
     pub text: String,
-    /// For an order, what it does in the model's words; empty otherwise.
-    /// Painted BELOW and smaller than `text`: the line is what runs.
+    /// For an order, what it does; for a command, why — in the model's
+    /// words; empty otherwise. Painted BELOW and smaller than `text`: the
+    /// line is what runs.
     pub note: String,
     /// For an order written for another folder than the focused one, the
     /// sentence that says so; empty otherwise.
     pub written_for: String,
+    /// For a command, the shell it was written for (`sh`, `powershell`);
+    /// empty otherwise (bridge 125).
+    #[serde(default)]
+    pub shell: String,
 }
 
 /// An order typed in the box (bridge 115, ADR 0185).

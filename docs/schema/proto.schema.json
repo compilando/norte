@@ -123,6 +123,34 @@
           "type": "object"
         },
         {
+          "description": "A system command for the reader to run THEMSELVES (1.1.0): restart a\nservice, kill a process, install a package — what changes the system\nrather than files in the panes. norte never runs it; a frontend\noffers it in a new terminal tab, typed and not submitted. A 1.0\nclient reads it as [`AiChatTurn::Unknown`].",
+          "properties": {
+            "kind": {
+              "const": "command",
+              "type": "string"
+            },
+            "line": {
+              "description": "One line, vetted by the daemon: no newline and no control\ncharacter, so it can be typed without being submitted.",
+              "type": "string"
+            },
+            "shell": {
+              "description": "The shell it was written for: `\"sh\"` (Unix) or `\"powershell\"`\n(Windows), chosen by the daemon from its OS.",
+              "type": "string"
+            },
+            "why": {
+              "description": "One sentence on why, from the model.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "shell",
+            "line",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A kind this client does not know yet: a newer daemon inside the\nwindow may add one. Never emitted; a client says it needs a newer\nnorte instead of failing the whole result.",
           "properties": {
             "kind": {

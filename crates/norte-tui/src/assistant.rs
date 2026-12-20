@@ -4,6 +4,8 @@
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use norte_core::backend::Backend;
+use norte_frontend::assistant::Actionable;
+use norte_frontend::shell_profiles::ShellProfile;
 use norte_proto::Error;
 use norte_proto::methods::AiChatTurn;
 
@@ -83,6 +85,7 @@ pub async fn on_key(
     backend: &Backend,
     events: &mut Console<'_>,
     work: &mut InFlight,
+    shell: &ShellProfile,
     mods: KeyModifiers,
     code: KeyCode,
 ) {
@@ -111,7 +114,7 @@ pub async fn on_key(
         KeyCode::Enter if plain => {
             // Strictly empty: a line of spaces is not "apply".
             if app.assistant.input().is_empty() {
-                apply(app, backend, events, work).await;
+                apply(app, backend, events, work, shell).await;
             } else {
                 submit(app, backend, work);
             }
@@ -120,16 +123,27 @@ pub async fn on_key(
     }
 }
 
-/// Runs the order under the cursor through the box's executor, against the
-/// CURRENT pane: the same preview and confirmations as typing it with `:`.
+/// Acts on the turn under the cursor. An order runs through the box's
+/// executor, against the CURRENT pane: the same preview and confirmations
+/// as typing it with `:`. A command opens in a new terminal tab from
+/// `shell`, typed and not run.
 pub async fn apply(
     app: &mut App,
     backend: &Backend,
     events: &mut Console<'_>,
     work: &mut InFlight,
+    shell: &ShellProfile,
 ) {
-    let Some(text) = app.assistant.selected_order().map(str::to_owned) else {
-        return;
+    let text = match app.assistant.selected_actionable() {
+        Some(Actionable::Order(text)) => text.to_owned(),
+        Some(Actionable::Command(line)) => {
+            let line = line.to_owned();
+            if let Err(msg) = crate::termpanel::start_pasted(app, shell, &line) {
+                app.message = Some(msg);
+            }
+            return;
+        }
+        None => return,
     };
     let Ok(order) = norte_orders::parse(&text) else {
         // Vetted by the core's grammar; only a core newer than this

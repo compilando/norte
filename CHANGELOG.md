@@ -9,6 +9,14 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **The assistant proposes system commands** (ADR 0198). Ask it to restart
+  a service, kill a process or install a package and it replies with one
+  command line, the shell it is for and why. Enter on an empty line (or its
+  button) opens it in a new terminal-panel tab, typed and not run; the
+  keyboard stays in the assistant, so you go to the tab and press Enter
+  there. The window also offers Copy. norte never runs it. Protocol
+  1.1.0 gains `AiChatTurn::Command`; a 1.0 client shows "needs a newer
+  norte".
 - **More AI providers in Settings → AI**: Google Gemini, Google Vertex AI,
   OpenRouter, Mistral, Groq, DeepSeek, xAI and LM Studio, each a preset
   with its address filled in. Vertex AI needs no key: norte asks `gcloud`

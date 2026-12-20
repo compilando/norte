@@ -84,6 +84,15 @@ impl norte_frontend::terminals::TerminalShell for Pty {
     fn exit_code(&mut self) -> Option<i32> {
         self.0.exit_code()
     }
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
+    fn bracketed_paste(&self) -> bool {
+        self.0.screen().bracketed_paste()
+    }
+    fn alternate_screen(&self) -> bool {
+        self.0.screen().alternate_screen()
+    }
 }
 
 /// The panel's shells (spec 2026-10-09): the same model and rules as the
@@ -166,7 +175,7 @@ pub fn start_instance(
 ) -> Result<(), String> {
     // A local directory, with the same gate and phrase as `app.terminal`.
     let dir = crate::gestures::shell_cwd(app)?;
-    start_instance_in(app, profile, &dir)
+    start_instance_in(app, profile, &dir).map(drop)
 }
 
 /// Runs a user command (ADR 0177) in a new terminal-panel entry, opening the
@@ -194,7 +203,7 @@ pub fn start_user_command(
         icon: None,
         color: None,
     };
-    start_instance_in(app, &profile, &launch.cwd)
+    start_instance_in(app, &profile, &launch.cwd).map(drop)
 }
 
 /// Starts a command-bar order (ADR 0181) as a NEW entry of the terminal
@@ -234,7 +243,44 @@ pub fn start_order(
     Ok(())
 }
 
-/// [`start_instance`] in `dir` rather than the focused listing's.
+/// Opens a system command the assistant proposed: a NEW terminal-panel tab
+/// from `profile`, with `line` typed once its line editor reads and never
+/// run — the reader presses Enter. Never typed into a shell that is already
+/// there (ADR 0153). It starts in the focused folder when that is local,
+/// else in the home folder: a remote pane has no folder a shell can enter.
+///
+/// # Errors
+/// This layout cannot hold a terminal panel, the line is not one clean
+/// line, or the shell did not start.
+pub fn start_pasted(
+    app: &mut crate::app::App,
+    profile: &norte_frontend::shell_profiles::ShellProfile,
+    line: &str,
+) -> Result<(), String> {
+    if !norte_frontend::terminals::pasteable(line) {
+        return Err(norte_i18n::t("assistant-unparsable"));
+    }
+    // Shown, but the keyboard stays where it was: a second or held Enter
+    // reaching the new shell would submit a line nobody has read yet.
+    app.show_terminal();
+    if app.terminal_slot().is_none() {
+        return Err(norte_i18n::t("cmd-not-here"));
+    }
+    let dir = crate::gestures::shell_cwd(app)
+        .ok()
+        .or_else(std::env::home_dir)
+        .ok_or_else(|| norte_i18n::t("cmd-not-here"))?;
+    let id = start_instance_in(app, profile, &dir)?;
+    if !app.terminals.queue_paste(id, line) {
+        return Err(norte_i18n::t("assistant-unparsable"));
+    }
+    app.terminals
+        .rename(id, &norte_i18n::t("assistant-open-terminal"));
+    Ok(())
+}
+
+/// [`start_instance`] in `dir` rather than the focused listing's; the new
+/// instance's id.
 ///
 /// # Errors
 /// The program did not start.
@@ -242,7 +288,7 @@ pub fn start_instance_in(
     app: &mut crate::app::App,
     profile: &norte_frontend::shell_profiles::ShellProfile,
     dir: &std::path::Path,
-) -> Result<(), String> {
+) -> Result<norte_frontend::terminals::InstanceId, String> {
     // The real size is set by the paint as soon as it knows which rectangle
     // it got; this one lasts as long as the first turn takes.
     let t = open(dir, (80, 24), profile).map_err(|e| e.to_string())?;
@@ -266,7 +312,7 @@ pub fn start_instance_in(
         .terminals
         .push(profile.name.clone(), profile.icon, profile.color, Pty(t));
     app.term_wakes.insert(id, armed);
-    Ok(())
+    Ok(id)
 }
 
 /// Which shells may wake the screen when they write: the one in front, and

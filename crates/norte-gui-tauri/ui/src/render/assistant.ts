@@ -33,10 +33,12 @@ const painted = new WeakMap<SlotDom, string>();
  *  selecting, and the field must not take the focus (and the selection). */
 const pressedTurns = new WeakMap<SlotDom, boolean>();
 
-/** The index of the newest order turn, or -1. */
-export function lastOrder(slot: AssistantSlotView): number {
+/** The index of the newest turn Apply acts on (an order or a system
+ *  command), or -1. */
+export function lastActionable(slot: AssistantSlotView): number {
   for (let i = slot.turns.length - 1; i >= 0; i--) {
-    if (slot.turns[i]?.kind === "order") {
+    const kind = slot.turns[i]?.kind;
+    if (kind === "order" || kind === "command") {
       return i;
     }
   }
@@ -121,9 +123,10 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
       return;
     }
     if (field.value.trim() === "") {
-      // An empty Enter applies the newest order, as in the terminal; the
-      // usual confirmation still asks.
-      const index = lastOrder(now);
+      // An empty Enter applies the newest order, or opens the newest
+      // command in a terminal tab, as in the terminal; an order's usual
+      // confirmation still asks.
+      const index = lastActionable(now);
       if (index >= 0) {
         const turn = (now.first ?? 0) + index;
         this.send({ action: "assistant_apply", slot_id: now.slot_id, turn });
@@ -147,8 +150,11 @@ function paintHint(this: Screen, hint: HTMLElement, slot: AssistantSlotView): vo
     parts.push(kbd("Esc"), " ", this.t("assistant-hint-cancel"));
   } else {
     parts.push(kbd("Enter"), " ", this.t("assistant-hint-send"));
-    if (lastOrder(slot) >= 0) {
-      parts.push("  ·  ", kbd("Enter"), " ", this.t("assistant-hint-apply"));
+    const newest = slot.turns[lastActionable(slot)];
+    if (newest !== undefined) {
+      const what =
+        newest.kind === "command" ? "assistant-hint-open" : "assistant-hint-apply";
+      parts.push("  ·  ", kbd("Enter"), " ", this.t(what));
     }
   }
   hint.replaceChildren(...parts);
@@ -175,7 +181,7 @@ export function paintAssistant(
     empty.append(text);
     list.append(empty);
   }
-  const newestOrder = lastOrder(slot);
+  const newestActionable = lastActionable(slot);
   slot.turns.forEach((turn, i) => {
     const item = document.createElement("li");
     item.className = "assistant-turn";
@@ -191,7 +197,7 @@ export function paintAssistant(
       const apply = document.createElement("button");
       apply.type = "button";
       apply.className = "assistant-apply";
-      if (i === newestOrder) {
+      if (i === newestActionable) {
         apply.append(kbd("↵"), " ");
       }
       apply.append(this.t("assistant-apply"));
@@ -202,6 +208,35 @@ export function paintAssistant(
         this.send({ action: "assistant_apply", slot_id: slot.slot_id, turn });
       });
       block.append(promptMark(":"), text, apply);
+      item.append(block);
+    } else if (turn.kind === "command") {
+      // A system command: the reader runs it, in a NEW terminal tab where
+      // it arrives typed and not submitted, or copies it.
+      const block = document.createElement("div");
+      block.className = "assistant-command assistant-system";
+      const shell = document.createElement("span");
+      shell.className = "assistant-shell";
+      shell.textContent = turn.shell;
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "assistant-apply";
+      if (i === newestActionable) {
+        open.append(kbd("↵"), " ");
+      }
+      open.append(this.t("assistant-open-terminal"));
+      open.addEventListener("click", () => {
+        const turn = (slot.first ?? 0) + i;
+        this.send({ action: "assistant_apply", slot_id: slot.slot_id, turn });
+      });
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "assistant-copy";
+      copy.textContent = this.t("assistant-copy");
+      const line = turn.text;
+      copy.addEventListener("click", () => {
+        void navigator.clipboard.writeText(line);
+      });
+      block.append(promptMark("$"), text, shell, open, copy);
       item.append(block);
     } else {
       item.append(text);

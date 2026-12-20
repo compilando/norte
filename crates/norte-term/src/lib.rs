@@ -134,6 +134,8 @@ struct Grid {
     col: u16,
     /// Hidden by `CSI ?25l`.
     cursor_visible: bool,
+    /// Bracketed paste mode (`CSI ?2004h`): a line editor is reading.
+    bracketed_paste: bool,
     /// The style currently being written with.
     style: Style,
     /// The scroll REGION, `[top, bottom]` inclusive (`DECSTBM`).
@@ -214,6 +216,7 @@ impl Grid {
             row: 0,
             col: 0,
             cursor_visible: true,
+            bracketed_paste: false,
             style: Style::default(),
             region: (0, alto - 1),
             saved: None,
@@ -715,6 +718,7 @@ impl vte::Perform for Grid {
                 let turn_on = action == 'h';
                 match codes.first() {
                     Some(&25) => self.cursor_visible = turn_on,
+                    Some(&2004) => self.bracketed_paste = turn_on,
                     // The ALTERNATE screen. `1049` is the modern one —sets
                     // aside the screen AND the cursor— and `47`/`1047` the
                     // old one, which only sets aside the screen. It is what
@@ -808,6 +812,21 @@ impl Screen {
     #[must_use]
     pub fn cursor_visible(&self) -> bool {
         self.grid.cursor_visible
+    }
+
+    /// Is bracketed paste on (`CSI ?2004h`)? Line editors (bash ≥ 5.1,
+    /// zsh, fish) turn it on while they read a line: the sign that the
+    /// shell is ready to be typed into.
+    #[must_use]
+    pub fn bracketed_paste(&self) -> bool {
+        self.grid.bracketed_paste
+    }
+
+    /// Is a full-screen program on the alternate screen (`CSI ?1049h` or
+    /// `?47h`)?
+    #[must_use]
+    pub fn alternate_screen(&self) -> bool {
+        self.grid.toggles.is_some()
     }
 
     /// The cell at `row`, `col`, or `None` if it falls outside.
@@ -919,6 +938,7 @@ impl Screen {
         }
         self.grid.style = vieja.style;
         self.grid.cursor_visible = vieja.cursor_visible;
+        self.grid.bracketed_paste = vieja.bracketed_paste;
         self.grid.row = vieja.row.min(alto - 1);
         self.grid.col = vieja.col.min(width);
         self.grid.drawing = vieja.drawing;
@@ -1005,6 +1025,37 @@ mod tests {
         p.alimentar(b"\x1b[?1049l");
         assert_eq!(screen(&p, 3), before, "what was there did not come back");
         assert_eq!(p.cursor(), cursor_before, "nor the cursor");
+    }
+
+    /// A line editor turns bracketed paste on while it reads a line, and
+    /// that is how a frontend knows the shell is ready to be typed into.
+    /// A resize keeps the mode; `RIS` clears it.
+    #[test]
+    fn bracketed_paste_mode_is_tracked() {
+        let mut p = Screen::new(10, 3);
+        assert!(!p.bracketed_paste());
+        p.alimentar(b"\x1b[?2004h$ ");
+        assert!(p.bracketed_paste());
+        p.resize(12, 4);
+        assert!(p.bracketed_paste(), "a resize keeps it");
+        p.alimentar(b"\x1b[?2004l");
+        assert!(!p.bracketed_paste());
+        p.alimentar(b"\x1b[?2004h\x1bc");
+        assert!(!p.bracketed_paste(), "a reset clears it");
+    }
+
+    /// Whether a full-screen program holds the screen: a paste meant for a
+    /// prompt must not land in it.
+    #[test]
+    fn the_alternate_screen_is_reported() {
+        let mut p = Screen::new(10, 3);
+        assert!(!p.alternate_screen());
+        p.alimentar(b"\x1b[?1049h");
+        assert!(p.alternate_screen());
+        p.alimentar(b"\x1b[?1049l");
+        assert!(!p.alternate_screen());
+        p.alimentar(b"\x1b[?47h");
+        assert!(p.alternate_screen());
     }
 
     /// **Resizing with the alternate screen set does not lose the screen

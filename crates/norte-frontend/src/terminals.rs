@@ -136,6 +136,31 @@ pub trait TerminalShell {
     fn take_title(&mut self) -> Option<String>;
     /// `Some(code)` once the shell ended.
     fn exit_code(&mut self) -> Option<i32>;
+    /// Writes to the shell's input, as if typed.
+    fn write(&mut self, bytes: &[u8]);
+    /// Is the program reading a line with bracketed paste on (`CSI
+    /// ?2004h`)? The sign a line editor is ready to be typed into.
+    fn bracketed_paste(&self) -> bool;
+    /// Does a full-screen program hold the screen (`CSI ?1049h`/`?47h`)?
+    /// Then it is not the fresh prompt a paste was queued for.
+    fn alternate_screen(&self) -> bool;
+}
+
+/// Can `line` be typed into a shell without running anything, and is what
+/// the reader sees what gets typed? One line, no control character, no
+/// bidi override, invisible, joiner or non-ASCII space. The core's
+/// `vet_command` applies the same rule before the line leaves it; this is
+/// the second check, at the pty. A frontend asks it BEFORE starting a
+/// shell, so a refused line opens no tab.
+#[must_use]
+pub fn pasteable(line: &str) -> bool {
+    !line.trim().is_empty()
+        && !line.chars().any(|c| {
+            c.is_control()
+                || norte_encoding::is_terminal_hazard(c)
+                || c == '\u{200d}'
+                || (c.is_whitespace() && c != ' ')
+        })
 }
 
 /// What one [`Terminals::tick`] changed, so the frontend repaints only
@@ -173,6 +198,9 @@ pub struct Instance<S> {
     /// The shell. Kept after a non-zero exit: dead, it still holds the last
     /// screen the reader has to see.
     pub shell: S,
+    /// A line to type once the shell first prints (see
+    /// [`Terminals::queue_paste`]).
+    paste: Option<String>,
 }
 
 /// How many finished command-bar entries stay with their output.
@@ -237,6 +265,24 @@ impl<S> Terminals<S> {
         self.instances.iter_mut().find(|i| i.id == id)
     }
 
+    /// Writes the reader's keys to the live instance in front; `false` if
+    /// there is none. A paste still waiting there is dropped: once the
+    /// reader types, whatever turns bracketed paste on next (a REPL, `ssh`,
+    /// an editor) is not the prompt it was meant for.
+    pub fn type_into_active(&mut self, bytes: &[u8]) -> bool
+    where
+        S: TerminalShell,
+    {
+        match self.active_mut() {
+            Some(i) if i.exited.is_none() => {
+                i.paste = None;
+                i.shell.write(bytes);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Which one is in front.
     #[must_use]
     pub fn active_id(&self) -> Option<InstanceId> {
@@ -264,9 +310,39 @@ impl<S> Terminals<S> {
             unseen: false,
             keep: false,
             shell,
+            paste: None,
         });
         self.active = Some(id);
         id
+    }
+
+    /// The line still waiting to be typed into instance `id`.
+    #[must_use]
+    pub fn pending_paste(&self, id: InstanceId) -> Option<&str> {
+        self.get(id)?.paste.as_deref()
+    }
+
+    /// Types `line` into instance `id` — without Enter — once its line
+    /// editor reads, which it says by turning bracketed paste on; the line
+    /// goes inside one, so nothing in it acts before the reader presses
+    /// Enter. A shell with no such editor (`dash`, `cmd`) never gets it:
+    /// the conversation still shows the line. Meant for a NEW instance only:
+    /// an existing shell may hold half a line, and typing onto it is ADR
+    /// 0153's bug.
+    ///
+    /// `false`, and nothing queued, for a line with a control character
+    /// or an unknown instance.
+    pub fn queue_paste(&mut self, id: InstanceId, line: &str) -> bool {
+        if !pasteable(line) {
+            return false;
+        }
+        match self.get_mut(id) {
+            Some(i) if i.exited.is_none() => {
+                i.paste = Some(line.to_owned());
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Removes an instance (dropping its shell kills it). If it was in
@@ -367,6 +443,9 @@ impl<S> Terminals<S> {
     /// other code keeps it, without a shell, so the reader sees how it
     /// ended.
     pub fn on_exit(&mut self, id: InstanceId, code: i32) {
+        if let Some(i) = self.get_mut(id) {
+            i.paste = None;
+        }
         let kept = self.get_mut(id).is_some_and(|i| i.keep);
         if code == 0 && kept {
             if let Some(i) = self.get_mut(id) {
@@ -455,6 +534,22 @@ impl<S> Terminals<S> {
             // Pumped BEFORE asking for the exit, so the last screen holds
             // the last thing the shell said.
             if shell.pump() {
+                // A full-screen program (an rc's `exec tmux attach`, an
+                // editor) is not the fresh prompt: its pane may hold someone
+                // else's half line. The paste is dropped, not deferred.
+                if shell.alternate_screen() {
+                    i.paste = None;
+                }
+                // Only once the line editor reads: an rc file's banner can
+                // come first, and an editor starting up may drop typeahead.
+                if shell.bracketed_paste()
+                    && let Some(line) = i.paste.take()
+                {
+                    let mut bytes = b"\x1b[200~".to_vec();
+                    bytes.extend_from_slice(line.as_bytes());
+                    bytes.extend_from_slice(b"\x1b[201~");
+                    shell.write(&bytes);
+                }
                 if Some(i.id) == front {
                     report.active_output = true;
                 } else if !i.unseen {
@@ -739,12 +834,24 @@ mod tests {
         code: Option<i32>,
         size: Option<(u16, u16)>,
         pumped: u32,
+        written: Vec<u8>,
+        bracketed: bool,
+        alternate: bool,
     }
 
     impl TerminalShell for Fake {
         fn pump(&mut self) -> bool {
             self.pumped += 1;
             std::mem::take(&mut self.output)
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            self.written.extend_from_slice(bytes);
+        }
+        fn bracketed_paste(&self) -> bool {
+            self.bracketed
+        }
+        fn alternate_screen(&self) -> bool {
+            self.alternate
         }
         fn resize(&mut self, size: (u16, u16)) {
             self.size = Some(size);
@@ -770,6 +877,109 @@ mod tests {
             .find(|i| i.id == id)
             .expect("an instance")
             .shell
+    }
+
+    /// The paste waits for the shell's line editor to be reading — it turns
+    /// bracketed paste on — not for any output: an rc file's banner comes
+    /// first, and typing then can be eaten by the editor's start-up. It goes
+    /// in ONCE inside a bracketed paste, and never carries a newline.
+    #[test]
+    fn a_paste_waits_for_the_line_editor_and_never_carries_a_newline() {
+        let (mut t, [a, _]) = fakes();
+        assert!(t.queue_paste(a, "df -h"));
+        t.tick(None);
+        assert!(shell(&mut t, a).written.is_empty(), "no output yet");
+        shell(&mut t, a).output = true;
+        t.tick(None);
+        assert!(
+            shell(&mut t, a).written.is_empty(),
+            "a banner, the editor is not reading yet"
+        );
+        shell(&mut t, a).output = true;
+        shell(&mut t, a).bracketed = true;
+        t.tick(None);
+        assert_eq!(shell(&mut t, a).written, b"\x1b[200~df -h\x1b[201~");
+        shell(&mut t, a).output = true;
+        t.tick(None);
+        assert_eq!(
+            shell(&mut t, a).written,
+            b"\x1b[200~df -h\x1b[201~",
+            "written once"
+        );
+    }
+
+    /// A line with any control character is refused, not cleaned: it would
+    /// submit itself, or end the paste and drive the line editor.
+    #[test]
+    fn a_line_with_a_control_character_is_never_pasted() {
+        let (mut t, [a, _]) = fakes();
+        for bad in [
+            "a\nb",
+            "a\rb",
+            "a\u{1b}[201~b",
+            "a\u{7f}",
+            "a\u{9b}b",
+            "",
+            "a\u{202e}b",
+            "r\u{200b}m",
+            "r\u{200d}m",
+            "a\u{2028}b",
+            "a\u{a0}b",
+        ] {
+            assert!(!t.queue_paste(a, bad), "{bad:?}");
+        }
+        shell(&mut t, a).output = true;
+        shell(&mut t, a).bracketed = true;
+        t.tick(None);
+        assert!(shell(&mut t, a).written.is_empty());
+    }
+
+    /// The paste is for a FRESH prompt. Once the reader types into the tab,
+    /// whatever turns bracketed paste on later (a REPL, `ssh`, an editor
+    /// they started) is not that prompt: the paste is dropped, and their
+    /// keys are not prefixed or suffixed by it.
+    #[test]
+    fn a_key_from_the_reader_drops_the_paste() {
+        let (mut t, [_, b]) = fakes();
+        assert!(t.queue_paste(b, "df -h"));
+        assert!(t.type_into_active(b"x"));
+        shell(&mut t, b).output = true;
+        shell(&mut t, b).bracketed = true;
+        t.tick(None);
+        assert_eq!(shell(&mut t, b).written, b"x", "only the reader's key");
+        assert_eq!(t.pending_paste(b), None);
+    }
+
+    /// A full-screen program — `exec tmux attach` in an rc file, an editor —
+    /// is not a fresh prompt either: its pane may hold someone's half line.
+    #[test]
+    fn a_full_screen_program_drops_the_paste() {
+        let (mut t, [a, _]) = fakes();
+        assert!(t.queue_paste(a, "df -h"));
+        shell(&mut t, a).output = true;
+        shell(&mut t, a).bracketed = true;
+        shell(&mut t, a).alternate = true;
+        t.tick(None);
+        assert!(shell(&mut t, a).written.is_empty());
+        assert_eq!(t.pending_paste(a), None);
+    }
+
+    /// A shell that ends before saying anything takes its paste with it:
+    /// nothing is written to a dead pty, nor later to another instance.
+    #[test]
+    fn an_exited_shell_drops_its_paste() {
+        let (mut t, [a, b]) = fakes();
+        assert!(t.queue_paste(a, "df -h"));
+        shell(&mut t, a).code = Some(1);
+        t.tick(None);
+        for id in [a, b] {
+            shell(&mut t, id).output = true;
+            shell(&mut t, id).bracketed = true;
+        }
+        t.tick(None);
+        assert!(shell(&mut t, a).written.is_empty());
+        assert!(shell(&mut t, b).written.is_empty());
+        assert!(!t.queue_paste(InstanceId(99), "df -h"), "no such instance");
     }
 
     /// A quiet tick reports nothing: the renderer is not woken.

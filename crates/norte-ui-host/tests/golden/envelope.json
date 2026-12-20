@@ -1,6 +1,6 @@
 {
   "shutdown": {
-    "bridge_version": 124,
+    "bridge_version": 125,
     "instance_id": "host-1",
     "payload": {
       "incomplete": true,

@@ -7,7 +7,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-use norte_frontend::assistant::Turn;
+use norte_frontend::assistant::{Actionable, Turn};
 
 /// The panel's kind id.
 pub(super) const KIND: &str = "assistant";
@@ -37,20 +37,28 @@ impl State {
                         ("order", text.clone(), note.clone(), w)
                     }
                     Turn::Answer(s) => ("answer", s.clone(), String::new(), String::new()),
+                    Turn::Command { line, why, .. } => {
+                        ("command", line.clone(), why.clone(), String::new())
+                    }
                     Turn::Failed(s) => ("failed", s.clone(), String::new(), String::new()),
                 };
-                // An order is ONE line the reader applies: a break in it stays
-                // visible as `�`. Prose keeps its lines.
-                let text = if kind == "order" {
+                // An order or a command is ONE line the reader applies: a
+                // break in it stays visible as `�`. Prose keeps its lines.
+                let text = if kind == "order" || kind == "command" {
                     norte_encoding::mask_terminal_hazards(&text)
                 } else {
                     norte_encoding::mask_terminal_hazards_keep_lines(&text)
+                };
+                let shell = match t {
+                    Turn::Command { shell, .. } => norte_encoding::mask_terminal_hazards(shell),
+                    _ => String::new(),
                 };
                 crate::dto::AssistantTurnView {
                     kind: kind.to_owned(),
                     text: clamp_display(text),
                     note: clamp_display(norte_encoding::mask_terminal_hazards(&note)),
                     written_for: clamp_display(written_for),
+                    shell: clamp_display(shell),
                 }
             })
             .collect();
@@ -144,9 +152,19 @@ impl State {
             UiAction::AssistantApply { turn, .. } => {
                 // The turn's NUMBER, not its index: older turns dropped by
                 // the cap would shift an index onto its neighbour.
-                let numbered = usize::try_from(*turn)
+                let target = usize::try_from(*turn)
                     .ok()
-                    .and_then(|n| self.assistant.order_numbered(n));
+                    .and_then(|n| self.assistant.actionable_numbered(n));
+                if let Some(Actionable::Command(line)) = target {
+                    // A system command: a NEW terminal tab with the line
+                    // typed, never run (ADR 0153).
+                    let line = line.to_owned();
+                    return self.start_pasted(&line, backend, mailbox);
+                }
+                let numbered = match target {
+                    Some(Actionable::Order(t)) => Some(t),
+                    _ => None,
+                };
                 let order = numbered.and_then(|t| norte_orders::parse(t).ok());
                 match (order, numbered) {
                     // The order line's executor: preview, read-only refusal

@@ -25,6 +25,14 @@
       "text": "¿cuál de las dos carpetas?"
     }
   },
+  "ai_chat_result_command": {
+    "turn": {
+      "kind": "command",
+      "shell": "sh",
+      "line": "systemctl --user restart pipewire",
+      "why": "Restarts the sound server."
+    }
+  },
   "ai_chat_result_order": {
     "turn": {
       "kind": "order",
