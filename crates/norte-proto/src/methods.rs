@@ -1482,7 +1482,8 @@ use crate::{
 /// Five methods, all human-only: [`AI_STATUS`], [`AI_PROVIDER_TEST`],
 /// [`AI_SECRET_SET`], [`AI_SECRET_FORGET`] and [`AI_RELOAD`]. Keys travel
 /// client → daemon only, and the daemon puts them in the keyring; no reply
-/// carries one.
+/// carries one. And [`FsListParams::sized`]: a listing with every entry's
+/// size and mtime, which is what sorting by date or size needs.
 ///
 /// A **1.0 client against a 1.1 daemon** never calls them and loses nothing
 /// it had: `[ai]` is still read at start-up. A **1.1 client against a 1.0
@@ -2951,6 +2952,19 @@ pub struct FsListParams {
         ))
     )]
     pub attrs: Vec<String>,
+    /// Every entry with its size and mtime (1.1.0). A listing is LAZY by
+    /// default (#52): a fast provider leaves both `None` and the client
+    /// asks for the visible rows afterwards — so sorting by date or size
+    /// cannot be right, directories never get a date and an unseen file
+    /// sorts last. A client sorting by one of those sets this and pays one
+    /// `lstat` per entry on the open directory. A 1.0 client never sends it
+    /// and keeps the lazy listing it had. Only a NEW listing reads it; a
+    /// continuation keeps the listing's own. A provider with no cheaper way
+    /// lists as it always does — its entries may still carry `None`. Alone,
+    /// an entry whose `lstat` fails comes back without metadata; with
+    /// `attrs` it ends the listing, as an attribute listing always has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sized: bool,
 }
 
 /// Result of [`FS_LIST`].

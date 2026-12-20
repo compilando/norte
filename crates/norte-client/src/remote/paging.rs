@@ -27,6 +27,8 @@ pub(super) struct PageState {
     /// resent regardless — if the cursor expires and the client restarts,
     /// the new listing asks for the same ones.
     pub(super) attrs: Vec<String>,
+    /// `sized` from the start, resent for the same reason as `attrs`.
+    pub(super) sized: bool,
 }
 
 /// One step of the paginated stream: serves from the buffer or asks for the
@@ -49,6 +51,7 @@ pub(super) async fn page_step(mut st: PageState) -> Result<Option<(Entry, PageSt
                     limit: Some(LIST_PAGE),
                     cursor,
                     attrs: st.attrs.clone(),
+                    sized: st.sized,
                 },
             )
             .await?;

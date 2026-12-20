@@ -478,8 +478,13 @@ impl State {
         let mailbox = mailbox.clone();
         let dir = dir.clone();
         let attrs = self.attrs_de(&dir);
+        // An order by date or size needs every entry's metadata (#52).
+        let sized = self
+            .slots
+            .get(&slot)
+            .is_some_and(|h| h.pane.sort().needs_metadata());
         tokio::spawn(async move {
-            let stream = backend.list(dir.clone(), attrs).await;
+            let stream = backend.list(dir.clone(), attrs, sized).await;
             let res = State::first_page(stream, slot, token, mailbox.clone()).await;
             // If the actor is no longer there, the answer matters to nobody.
             let _ = mailbox

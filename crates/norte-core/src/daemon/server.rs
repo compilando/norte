@@ -2078,9 +2078,9 @@ async fn handle_fs_stat(p: methods::FsStatParams, shared: &Arc<Shared>) -> Reply
 /// `next_cursor: null` (a 0.7 client receives exactly what it used to).
 ///
 /// Attrs (#108 block 2): the request is validated and resolved ON OPEN; a
-/// cursor continuation IGNORES `p.attrs` (the retained stream was born with
-/// its options — resending them changes nothing, though the validation does
-/// run).
+/// cursor continuation IGNORES `p.attrs` and `p.sized` (the retained stream
+/// was born with its options — resending them changes nothing, though the
+/// attrs validation does run).
 #[tracing::instrument(level = "debug", skip_all, fields(path = %p.path.display_lossy(), paged = p.cursor.is_some()))]
 async fn handle_fs_list(
     p: methods::FsListParams,
@@ -2121,7 +2121,7 @@ async fn handle_fs_list(
     };
     let mut stream = shared
         .engine
-        .list_with(&p.path, &opt)
+        .list_with_sized(&p.path, &opt, p.sized)
         .await
         .map_err(RpcError::from)?;
     // Skipped from the container (#93), captured ONCE on open (the archive

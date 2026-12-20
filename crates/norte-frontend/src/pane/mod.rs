@@ -620,6 +620,21 @@ impl PaneState {
         self.sort.clone()
     }
 
+    /// The order needs a size or a date some entry of this listing does not
+    /// have: it was listed lazily (#52), and sorting it is only as right as
+    /// what was already probed. A frontend lists again `sized` then.
+    #[must_use]
+    pub fn lacks_sort_metadata(&self) -> bool {
+        use crate::sort::SortColumn;
+        let skip = usize::from(self.has_parent_row());
+        let mut real = self.entries.iter().skip(skip);
+        match self.sort.column {
+            SortColumn::Mtime => real.any(|e| e.mtime_ms.is_none()),
+            SortColumn::Size => real.any(|e| e.kind == EntryKind::File && e.size.is_none()),
+            _ => false,
+        }
+    }
+
     /// Changes the listing's sort order (#108 L7): re-sorts IN PLACE (#54
     /// keys kept — only the comparator changes), re-anchors the cursor to
     /// the selected PATH, and re-applies the live quick search. Marks are

@@ -407,8 +407,16 @@ pub async fn listing(
     backend: &Backend,
     dir: &VPath,
     attrs: &[String],
+    sized: bool,
 ) -> Result<(Vec<Entry>, Option<u64>), Error> {
-    let out = backend.list_with_skipped_attrs(dir, attrs).await?;
+    use futures::StreamExt as _;
+    // `sized`: an order by date or size needs every entry's metadata (#52).
+    let (mut stream, skipped) = backend.list_stream_sized(dir, attrs, sized).await?;
+    let mut entries = Vec::new();
+    while let Some(item) = stream.next().await {
+        entries.push(item?);
+    }
+    let out = (entries, skipped);
     // This IS a screen (#301): the anchor for what the human just saw is
     // retained here and not in the backend's funnel, through which the
     // side tree and a script's `fs.list` also pass.
@@ -488,6 +496,7 @@ pub async fn first_page(
     dir: &VPath,
     attrs: &[String],
     fetch_caps: bool,
+    sized: bool,
 ) -> Result<FirstPage, Error> {
     // Capabilities BEFORE the stream (same connection, and only when
     // something is missing from the cache — `needs_capabilities`); a
@@ -498,7 +507,7 @@ pub async fn first_page(
     } else {
         None
     };
-    let (mut stream, skipped) = backend.list_stream_with(dir, attrs).await?;
+    let (mut stream, skipped) = backend.list_stream_sized(dir, attrs, sized).await?;
     // A panel's cd is a screen: the anchor is retained (#301).
     backend.remember_listing_anchor(dir).await;
     let mut first = Vec::with_capacity(FIRST_PAGE);
@@ -580,6 +589,8 @@ pub async fn cd_in(
     // and the caps once per CONNECTION (see `needs_capabilities`).
     let attrs = app.columns.attr_ids_for(dir.scheme());
     let fetch_caps = needs_capabilities(app, &dir);
+    // The pane's order travels on: by date or size, every entry's metadata.
+    let sized = app.panes[pane].sort().needs_metadata();
     // What is being waited for, so the surfaces can SAY it. A remote
     // destination is `Connecting` and a local one `Listing`: the verb for
     // first contact with a bucket is not "listing", and a reader seeing
@@ -603,7 +614,7 @@ pub async fn cd_in(
         events,
         app,
         started,
-        first_page(backend, &dir, &attrs, fetch_caps),
+        first_page(backend, &dir, &attrs, fetch_caps, sized),
     )
     .await
     {

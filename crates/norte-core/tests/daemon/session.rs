@@ -13,6 +13,7 @@ async fn initialize_negotiates_and_is_mandatory() {
                 limit: None,
                 cursor: None,
                 attrs: Vec::new(),
+                sized: false,
             },
         )
         .await
@@ -609,6 +610,7 @@ async fn a_repeated_initialize_is_invalid_request() {
                 limit: None,
                 cursor: None,
                 attrs: Vec::new(),
+                sized: false,
             },
         )
         .await

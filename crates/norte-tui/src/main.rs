@@ -308,6 +308,9 @@ async fn main() -> Result<()> {
         &cfg.common.profile_start,
     )
     .await;
+    // A restored order by date or size needs the dates the startup's lazy
+    // listing did not ask for.
+    norte_tui::refresh::sized_for_restored_sort(&mut app, &backend).await;
     apply_theme(&mut app, &cfg);
     // Copy of the hotlist into the App (spec 2026-07-18): the `Ctrl+D`
     // popup's source; refreshed on every OK hot reload (`reload_config`).

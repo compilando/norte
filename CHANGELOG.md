@@ -31,8 +31,10 @@ independently through `PROTOCOL_VERSION`.
 
 - **Protocol 1.1.0**, additive: `ai.status`, `ai.provider_test`,
   `ai.secret_set`, `ai.secret_forget` and `ai.reload`, all refused to
-  agents and plugins. A 1.0.0 daemon answers "method not found" and
-  Settings says the daemon does not offer AI settings.
+  agents and plugins; and `fs.list { sized }`, a listing with every
+  entry's size and date. A 1.1 client does not connect to a 1.0 daemon
+  left running across the upgrade (`VERSION_MISMATCH`), as with any newer
+  client.
 - **With the assistant off, its panel points at Settings → AI** instead of
   printing TOML to copy.
 - The Linux build no longer has a `linux-keyring` feature: the keyring is
@@ -40,6 +42,16 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **Sorting by date or size works.** The local listing is fast because it
+  does not read each entry's metadata, so folders never had a date and a
+  file not yet seen had neither date nor size: "by date" came out by name.
+  A pane sorted by date or size now lists with every entry's metadata —
+  including one restored that way from the last session — and switching
+  to such an order lists again. Folders also show their date when sorted
+  by name. Both frontends.
+- **Sorting no longer moves the selection.** With the `..` row on,
+  clicking a column header (or `ctrl+F3`…`F6`), and also showing or hiding
+  dotfiles, put the cursor on the entry after the one it was on.
 - **Names read first, even beside a column you once resized.** Dragging a
   column's edge saved its width, and a saved width kept that column on
   screen however narrow the pane got — so names stopped at ten cells

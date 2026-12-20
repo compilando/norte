@@ -1954,6 +1954,7 @@ async fn daemon_shutdown_by_an_agent_is_invalid_request() {
                 limit: None,
                 cursor: None,
                 attrs: Vec::new(),
+                sized: false,
             },
         )
         .await
@@ -2952,6 +2953,7 @@ async fn a_scopeless_agent_does_not_read_with_scope_it_does() {
             limit: None,
             cursor: None,
             attrs: Vec::new(),
+            sized: false,
         },
     )
     .await;
@@ -2995,6 +2997,7 @@ async fn a_scopeless_agent_does_not_read_with_scope_it_does() {
                 limit: None,
                 cursor: None,
                 attrs: Vec::new(),
+                sized: false,
             },
         )
         .await
@@ -3086,6 +3089,7 @@ async fn a_human_reads_with_no_scope() {
                 limit: None,
                 cursor: None,
                 attrs: Vec::new(),
+                sized: false,
             },
         )
         .await

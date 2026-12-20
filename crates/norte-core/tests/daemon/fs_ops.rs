@@ -67,6 +67,7 @@ pub(super) async fn list_page(
             limit,
             cursor,
             attrs: Vec::new(),
+            sized: false,
         },
     )
     .await

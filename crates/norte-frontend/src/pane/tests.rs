@@ -446,6 +446,32 @@ fn re_sorting_keeps_the_cursor_on_its_entry_beside_the_go_up_row() {
     assert_eq!(p.entries()[p.cursor()].path, on, "still on b");
 }
 
+/// Sorting by date or size needs every entry's metadata; a lazy listing
+/// (#52) lacks it, and that is what tells a frontend to list again `sized`.
+#[test]
+fn a_lazy_listing_lacks_what_a_date_or_size_sort_needs() {
+    use crate::sort::{SortColumn, SortDir, SortSpec};
+    let by = |column| SortSpec {
+        column,
+        dir: SortDir::Asc,
+        dirs_first: true,
+    };
+    let mut p = child_pane(&["a", "b"]);
+    assert!(!by(SortColumn::Name).needs_metadata());
+    assert!(by(SortColumn::Mtime).needs_metadata());
+    assert!(by(SortColumn::Size).needs_metadata());
+    p.set_sort(by(SortColumn::Mtime));
+    assert!(p.lacks_sort_metadata(), "lazy entries have no date");
+    let a = VPath::parse("mem:///casa/a").unwrap();
+    let b = VPath::parse("mem:///casa/b").unwrap();
+    p.hydrate(&a, Some(1), Some(10));
+    p.hydrate(&b, Some(2), Some(20));
+    assert!(!p.lacks_sort_metadata(), "`..` does not count");
+    p.set_sort(by(SortColumn::Name));
+    p.hydrate(&a, None, None);
+    assert!(!p.lacks_sort_metadata(), "by name nothing is missing");
+}
+
 /// Hiding dotfiles keeps the cursor on its entry with `..` there, for the
 /// same reason as re-sorting.
 #[test]
@@ -1546,8 +1572,9 @@ fn the_painted_viewport_rules_the_page_and_the_probe() {
 
 /// #123: `needs_stat_at` filters an explicit ABSOLUTE range (the one the
 /// GUI gets from `uniform_list`), with the same criterion as the
-/// radius-based window: only `File`s with no `size`, and indices outside
-/// the listing are ignored instead of blowing up.
+/// radius-based window: `File`s with no `size` and `Dir`s with no date (a
+/// lazy listing left the Date column blank on every folder), and indices
+/// outside the listing are ignored instead of blowing up.
 #[test]
 fn needs_stat_at_filters_the_explicit_range() {
     let lazy = |n: &str| {
@@ -1559,10 +1586,13 @@ fn needs_stat_at_filters_the_explicit_range() {
     already.size = Some(7);
     let mut dir = lazy("c");
     dir.kind = EntryKind::Dir;
-    // `PaneState::new` sorts (dirs first): [c, a, b, d].
+    let mut dated = lazy("e");
+    dated.kind = EntryKind::Dir;
+    dated.mtime_ms = Some(1);
+    // `PaneState::new` sorts (dirs first): [c, e, a, b, d].
     let p = PaneState::new(
         VPath::parse("mem:///").unwrap(),
-        vec![lazy("a"), already, dir, lazy("d")],
+        vec![lazy("a"), already, dir, lazy("d"), dated],
     );
     let paths = p.needs_stat_at(0..99);
     let names: Vec<String> = paths
@@ -1573,10 +1603,14 @@ fn needs_stat_at_filters_the_explicit_range() {
         names.iter().any(|n| n.ends_with("/a")) && names.iter().any(|n| n.ends_with("/d")),
         "the lazy Files of the range: {names:?}"
     );
+    assert!(
+        names.iter().any(|n| n.ends_with("/c")),
+        "and the Dir with no date: {names:?}"
+    );
     assert_eq!(
         paths.len(),
-        2,
-        "neither the Dir nor the already-hydrated one: {names:?}"
+        3,
+        "neither the dated Dir nor the already-hydrated File: {names:?}"
     );
     assert!(
         p.needs_stat_at(50..99).is_empty(),

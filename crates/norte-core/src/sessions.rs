@@ -674,6 +674,11 @@ impl Provider for SessionProvider {
     ) -> Result<norte_vfs::EntryStream, Error> {
         self.observe(self.inner.list_with(p, opt).await)
     }
+    // Forwarded: the trait's default is the lazy `list`, which would hide
+    // a connection's own `list_sized` (`fs.list { sized }`).
+    async fn list_sized(&self, p: &norte_proto::VPath) -> Result<norte_vfs::EntryStream, Error> {
+        self.observe(self.inner.list_sized(p).await)
+    }
     async fn list_skipped(&self, p: &norte_proto::VPath) -> Result<Option<u64>, Error> {
         self.observe(self.inner.list_skipped(p).await)
     }

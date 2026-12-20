@@ -44,12 +44,28 @@ impl Backend {
         dir: &VPath,
         attrs: &[String],
     ) -> Result<(EntryStream, Option<u64>), Error> {
+        self.list_stream_sized(dir, attrs, false).await
+    }
+
+    /// [`Backend::list_stream_with`] with every entry's size and mtime when
+    /// `sized` (`fs.list { sized }`, 1.1.0): what sorting by date or size
+    /// needs, since a plain listing may be lazy.
+    ///
+    /// # Errors
+    /// Protocol taxonomy; with the daemon down,
+    /// `ProviderUnavailable{retryable:true}`.
+    pub async fn list_stream_sized(
+        &self,
+        dir: &VPath,
+        attrs: &[String],
+        sized: bool,
+    ) -> Result<(EntryStream, Option<u64>), Error> {
         match self {
             Self::Embedded(engine) => {
                 let opt = norte_vfs::ListOptions {
                     attrs: norte_vfs::AttrRequest::sanitized(attrs.to_vec()),
                 };
-                let stream = engine.list_with(dir, &opt).await?;
+                let stream = engine.list_with_sized(dir, &opt, sized).await?;
                 // The same emission belt as the daemon (ADR 0039 §5): a
                 // buggy provider cannot sneak unrequested ids or
                 // over-the-cap values through the in-process path.
@@ -72,7 +88,7 @@ impl Backend {
                 });
                 Ok((stream, skipped))
             }
-            Self::Remote(r) => r.list_stream(dir, attrs.to_vec()).await,
+            Self::Remote(r) => r.list_stream_sized(dir, attrs.to_vec(), sized).await,
         }
     }
 

@@ -158,7 +158,7 @@ impl State {
             | Effect::IrAPestana { .. } => {
                 self.layout_effect(effect, backend, mailbox)
             }
-            Effect::Sort(col) => self.sort_by_column(slot, col.into()),
+            Effect::Sort(col) => self.sort_by_column(slot, col.into(), backend, mailbox),
             Effect::Refresh => self.refresh_visible(backend, mailbox),
             Effect::ToggleHidden => self.toggle_hidden(),
             Effect::CycleEncoding => self.cycle_encoding(),

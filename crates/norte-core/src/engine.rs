@@ -1275,6 +1275,27 @@ impl Engine {
         self.provider_for(p).await?.list_with(p, opt).await
     }
 
+    /// [`Self::list_with`], with every entry's size and mtime when `sized`
+    /// (`fs.list { sized }`, 1.1.0): what sorting by date or size needs. With
+    /// attributes requested the provider already reads each entry's
+    /// metadata; without, `sized` takes its `list_sized` path.
+    ///
+    /// # Errors
+    /// [`Error::Unsupported`] if there is no provider for the scheme; the provider's.
+    pub async fn list_with_sized(
+        &self,
+        p: &VPath,
+        opt: &norte_vfs::ListOptions,
+        sized: bool,
+    ) -> Result<EntryStream, Error> {
+        let provider = self.provider_for(p).await?;
+        if sized && opt.attrs.is_empty() {
+            provider.list_sized(p).await
+        } else {
+            provider.list_with(p, opt).await
+        }
+    }
+
     /// `p`'s provider's attrs catalog, SANITIZED: `AttrCatalog::new` is the
     /// one path to the wire and also the embedded backend's (ADR 0039 §4 —
     /// an in-process catalog never sneaks through unsanitized).

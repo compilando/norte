@@ -157,7 +157,7 @@ async fn the_first_page_brings_the_caps_and_the_cd_saves_them() {
     let dir = vp("mem:///");
 
     let (_first, _stream, _skipped, both) =
-        norte_tui::navigate::first_page(&backend, &dir, &[], true)
+        norte_tui::navigate::first_page(&backend, &dir, &[], true, false)
             .await
             .expect("the memory provider's listing");
     let both = both.expect("with the gate open both HALVES arrive");
@@ -171,9 +171,10 @@ async fn the_first_page_brings_the_caps_and_the_cd_saves_them() {
     );
 
     // And with the gate CLOSED it is not asked: the fourth element is None.
-    let (_f, _s, _k, none_result) = norte_tui::navigate::first_page(&backend, &dir, &[], false)
-        .await
-        .expect("the same listing");
+    let (_f, _s, _k, none_result) =
+        norte_tui::navigate::first_page(&backend, &dir, &[], false, false)
+            .await
+            .expect("the same listing");
     assert!(
         none_result.is_none(),
         "with the gate closed there is no extra round trip"

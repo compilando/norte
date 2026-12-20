@@ -1440,8 +1440,9 @@ fn current_version_window() {
     // 0.87.0: `ai.chat`, a new method. A 0.86 client never calls it.
     // 1.0.0: the beta (ADR 0182). Same wire, a new promise: from here any
     // older 1.x client is served, and no 0.x one.
-    // 1.1.0: five `ai.*` methods for Settings → AI. A 1.0 client never
-    // calls them; a 1.1 client does not negotiate with a 1.0 daemon.
+    // 1.1.0: five `ai.*` methods for Settings → AI and `fs.list { sized }`.
+    // A 1.0 client never uses them; a 1.1 client does not negotiate with a
+    // 1.0 daemon.
     assert!(version_compatible(PROTOCOL_VERSION, "1.1.4"), "N");
     assert!(version_compatible(PROTOCOL_VERSION, "1.0.0"), "N-1");
     assert!(

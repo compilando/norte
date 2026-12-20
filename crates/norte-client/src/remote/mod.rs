@@ -875,6 +875,21 @@ impl RemoteBackend {
         dir: &VPath,
         attrs: Vec<String>,
     ) -> Result<(EntryStream, Option<u64>), Error> {
+        self.list_stream_sized(dir, attrs, false).await
+    }
+
+    /// [`Self::list_stream`] asking every entry's size and mtime when
+    /// `sized` ([`FsListParams::sized`], 1.1.0): what sorting by date or
+    /// size needs.
+    ///
+    /// # Errors
+    /// Whatever the daemon responds.
+    pub async fn list_stream_sized(
+        &self,
+        dir: &VPath,
+        attrs: Vec<String>,
+        sized: bool,
+    ) -> Result<(EntryStream, Option<u64>), Error> {
         // Synchronous first page: a `NotFound`/`TypeMismatch` comes out in
         // the Result, not as the stream's first item (parity with the
         // embedded one).
@@ -886,6 +901,7 @@ impl RemoteBackend {
                     limit: Some(LIST_PAGE),
                     cursor: None,
                     attrs: attrs.clone(),
+                    sized,
                 },
             )
             .await?;
@@ -902,6 +918,7 @@ impl RemoteBackend {
             cursor: first.next_cursor,
             done,
             attrs,
+            sized,
         };
         Ok((
             futures::stream::try_unfold(state, page_step).boxed(),

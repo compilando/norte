@@ -312,6 +312,8 @@ impl State {
         &mut self,
         slot_id: u32,
         column: &str,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
     ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         use norte_frontend::columns::{ColumnId, sort_column_id};
         if !self.slots.contains_key(&slot_id) || self.hidden(slot_id) {
@@ -350,7 +352,7 @@ impl State {
                 Vec::new(),
             );
         };
-        self.sort_by_column(slot_id, col)
+        self.sort_by_column(slot_id, col, backend, mailbox)
     }
 
     /// Sorts a listing by an already resolved column.
@@ -364,12 +366,24 @@ impl State {
         &mut self,
         slot_id: u32,
         col: norte_frontend::SortColumn,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
     ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         let Some(h) = self.slots.get_mut(&slot_id) else {
             return (Self::stale(StaleAction::Generation), Vec::new());
         };
         let spec = h.pane.sort().after_click(col);
         h.pane.set_sort(spec);
+        // A lazy listing (#52) has no dates or sizes to sort by: it is
+        // listed again `sized`, keeping cursor and marks (`refresh`).
+        if h.pane.lacks_sort_metadata() {
+            let mut changes = self.refresh(slot_id, backend, mailbox);
+            let headers = self.slots.get(&slot_id).map(|h| self.headers(slot_id, h));
+            if let Some(columns) = headers {
+                changes.push(ViewChange::Columns { slot_id, columns });
+            }
+            return (self.applied(), vec![self.parche(changes)]);
+        }
         // Re-sorting moves EVERY row — so it bumps the generation and the
         // whole window travels — AND the header's sort mark. Without the
         // second, the listing repainted in the new order and the `▲` kept
