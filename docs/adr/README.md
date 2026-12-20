@@ -196,3 +196,4 @@ edits.
 | [0193](0193-the-listing-cursor-moves-without-a-transition.md) | The listing cursor moves without a transition | accepted |
 | [0194](0194-ai-providers-are-configured-in-settings-and-the-daemon-keeps-the-keys.md) | AI providers are configured in Settings and the daemon keeps the keys | accepted |
 | [0195](0195-a-dragged-column-width-is-a-width-not-a-promise-to-stay.md) | A dragged column width is a width, not a promise to stay | accepted |
+| [0196](0196-files-are-dragged-out-of-the-window-by-the-desktops-own-drag.md) | Files are dragged out of the window by the desktop's own drag | accepted |

@@ -464,6 +464,45 @@ impl State {
         (self.applied(), outgoing)
     }
 
+    /// Drags files out of the window (ADR 0196): the marks if the pressed row
+    /// is one of them, otherwise that row alone — the hand grabbed THAT row,
+    /// and the marks elsewhere are not what it is carrying.
+    pub(super) fn drag_out(
+        &mut self,
+        slot_id: u32,
+        key: RowKey,
+        generation: u64,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let Some(i) = self.row_of(slot_id, key, generation) else {
+            return (Self::stale(StaleAction::Generation), Vec::new());
+        };
+        let pane = &self.slot().pane;
+        let unavailable = |reason: &str| ActionAck::Unavailable {
+            reason_key: reason.to_owned(),
+        };
+        if pane.is_parent_row(i) {
+            return (unavailable("host-nothing-selected"), Vec::new());
+        }
+        let Some(pressed) = pane.entries().get(i) else {
+            return (Self::stale(StaleAction::Generation), Vec::new());
+        };
+        let paths: Vec<VPath> = if pane.is_marked(pressed) {
+            pane.marked_paths()
+        } else {
+            vec![pressed.path.clone()]
+        };
+        // All or nothing: half a drag of what happens to be local would
+        // hand the other program less than the reader picked up.
+        if !paths.iter().all(norte_frontend::shell::is_local) {
+            let outgoing = self.say("host-not-local");
+            return (unavailable("host-not-local"), outgoing);
+        }
+        if !self.native(crate::dto::NativeEffect::DragOut { paths }) {
+            return Self::without_desktop();
+        }
+        (self.applied(), Vec::new())
+    }
+
     /// Opens what is selected with the application the desktop chooses.
     pub(super) fn open_external(&mut self) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         let Some(path) = self.slot().pane.selected().map(|e| e.path.clone()) else {

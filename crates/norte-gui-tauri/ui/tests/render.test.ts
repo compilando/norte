@@ -1113,6 +1113,63 @@ describe("Screen", () => {
     });
   });
 
+  it("pressing a row and moving away drags it out, once (bridge 124)", () => {
+    const { screen, sent, root } = mount();
+    screen.paint(view({}));
+    const row1 = root.querySelectorAll(".row")[1] as HTMLElement;
+    row1.dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        clientX: 10,
+        clientY: 10,
+        buttons: 1,
+      }),
+    );
+    const move = (x: number) =>
+      document.dispatchEvent(
+        new MouseEvent("mousemove", {
+          bubbles: true,
+          clientX: x,
+          clientY: 10,
+          buttons: 1,
+        }),
+      );
+    // Within the threshold it is still a click.
+    move(12);
+    expect(sent.some((a) => a.action === "drag_out")).toBe(false);
+    move(30);
+    move(60);
+    const drags = sent.filter((a) => a.action === "drag_out");
+    expect(drags).toEqual([{ action: "drag_out", slot_id: 1, key: 1, generation: 1 }]);
+  });
+
+  it("a press released without moving never drags", () => {
+    const { screen, sent, root } = mount();
+    screen.paint(view({}));
+    const row1 = root.querySelectorAll(".row")[1] as HTMLElement;
+    row1.dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        clientX: 10,
+        clientY: 10,
+        buttons: 1,
+      }),
+    );
+    document.dispatchEvent(
+      new MouseEvent("mouseup", { bubbles: true, clientX: 10, clientY: 10 }),
+    );
+    // A later move with the button up is a hover, not a drag.
+    document.dispatchEvent(
+      new MouseEvent("mousemove", {
+        bubbles: true,
+        clientX: 80,
+        clientY: 10,
+        buttons: 0,
+      }),
+    );
+    expect(sent.some((a) => a.action === "drag_out")).toBe(false);
+  });
+
   it("the mouse's side buttons are back and forward in history", () => {
     // Spec 2026-09-15 D1: the desktop convention. Listened for on `mouseup`
     // and cancelled, so the webview doesn't mistake them for PAGE

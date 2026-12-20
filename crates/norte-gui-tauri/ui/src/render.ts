@@ -932,6 +932,7 @@ export class Screen {
         key: rowKey,
         generation: dom.generation,
       });
+      this.armDragOut(slotId, rowKey, dom.generation, e);
       // The DOUBLE click is counted HERE, and the engine's `dblclick` event
       // is not listened to: that event is the only door through which a
       // directory used to be entered with the mouse, and it depends on how
@@ -963,6 +964,36 @@ export class Screen {
         });
       }
     });
+  }
+
+  /**
+   * A pressed row that the pointer leaves with the button held becomes a
+   * drag OUT of the window (bridge 124, ADR 0196): `drag_out` names the
+   * row, and the host decides what travels and asks the process for the
+   * native drag. Under the threshold it is still a click; releasing first
+   * disarms it.
+   */
+  armDragOut(slotId: number, key: number, generation: number, down: MouseEvent): void {
+    const THRESHOLD_PX = 6;
+    const stop = (): void => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", stop);
+    };
+    const onMove = (m: MouseEvent): void => {
+      if ((m.buttons & 1) === 0) {
+        stop();
+        return;
+      }
+      if (Math.hypot(m.clientX - down.clientX, m.clientY - down.clientY) < THRESHOLD_PX) {
+        return;
+      }
+      stop();
+      // A drag is not the second half of a double click.
+      this.lastClick = null;
+      this.send({ action: "drag_out", slot_id: slotId, key, generation });
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", stop);
   }
 
   /**

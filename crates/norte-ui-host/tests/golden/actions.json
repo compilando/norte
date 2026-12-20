@@ -153,6 +153,12 @@
     "slot_id": 3,
     "zone": "right"
   },
+  "drag_out": {
+    "action": "drag_out",
+    "generation": 7,
+    "key": 3,
+    "slot_id": 1
+  },
   "extension_govern": {
     "action": "extension_govern",
     "change": "uninstall",

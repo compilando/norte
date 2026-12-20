@@ -45,6 +45,7 @@ pub async fn pump(
     theme: impl Fn(&str) + Send + Sync + 'static,
     language: impl Fn(&str) + Send + 'static,
     close: impl Fn() + Send + 'static,
+    drag_out: impl Fn(Vec<std::path::PathBuf>) + Send + 'static,
 ) {
     // `Sync` and in an `Arc` so it can be sent to a blocking thread: a theme
     // that is a PATH gets read, and reading on the async executor is rule 2
@@ -57,6 +58,18 @@ pub async fn pump(
             // to ask about — `[ui] confirm_quit` decides whether to ask, and
             // whoever answers is the reader — so here it is simply obeyed.
             Ok(NativeEffect::CloseWindow) => close(),
+            // A drag OUT of the window (ADR 0196) belongs to the window's
+            // event loop: `drag_out` starts it there. All or nothing, like
+            // the host: a path that is not native is not half dragged.
+            Ok(NativeEffect::DragOut { paths }) => {
+                let native: Vec<std::path::PathBuf> = paths
+                    .iter()
+                    .filter_map(|p| norte_vfs::native::vpath_to_native(p).ok())
+                    .collect();
+                if !native.is_empty() && native.len() == paths.len() {
+                    drag_out(native);
+                }
+            }
             // The HANDOFF to the terminal (phase 9): the emulator is opened
             // and, ONLY if it started, this window closes. The first version
             // launched it and forgot about it — neither closing nor checking
@@ -236,6 +249,8 @@ pub fn execute(effect: &NativeEffect) -> RunOutcome {
         | NativeEffect::ThemeChanged { .. }
         | NativeEffect::LanguageChanged { .. }
         | NativeEffect::CloseWindow
+        // The drag needs the window: `pump` hands it to the event loop.
+        | NativeEffect::DragOut { .. }
         // A user command's background run (ADR 0177): `pump` runs it;
         // reached only by a hand call.
         | NativeEffect::RunUserCommand { .. } => RunOutcome::NoProgram,

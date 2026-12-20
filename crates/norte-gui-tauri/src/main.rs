@@ -207,6 +207,40 @@ fn language_changer(handle: tauri::AppHandle) -> impl Fn(&str) + Send + 'static 
     }
 }
 
+/// What the native pump runs to drag files OUT of the window (ADR 0196):
+/// the desktop's own drag source, started on the event loop's thread — GTK
+/// does not take a drag from any other — while the button is still held.
+/// It offers a COPY: the receiving program decides, and a move out of the
+/// window would be a deletion no journal records.
+fn drag_out_starter(handle: tauri::AppHandle) -> impl Fn(Vec<std::path::PathBuf>) + Send + 'static {
+    const PREVIEW: &[u8] = include_bytes!("../icons/32x32.png");
+    move |paths: Vec<std::path::PathBuf>| {
+        let inner = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            let Some(window) = inner.get_webview_window("main") else {
+                return;
+            };
+            #[cfg(target_os = "linux")]
+            let Ok(target) = window.gtk_window() else {
+                return;
+            };
+            #[cfg(target_os = "linux")]
+            let target = &target;
+            #[cfg(not(target_os = "linux"))]
+            let target = &window;
+            if let Err(e) = drag::start_drag(
+                target,
+                drag::DragItem::Files(paths),
+                drag::Image::Raw(PREVIEW.to_vec()),
+                |_result, _cursor| {},
+                drag::Options::default(),
+            ) {
+                tracing::warn!(error = %e, "drag out of the window did not start");
+            }
+        });
+    }
+}
+
 fn main() -> ExitCode {
     // First of all: it may replace this process (#430, ADR 0192).
     #[cfg(target_os = "linux")]
@@ -328,6 +362,7 @@ fn main() -> ExitCode {
                     apply_theme,
                     language_changer(app.handle().clone()),
                     close,
+                    drag_out_starter(app.handle().clone()),
                 ));
             }
             Ok(())

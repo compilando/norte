@@ -67,6 +67,11 @@ tracing-subscriber.workspace = true
 # one crate with `unsafe`, `openat2` and `ConfinedRoot` to convert a string is
 # the opposite of what ADR 0066 promises (#254).
 norte-vfs.workspace = true
+# Dragging files OUT of the window to the desktop (ADR 0196): the native drag
+# source on GTK, Windows and macOS. ~2.1 and not 2.2: 2.2 moved to gtk 0.19,
+# and two gtk-sys versions cannot link into one binary (`links = "gtk-3"`)
+# while Tauri 2.11 is on gtk 0.18.
+drag = "~2.1"
 
 [build-dependencies]
 tauri-build.workspace = true
