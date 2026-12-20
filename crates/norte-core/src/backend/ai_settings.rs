@@ -21,7 +21,7 @@ fn invalid(why: String) -> Error {
     Error::Internal { panic: false }
 }
 
-fn config_dir(engine: &Engine) -> std::path::PathBuf {
+pub(super) fn config_dir(engine: &Engine) -> std::path::PathBuf {
     crate::ai_settings::config_dir_for(engine, crate::connect::config_dir)
 }
 

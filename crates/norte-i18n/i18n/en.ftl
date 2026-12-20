@@ -858,12 +858,11 @@ assistant-thinking = thinking…
 assistant-thinking-esc = Esc cancels
 assistant-cancelled = cancelled
 assistant-no-skill = there is no skill called { $name }: type / to see them
-assistant-steps = { $n ->
-    [one] 1 step
-   *[other] { $n } steps
-} · { $secs } s
+assistant-steps = { $n } steps · { $secs } s
+assistant-steps-one = 1 step · { $secs } s
 assistant-see-found = See the { $n }
 assistant-at-least = at least { $n }
+assistant-step-refused = refused
 assistant-cancel = Cancel
 assistant-unparsable = this order does not parse here; type it with : to see why
 assistant-empty = Ask in plain words: "copy this month's PDFs to the other pane", "what takes the most space here?". Every order it proposes waits for you.

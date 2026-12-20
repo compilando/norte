@@ -553,7 +553,14 @@ pub fn steps_summary(rows: &[StepRow], ms: u64, lang: norte_i18n::Lang) -> Strin
     let n = rows.len().to_string();
     #[expect(clippy::cast_precision_loss, reason = "a duration shown to a tenth")]
     let secs = format!("{:.1}", ms as f64 / 1000.0);
-    norte_i18n::ta_in(lang, "assistant-steps", &[("n", &n), ("secs", &secs)])
+    // Two ids, not a Fluent plural: the args are text, and "1" never
+    // selects `[one]`.
+    let id = if rows.len() == 1 {
+        "assistant-steps-one"
+    } else {
+        "assistant-steps"
+    };
+    norte_i18n::ta_in(lang, id, &[("n", &n), ("secs", &secs)])
 }
 
 /// What the panel shows with AI off: where to turn it on (Settings → AI,

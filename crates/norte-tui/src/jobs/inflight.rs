@@ -268,12 +268,10 @@ pub struct InFlight {
     /// The provider test among [`Self::ai_settings`]: a new test, closing
     /// the dialog or leaving the screen aborts it.
     pub ai_test: Option<tokio::task::AbortHandle>,
-    /// The assistant's turn in flight (ADR 0186): at most one. Closing the
-    /// panel does not abort it: it lands in the conversation, which
+    /// The assistant's run in flight (ADR 0186, 0199): at most one. Closing
+    /// the panel does not stop it: it lands in the conversation, which
     /// outlives the panel.
-    pub assistant: Option<
-        tokio::task::JoinHandle<Result<norte_proto::methods::AiChatTurn, norte_proto::Error>>,
-    >,
+    pub assistant: Option<crate::assistant::RunJob>,
     /// Checksum batch in flight (#311): at most one — the results modal is
     /// one, and launching another CANCELS the previous one's Task on top of
     /// aborting its wait.

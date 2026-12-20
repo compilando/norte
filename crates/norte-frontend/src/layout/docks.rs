@@ -39,9 +39,9 @@ pub fn default_dock(kind: &str) -> Dock {
         "tree" => (Edge::Left, Size::Fixed(24)),
         // What you navigate WITH: VS Code's place for it.
         "search" => (Edge::Left, Size::Fixed(36)),
-        "viewer" => (Edge::Right, Size::Weight(1)),
-        // A conversation is read in lines of prose: a column, like a chat.
-        "assistant" => (Edge::Right, Size::Fixed(44)),
+        // The assistant is a work panel (ADR 0199): steps, found files and
+        // answers want the whole slot, as the viewer does.
+        "viewer" | "assistant" => (Edge::Right, Size::Weight(1)),
         "processes" => (Edge::Bottom, Size::Fixed(8)),
         "log" | "terminal" | "timeline" | "disk-map" => (Edge::Bottom, Size::Fixed(12)),
         // The details ("metadata"), and any kind nobody knows.
@@ -204,6 +204,13 @@ mod tests {
         for k in ["viewer", "metadata", "plugin:x:y"] {
             assert_eq!(default_dock(k).edge, Edge::Right, "{k}");
         }
+    }
+
+    /// The assistant is a work panel now (ADR 0199): steps, found files and
+    /// answers want the whole slot, as the viewer does, not a chat column.
+    #[test]
+    fn the_assistant_opens_as_wide_as_the_viewer() {
+        assert_eq!(default_dock("assistant"), default_dock("viewer"));
     }
 
     /// A panel the reader placed goes back THERE; one never placed takes
