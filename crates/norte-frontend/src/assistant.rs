@@ -110,8 +110,9 @@ pub struct Assistant {
     live: Vec<StepRow>,
     /// Its last `find` with hits.
     live_find: Option<Found>,
-    /// What `ai.skills` listed.
-    skills: Vec<AiSkillInfo>,
+    /// What `ai.skills` listed; `None` until it answers, and then a
+    /// `/name` is the daemon's to judge.
+    skills: Option<Vec<AiSkillInfo>>,
     /// The `Steps` turns shown unfolded, by absolute number.
     unfolded: BTreeSet<usize>,
 }
@@ -212,7 +213,8 @@ impl Assistant {
     /// or there is nothing to say. The input is left as it is.
     ///
     /// `/name rest` follows skill `name` with `rest` as the message; a name
-    /// no usable skill has is refused here, and nothing is sent.
+    /// the listed skills lack, or a broken one, is refused here with why,
+    /// and nothing is sent. Before the list arrives the daemon judges it.
     pub fn ask(&mut self, text: &str, here: &VPath, other: Option<&VPath>) -> Option<AiRunParams> {
         let text = capped(text.trim(), AI_CHAT_MAX_TEXT_BYTES);
         if self.pending.is_some() || text.is_empty() {
@@ -220,12 +222,7 @@ impl Assistant {
         }
         let (skill, body) = match skill_prefix(&text) {
             Some((name, body)) => {
-                if !self.usable_skills().any(|s| s.name == name) {
-                    let why = norte_i18n::ta_in(
-                        norte_i18n::active(),
-                        "assistant-no-skill",
-                        &[("name", name)],
-                    );
+                if let Some(why) = self.refusal(name) {
                     self.push(Turn::Failed(why));
                     return None;
                 }
@@ -270,19 +267,46 @@ impl Assistant {
         })
     }
 
+    /// Why `/name` is not sent, translated; `None` sends it.
+    fn refusal(&self, name: &str) -> Option<String> {
+        let listed = self.skills.as_ref()?;
+        let lang = norte_i18n::active();
+        match listed.iter().find(|s| s.name == name) {
+            Some(AiSkillInfo {
+                broken: Some(why), ..
+            }) => Some(norte_i18n::ta_in(
+                lang,
+                "assistant-skill-broken",
+                &[("name", name), ("why", why)],
+            )),
+            Some(_) => None,
+            None => Some(norte_i18n::ta_in(
+                lang,
+                "assistant-no-skill",
+                &[("name", name)],
+            )),
+        }
+    }
+
     /// The skills `ai.skills` listed, for `/` and Tab.
     pub fn set_skills(&mut self, skills: Vec<AiSkillInfo>) {
-        self.skills = skills;
+        self.skills = Some(skills);
     }
 
-    /// The skills `/` may name: the broken ones are listed by `ai.skills`
-    /// but never offered.
-    pub fn usable_skills(&self) -> impl Iterator<Item = &AiSkillInfo> {
-        self.skills.iter().filter(|s| s.broken.is_none())
+    /// `ai.skills` has not answered yet.
+    #[must_use]
+    pub fn skills_unknown(&self) -> bool {
+        self.skills.is_none()
     }
 
-    /// While the input is `/` and part of a name: the usable skills it
-    /// could be. Empty once a space follows the name.
+    /// Every listed skill, the broken ones included: `/` shows those with
+    /// their reason, so a file the reader wrote never vanishes unexplained.
+    pub fn listed_skills(&self) -> impl Iterator<Item = &AiSkillInfo> {
+        self.skills.iter().flatten()
+    }
+
+    /// While the input is `/` and part of a name: the listed skills it
+    /// could be, broken ones included. Empty once a space follows the name.
     #[must_use]
     pub fn skill_matches(&self) -> Vec<&AiSkillInfo> {
         let Some(typed) = self.input.strip_prefix('/') else {
@@ -291,14 +315,20 @@ impl Assistant {
         if typed.contains(char::is_whitespace) {
             return Vec::new();
         }
-        self.usable_skills()
+        self.listed_skills()
             .filter(|s| s.name.starts_with(typed))
             .collect()
     }
 
-    /// Tab: the input becomes `/<name> ` when exactly one skill matches.
+    /// Tab: the input becomes `/<name> ` when exactly one usable skill
+    /// matches; a broken one is shown, never completed.
     pub fn complete_skill(&mut self) -> bool {
-        let only = match self.skill_matches().as_slice() {
+        let usable: Vec<&AiSkillInfo> = self
+            .skill_matches()
+            .into_iter()
+            .filter(|s| s.broken.is_none())
+            .collect();
+        let only = match usable.as_slice() {
             [one] => one.name.clone(),
             _ => return false,
         };
@@ -1021,6 +1051,31 @@ mod tests {
         assert!(matches!(a.turns().last(), Some(Turn::Failed(why)) if why.contains("bad")));
     }
 
+    /// A broken skill says WHY: "no skill called" sent the reader looking
+    /// for a file that is right there.
+    #[test]
+    fn a_broken_skill_says_why() {
+        let mut a = with_skills();
+        assert!(a.ask("/bad pdfs", &here(), None).is_none());
+        assert!(
+            matches!(a.turns().last(), Some(Turn::Failed(why)) if why.contains("no front matter")),
+            "{:?}",
+            a.turns().last()
+        );
+    }
+
+    /// Before `ai.skills` answered (`@/largest` straight from the box), the
+    /// daemon decides: refusing here refused every built-in.
+    #[test]
+    fn a_skill_before_the_list_arrives_is_left_to_the_daemon() {
+        let mut a = Assistant::default();
+        let p = a.ask("/largest here", &here(), None).expect("request");
+        assert_eq!(p.skill.as_deref(), Some("largest"));
+        assert!(a.skills_unknown());
+        a.set_skills(Vec::new());
+        assert!(!a.skills_unknown(), "an empty list is a list");
+    }
+
     /// A path typed first is a message, not a skill name.
     #[test]
     fn a_path_is_not_a_skill() {
@@ -1133,10 +1188,9 @@ mod tests {
         assert!(a.skill_matches().is_empty(), "past the name");
         let mut b = with_skills();
         b.push_str("/ba");
-        assert!(
-            b.skill_matches().is_empty(),
-            "a broken skill is not offered"
-        );
+        let listed: Vec<&str> = b.skill_matches().iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(listed, ["bad"], "a broken skill is listed, with its reason");
+        assert!(!b.complete_skill(), "but never completed");
     }
 
     #[test]

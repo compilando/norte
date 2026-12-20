@@ -282,6 +282,30 @@ async fn a_slash_shows_the_matching_skills() {
     assert_eq!(app.assistant.input(), "/count ");
 }
 
+/// A broken skill file is listed with its reason, not left out: the reader
+/// wrote it and would otherwise never learn why `/` does not offer it.
+#[tokio::test]
+async fn a_broken_skill_is_listed_with_its_reason() {
+    use norte_proto::methods::{AiSkillContent, AiSkillInfo, AiSkillSource};
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, _backend) = rig(&[], true);
+    app.open_assistant();
+    app.assistant.set_skills(vec![AiSkillInfo {
+        name: "bad".into(),
+        title: "bad".into(),
+        description: String::new(),
+        family: "basic".into(),
+        content: AiSkillContent::None,
+        source: AiSkillSource::User,
+        broken: Some("bad.md: unknown tool read".into()),
+    }]);
+    app.assistant.push_str("/b");
+    let screen = painted(&app, 160, 40);
+    assert!(screen.contains("/bad"), "{screen}");
+    assert!(screen.contains("unknown tool read"), "{screen}");
+    assert!(screen.contains("broken"), "{screen}");
+}
+
 #[tokio::test]
 async fn esc_cancels_the_run() {
     let _ = norte_i18n::force(norte_i18n::Lang::En);

@@ -29,6 +29,11 @@ pub const AI_RUN_MAX_ROUNDS: usize = 12;
 /// Hits a `find` walks before it stops and says "at least".
 pub const AI_FIND_MAX_HITS: u32 = 5_000;
 
+/// How long one `find` walks before it stops and says "at least". Well
+/// under the five minutes a whole run gets: a rare name over `~` with its
+/// `node_modules` would otherwise spend them all and end the run unanswered.
+pub const AI_FIND_MAX_TIME: std::time::Duration = std::time::Duration::from_mins(1);
+
 /// The caps of one run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AiRunLimits {
@@ -36,6 +41,8 @@ pub struct AiRunLimits {
     pub max_rounds: usize,
     /// Hits one `find` walks.
     pub find_max_hits: u32,
+    /// Time one `find` walks.
+    pub find_max_time: std::time::Duration,
 }
 
 impl Default for AiRunLimits {
@@ -43,6 +50,7 @@ impl Default for AiRunLimits {
         Self {
             max_rounds: AI_RUN_MAX_ROUNDS,
             find_max_hits: AI_FIND_MAX_HITS,
+            find_max_time: AI_FIND_MAX_TIME,
         }
     }
 }
@@ -375,9 +383,18 @@ impl crate::Engine {
         let _guard = CancelOnDrop(handle.cancel_token());
         let (mut seen, mut count) = (0u64, 0u64);
         let mut names = Vec::new();
+        let out_of_time = tokio::time::sleep(limits.find_max_time);
+        tokio::pin!(out_of_time);
+        let mut stopped = false;
         loop {
             let batch = tokio::select! {
+                biased;
                 () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
+                () = &mut out_of_time => {
+                    // `_guard` cancels the walk; what it found stands.
+                    stopped = true;
+                    None
+                }
                 b = rx.recv() => b,
             };
             let Some(batch) = batch else { break };
@@ -397,7 +414,7 @@ impl crate::Engine {
             }
         }
         let unreadable = progress.borrow().unreadable;
-        let at_least = seen >= u64::from(limits.find_max_hits);
+        let at_least = stopped || seen >= u64::from(limits.find_max_hits);
         let more = count.saturating_sub(names.len() as u64);
         let text = serde_json::json!({
             "count": count,

@@ -292,6 +292,24 @@ describe("the assistant's steps", () => {
     expect(picker(), "a space ends the name").toEqual([]);
   });
 
+  it("lists a broken skill with its reason and never completes it", () => {
+    const { dom, screen } = rig();
+    const skills = [
+      { name: "bad", description: "", broken: "broken: bad.md: unknown tool read" },
+    ];
+    paintAssistant.call(screen, dom, view({ skills }));
+    const field = dom.scroller.querySelector(".assistant-input") as HTMLInputElement;
+    field.value = "/b";
+    field.dispatchEvent(new Event("input"));
+    const item = dom.scroller.querySelector(".assistant-skill") as HTMLElement;
+    expect(item.dataset["broken"]).toBe("true");
+    expect(item.textContent).toContain("unknown tool read");
+    key(field, "Tab");
+    expect(field.value).toBe("/b");
+    item.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    expect(field.value, "a click does not complete it either").toBe("/b");
+  });
+
   it("paints live steps while the run works", () => {
     const { dom, screen } = rig();
     paintAssistant.call(

@@ -667,6 +667,9 @@ export interface AssistantSlotView {
 export interface AssistantSkillView {
   name: string;
   description: string;
+  /** "broken: <why>", translated and masked; empty or absent when it can
+   *  be used. Shown, never completed. */
+  broken?: string;
 }
 
 /** One turn. `note` is painted below and smaller than `text`. */

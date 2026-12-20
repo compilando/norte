@@ -990,9 +990,13 @@ pub async fn run_walk(
         if ctx.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        // Unreadable directory: skipped (counted as examined) and continues.
+        // Unreadable directory: skipped (counted as examined) and continues,
+        // and COUNTED as unreadable: a count with a hole in it must say so.
         let Ok(mut stream) = provider.list(&dir).await else {
-            ctx.progress.update(|p| p.entries_done += 1);
+            ctx.progress.update(|p| {
+                p.entries_done += 1;
+                p.unreadable = Some(p.unreadable.unwrap_or(0) + 1);
+            });
             continue;
         };
         loop {

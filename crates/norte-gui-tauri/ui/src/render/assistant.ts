@@ -73,8 +73,12 @@ export function skillMatches(
   return (slot.skills ?? []).filter((s) => s.name.startsWith(prefix));
 }
 
+/** A skill `/` may complete: a broken one is shown, with why, and that is
+ *  all. */
+const usable = (s: AssistantSkillView): boolean => (s.broken ?? "") === "";
+
 /** The picker under the prompt line, for what is typed now. A click on a
- *  skill completes its name, as Tab does. */
+ *  usable skill completes its name, as Tab does. */
 function paintPicker(composer: Composer, slot: AssistantSlotView): void {
   const items = skillMatches(slot, composer.input.value)
     .slice(0, PICKER_ROWS)
@@ -86,8 +90,15 @@ function paintPicker(composer: Composer, slot: AssistantSlotView): void {
       name.textContent = `/${s.name}`;
       const what = document.createElement("span");
       what.className = "assistant-skill-desc";
-      what.textContent = s.description;
+      what.textContent = usable(s) ? s.description : (s.broken ?? "");
       li.append(name, what);
+      if (!usable(s)) {
+        li.dataset["broken"] = "true";
+        li.setAttribute("aria-disabled", "true");
+        // Not a blur, and not a completion.
+        li.addEventListener("mousedown", (e) => e.preventDefault());
+        return li;
+      }
       li.addEventListener("mousedown", (e) => {
         // Not a blur: the field keeps the caret.
         e.preventDefault();
@@ -176,7 +187,7 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
     e.stopPropagation();
     // Tab completes the skill name when only one matches.
     if (e.key === "Tab") {
-      const only = skillMatches(now, field.value);
+      const only = skillMatches(now, field.value).filter(usable);
       if (only.length === 1 && only[0] !== undefined) {
         field.value = `/${only[0].name} `;
         paintPicker(composer, now);

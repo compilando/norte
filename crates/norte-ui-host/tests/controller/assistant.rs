@@ -603,8 +603,8 @@ async fn applying_a_steps_turn_opens_a_results_tab_with_its_find() {
     assert_eq!(p.kinds, vec![norte_proto::EntryKind::File]);
 }
 
-/// The panel asks for the skills when it opens, and publishes the usable
-/// ones for `/`.
+/// The panel asks for the skills when it opens, and publishes them for
+/// `/`, a broken one with its reason.
 #[tokio::test]
 async fn the_panel_asks_for_the_skills_when_it_opens() {
     use norte_proto::methods::{AiSkillContent, AiSkillInfo, AiSkillSource};
@@ -632,8 +632,12 @@ async fn the_panel_asks_for_the_skills_when_it_opens() {
     .await;
     let skills = &assistant_of(&snap).expect("open").skills;
     let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["count"], "a broken skill is not offered");
-    assert_eq!(skills[0].description, "does count");
+    assert_eq!(names.len(), 2, "a broken skill is listed too: {names:?}");
+    let count = skills.iter().find(|s| s.name == "count").expect("count");
+    assert_eq!(count.description, "does count");
+    assert_eq!(count.broken, "");
+    let broken = skills.iter().find(|s| s.name != "count").expect("broken");
+    assert!(!broken.broken.is_empty(), "with its reason: {broken:?}");
     assert!(
         fake.ai
             .calls

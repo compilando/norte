@@ -174,10 +174,14 @@ impl State {
             .collect();
         let skills = self
             .assistant
-            .usable_skills()
+            .listed_skills()
             .map(|s| crate::dto::AssistantSkillView {
                 name: shown(&s.name),
                 description: shown(&s.description),
+                broken: s.broken.as_deref().map_or_else(String::new, |why| {
+                    let mark = norte_i18n::t_in(self.lang, "assistant-skill-broken-mark");
+                    shown(&format!("{mark}: {why}"))
+                }),
             })
             .collect();
         crate::dto::AssistantSlotView {

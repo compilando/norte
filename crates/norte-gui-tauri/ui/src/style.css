@@ -2099,6 +2099,20 @@ button.status-item:hover {
 .assistant-skill:hover {
   background: var(--hover, var(--panel-focus-bg));
 }
+.assistant-skill[data-broken="true"] {
+  cursor: default;
+}
+.assistant-skill[data-broken="true"]:hover {
+  background: transparent;
+}
+.assistant-skill[data-broken="true"] .assistant-skill-name {
+  color: var(--muted, var(--info-fg));
+  font-weight: 400;
+  text-decoration: line-through;
+}
+.assistant-skill[data-broken="true"] .assistant-skill-desc {
+  color: var(--warning-fg);
+}
 .assistant-skill-name {
   flex: none;
   color: var(--title-fg);

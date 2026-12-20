@@ -191,18 +191,23 @@ fn steps_turn(
     }
 }
 
-/// Up to five skills `/` could be, under the input: `/count — Counts…`.
+/// Up to five skills `/` could be, under the input: `/count — Counts…`; a
+/// broken one muted, with why.
 fn skill_picker(app: &App, width: usize) -> Vec<Line<'static>> {
+    let mark = norte_i18n::t("assistant-skill-broken-mark");
     app.assistant
         .skill_matches()
         .into_iter()
         .take(5)
         .map(|s| {
-            let text =
-                norte_encoding::mask_terminal_hazards(&format!("/{} — {}", s.name, s.description));
+            let (what, role) = match &s.broken {
+                Some(why) => (format!("{mark}: {why}"), Role::Muted),
+                None => (s.description.clone(), Role::Info),
+            };
+            let text = norte_encoding::mask_terminal_hazards(&format!("/{} — {what}", s.name));
             Line::styled(
                 format!("  {}", head_cells(&text, width)),
-                app.theme.role(Role::Info),
+                app.theme.role(role),
             )
         })
         .collect()

@@ -275,6 +275,53 @@ async fn find_over_a_capped_tree_says_at_least() {
     assert!(seen[1].1.contains("\"at_least\":true"), "{}", seen[1].1);
 }
 
+/// A folder the walk could not list is said, never a confident count:
+/// `fs.search` used to skip it without a trace and the model read 0.
+#[tokio::test]
+async fn find_says_what_it_could_not_read() {
+    let r = rig(&[Some(&find("*.pdf")), Some(ANSWER)], enabled());
+    tree(&r.mem).await;
+    r.mem.faults().fail_list_at(&vp("mem:///d/a"));
+    let (events, _) = go(&r, run("pdfs", None), builtins(), AiRunLimits::default()).await;
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            AiRunEvent::StepDone {
+                count: Some(1),
+                unreadable: Some(1),
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    let seen = r.seen.lock().unwrap();
+    assert!(seen[1].1.contains("\"unreadable\":1"), "{}", seen[1].1);
+}
+
+/// A walk that runs out of time ends the step, not the run: "at least" and
+/// the run goes on to its answer.
+#[tokio::test]
+async fn a_find_out_of_time_says_at_least() {
+    let r = rig(&[Some(&find("*")), Some(ANSWER)], enabled());
+    tree(&r.mem).await;
+    // A walk that never finishes: every listing takes an hour.
+    r.mem
+        .faults()
+        .set_latency_per_op(Some(std::time::Duration::from_hours(1)));
+    let limits = AiRunLimits {
+        find_max_time: std::time::Duration::from_millis(50),
+        ..AiRunLimits::default()
+    };
+    let (events, end) = go(&r, run("everything", None), builtins(), limits).await;
+    assert_eq!(end, TaskState::Completed);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, AiRunEvent::StepDone { at_least: true, .. })),
+        "{events:?}"
+    );
+}
+
 #[tokio::test]
 async fn find_outside_the_panes_is_refused_as_a_result() {
     let outside = find("*").replace(r#""path":"."#, r#""path":"/etc"#);
