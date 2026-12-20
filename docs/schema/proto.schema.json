@@ -1,5 +1,34 @@
 {
   "$defs": {
+    "AiAnswerParams": {
+      "description": "Params of [`AI_ANSWER`]; the result is [`AiAnswerResult`].\n\n```\nuse norte_proto::methods::{AiAnswerParams, AiRunAnswer};\nlet p = AiAnswerParams {\n    task_id: norte_proto::TaskId::new(3), ask: 1, answer: AiRunAnswer::No,\n};\nassert!(serde_json::to_string(&p).unwrap().contains(\"\\\"no\\\"\"));\n```",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/AiRunAnswer",
+          "description": "The answer."
+        },
+        "ask": {
+          "description": "The [`AiRunEvent::Ask`]'s `id`. Any ask but the one pending is\n`INVALID_PARAMS`, as is an answer when nothing is pending.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "task_id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The run that asked."
+        }
+      },
+      "required": [
+        "task_id",
+        "ask",
+        "answer"
+      ],
+      "type": "object"
+    },
+    "AiAnswerResult": {
+      "description": "Result of [`AI_ANSWER`]: the run has the answer.",
+      "type": "object"
+    },
     "AiChatMessage": {
       "description": "One message of an [`AI_CHAT`] conversation.\n\n```\nuse norte_proto::methods::{AiChatMessage, AiChatRole};\nlet m = AiChatMessage { role: AiChatRole::Assistant, text: \"sel *.pdf\".into() };\nassert_eq!(m.role, AiChatRole::Assistant);\n```",
       "properties": {
@@ -164,6 +193,116 @@
           "type": "object"
         }
       ]
+    },
+    "AiConsentHow": {
+      "description": "Under what content left, in an [`AiRunEvent::Egress`].\n\n```\nuse norte_proto::methods::AiConsentHow;\nassert_eq!(serde_json::to_string(&AiConsentHow::Local).unwrap(), \"\\\"local\\\"\");\n```",
+      "oneOf": [
+        {
+          "const": "once",
+          "description": "The reader said yes, this time.",
+          "type": "string"
+        },
+        {
+          "const": "always",
+          "description": "A standing \"always\" covered it.",
+          "type": "string"
+        },
+        {
+          "const": "local",
+          "description": "The provider is local: nothing asked, nothing left the machine.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A value from a newer daemon.",
+          "type": "string"
+        }
+      ]
+    },
+    "AiConsentInfo": {
+      "description": "One standing \"always\": this skill may send content to this provider\nfrom `root` and below. There is at most one per (skill, provider,\nroot): a new \"always\" replaces the old one. A grant given to a version\nof the skill that has since been edited no longer covers anything and\nis not listed.\n\n```\nuse norte_proto::methods::AiConsentInfo;\nlet c = AiConsentInfo {\n    skill: \"read\".into(), provider: \"claude\".into(),\n    root: norte_proto::VPath::parse(\"file:///d\").unwrap(), granted_ms: 0,\n};\nassert_eq!(c.skill, \"read\");\n```",
+      "properties": {
+        "granted_ms": {
+          "description": "When it was given, in Unix milliseconds.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "provider": {
+          "description": "The provider's name.",
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/VPath",
+          "description": "The folder it covers, with what is below it."
+        },
+        "skill": {
+          "description": "The skill's `name`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "skill",
+        "provider",
+        "root",
+        "granted_ms"
+      ],
+      "type": "object"
+    },
+    "AiConsentRevokeParams": {
+      "description": "Params of [`AI_CONSENT_REVOKE`].\n\n```\nuse norte_proto::methods::AiConsentRevokeParams;\nlet p = AiConsentRevokeParams {\n    skill: \"read\".into(), provider: \"claude\".into(),\n    root: norte_proto::VPath::parse(\"file:///d\").unwrap(),\n};\nassert_eq!(p.provider, \"claude\");\n```",
+      "properties": {
+        "provider": {
+          "description": "As [`AiConsentInfo::provider`].",
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/VPath",
+          "description": "As [`AiConsentInfo::root`]."
+        },
+        "skill": {
+          "description": "As [`AiConsentInfo::skill`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "skill",
+        "provider",
+        "root"
+      ],
+      "type": "object"
+    },
+    "AiConsentRevokeResult": {
+      "description": "Result of [`AI_CONSENT_REVOKE`].\n\n```\nuse norte_proto::methods::AiConsentRevokeResult;\nlet r: AiConsentRevokeResult = serde_json::from_str(r#\"{\"removed\":false}\"#).unwrap();\nassert!(!r.removed);\n```",
+      "properties": {
+        "removed": {
+          "description": "Whether such a grant existed; revoking what is not there is not an\nerror.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "removed"
+      ],
+      "type": "object"
+    },
+    "AiConsentsParams": {
+      "description": "Params of [`AI_CONSENTS`]: none.",
+      "type": "object"
+    },
+    "AiConsentsResult": {
+      "description": "Result of [`AI_CONSENTS`]: every standing \"always\".\n\n```\nuse norte_proto::methods::AiConsentsResult;\nlet r: AiConsentsResult = serde_json::from_str(r#\"{\"consents\":[]}\"#).unwrap();\nassert!(r.consents.is_empty());\n```",
+      "properties": {
+        "consents": {
+          "description": "The grants, oldest first.",
+          "items": {
+            "$ref": "#/$defs/AiConsentInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "consents"
+      ],
+      "type": "object"
     },
     "AiFindKind": {
       "description": "Which entries an [`AiFindQuery`] counts.\n\n```\nuse norte_proto::methods::AiFindKind;\nassert_eq!(serde_json::to_string(&AiFindKind::Dir).unwrap(), \"\\\"dir\\\"\");\n```",
@@ -623,6 +762,143 @@
       ],
       "type": "object"
     },
+    "AiRunAnswer": {
+      "description": "The reader's answer to an [`AiRunAsk`].\n\n```\nuse norte_proto::methods::AiRunAnswer;\nassert_eq!(serde_json::to_string(&AiRunAnswer::Always).unwrap(), \"\\\"always\\\"\");\n```",
+      "oneOf": [
+        {
+          "const": "once",
+          "description": "This time (for a cap: continue).",
+          "type": "string"
+        },
+        {
+          "const": "always",
+          "description": "Always, for this skill, provider and folder. Not for a cap: there it\nis `INVALID_PARAMS`.",
+          "type": "string"
+        },
+        {
+          "const": "no",
+          "description": "No (for a cap: stop reading).",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "An answer from a newer client: the daemon takes it as [`Self::No`].",
+          "type": "string"
+        }
+      ]
+    },
+    "AiRunAsk": {
+      "description": "What an [`AiRunEvent::Ask`] asks (1.1.0).\n\n```\nuse norte_proto::methods::{AiRunAsk, AiRunCap};\nlet a: AiRunAsk = serde_json::from_str(r#\"{\"kind\":\"cap\",\"cap\":\"files\",\"done\":20}\"#).unwrap();\nassert_eq!(a, AiRunAsk::Cap { cap: AiRunCap::Files, done: 20 });\n```",
+      "oneOf": [
+        {
+          "description": "The content of `files` files would go to a remote `provider`:\n[`AiRunAnswer::Once`], [`AiRunAnswer::Always`] (this skill, this\nprovider, under `root`) or [`AiRunAnswer::No`].",
+          "properties": {
+            "bytes": {
+              "description": "Their bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "files": {
+              "description": "Files that would be sent.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "first": {
+              "description": "The first of them (at most 5), for the reader to recognise.",
+              "items": {
+                "$ref": "#/$defs/VPath"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "consent",
+              "type": "string"
+            },
+            "provider": {
+              "description": "The provider's name.",
+              "type": "string"
+            },
+            "root": {
+              "$ref": "#/$defs/VPath",
+              "description": "The folder an \"always\" would cover, with what is below it: ONE\npane's folder, never a common ancestor of both; files under the\ntwo panes are two asks."
+            },
+            "skill": {
+              "description": "The skill the run follows.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "skill",
+            "provider",
+            "root",
+            "files",
+            "bytes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A cap of the run was reached: [`AiRunAnswer::Once`] grants the same\namount again, [`AiRunAnswer::No`] stops reading.",
+          "properties": {
+            "cap": {
+              "$ref": "#/$defs/AiRunCap",
+              "description": "Which cap."
+            },
+            "done": {
+              "description": "How much of it was used.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "cap",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "cap",
+            "done"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A kind from a newer daemon: a client answers [`AiRunAnswer::No`].\nEvery ask kind makes `No` the safe answer: it has no side effect.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AiRunCap": {
+      "description": "Which cap an [`AiRunAsk::Cap`] reached.\n\n```\nuse norte_proto::methods::AiRunCap;\nassert_eq!(serde_json::to_string(&AiRunCap::Bytes).unwrap(), \"\\\"bytes\\\"\");\n```",
+      "oneOf": [
+        {
+          "const": "files",
+          "description": "Files sent.",
+          "type": "string"
+        },
+        {
+          "const": "bytes",
+          "description": "Bytes sent.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A cap from a newer daemon.",
+          "type": "string"
+        }
+      ]
+    },
     "AiRunEvent": {
       "description": "One thing that happened in an [`AI_RUN`] (1.1.0).\n\nThe last event of a run that completes is [`AiRunEvent::Turn`]; then the\nowner gets the task's terminal snapshot. A run that fails or is cancelled\nends with that snapshot alone.\n\n```\nuse norte_proto::methods::AiRunEvent;\nlet e: AiRunEvent = serde_json::from_str(r#\"{\"kind\":\"skill\",\"name\":\"count\"}\"#).unwrap();\nassert_eq!(e, AiRunEvent::Skill { name: \"count\".into() });\n```",
       "oneOf": [
@@ -768,7 +1044,69 @@
           "type": "object"
         },
         {
-          "description": "A kind from a newer daemon: skipped, never emitted.",
+          "description": "The run waits for the reader: content would leave the machine, or a\ncap was reached. Answered with [`AI_ANSWER`] naming this `id`; the\ntime spent waiting does not count against any deadline. A client\nthat cannot paint it (it reads [`Self::Unknown`]) leaves the run\nwaiting until it is cancelled, or until the owner disconnects.",
+          "properties": {
+            "ask": {
+              "$ref": "#/$defs/AiRunAsk",
+              "description": "What it asks."
+            },
+            "id": {
+              "description": "Which ask of the run, from 1; [`AiAnswerParams::ask`] names it,\nso a late answer never lands on a later ask.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "ask",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "ask"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What was sent to the provider in this run: once, before the run\nends, whatever its outcome — a run that fails or is cancelled after\nsending still says it, before its terminal snapshot. Absent when\nnothing was sent.",
+          "properties": {
+            "bytes": {
+              "description": "Their bytes, as read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "files": {
+              "description": "Files whose content was sent.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "how": {
+              "$ref": "#/$defs/AiConsentHow",
+              "description": "Under what the reader allowed it: [`AiConsentHow::Once`] if\nanything was asked in the run, else [`AiConsentHow::Always`];\n[`AiConsentHow::Local`] when the provider is local."
+            },
+            "kind": {
+              "const": "egress",
+              "type": "string"
+            },
+            "provider": {
+              "description": "The provider's name in `[ai.providers]`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "provider",
+            "files",
+            "bytes",
+            "how"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A kind from a newer daemon: skipped, never emitted. A newer daemon\nwaits on the reader only through [`Self::Ask`], so skipping an\nunknown kind never leaves a run waiting.",
           "properties": {
             "kind": {
               "const": "unknown",
@@ -7828,6 +8166,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Aggregate root: one field per top-level wire type. `schema_for!` emits each\nas a property and pulls every nested type into `$defs`, so the single\ndocument covers the whole protocol surface. Field values are never read.",
   "properties": {
+    "ai_answer_params": {
+      "$ref": "#/$defs/AiAnswerParams"
+    },
+    "ai_answer_result": {
+      "$ref": "#/$defs/AiAnswerResult"
+    },
     "ai_chat_message": {
       "$ref": "#/$defs/AiChatMessage"
     },
@@ -7842,6 +8186,24 @@
     },
     "ai_chat_turn": {
       "$ref": "#/$defs/AiChatTurn"
+    },
+    "ai_consent_how": {
+      "$ref": "#/$defs/AiConsentHow"
+    },
+    "ai_consent_info": {
+      "$ref": "#/$defs/AiConsentInfo"
+    },
+    "ai_consent_revoke_params": {
+      "$ref": "#/$defs/AiConsentRevokeParams"
+    },
+    "ai_consent_revoke_result": {
+      "$ref": "#/$defs/AiConsentRevokeResult"
+    },
+    "ai_consents_params": {
+      "$ref": "#/$defs/AiConsentsParams"
+    },
+    "ai_consents_result": {
+      "$ref": "#/$defs/AiConsentsResult"
     },
     "ai_find_kind": {
       "$ref": "#/$defs/AiFindKind"
@@ -7884,6 +8246,15 @@
     },
     "ai_rename_plan_result": {
       "$ref": "#/$defs/AiRenamePlanResult"
+    },
+    "ai_run_answer": {
+      "$ref": "#/$defs/AiRunAnswer"
+    },
+    "ai_run_ask": {
+      "$ref": "#/$defs/AiRunAsk"
+    },
+    "ai_run_cap": {
+      "$ref": "#/$defs/AiRunCap"
     },
     "ai_run_event": {
       "$ref": "#/$defs/AiRunEvent"
@@ -8750,6 +9121,17 @@
     "ai_skill_info",
     "ai_skill_content",
     "ai_skill_source",
+    "ai_run_ask",
+    "ai_run_cap",
+    "ai_run_answer",
+    "ai_consent_how",
+    "ai_answer_params",
+    "ai_answer_result",
+    "ai_consents_params",
+    "ai_consents_result",
+    "ai_consent_info",
+    "ai_consent_revoke_params",
+    "ai_consent_revoke_result",
     "ai_status_result",
     "ai_provider_status",
     "ai_key_origin",

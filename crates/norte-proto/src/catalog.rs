@@ -254,6 +254,11 @@ rpc_catalog! {
     AI_RUN, Request, Stream, methods::AiRunParams, methods::FsTaskResult, [AI_EVENTS];
     AI_EVENTS, Notification, Stream, methods::AiRunEvents, ();
     AI_SKILLS, Request, Direct, methods::AiSkillsParams, methods::AiSkillsResult;
+    // Reading files (1.1.0, ADR 0200): the answer to a run's ask, from its
+    // owner only, and the standing "always" grants.
+    AI_ANSWER, Request, Direct, methods::AiAnswerParams, methods::AiAnswerResult;
+    AI_CONSENTS, Request, Direct, methods::AiConsentsParams, methods::AiConsentsResult;
+    AI_CONSENT_REVOKE, Request, Direct, methods::AiConsentRevokeParams, methods::AiConsentRevokeResult;
     // Settings → AI (1.1.0, ADR 0194): status, test, keys and reload.
     AI_STATUS, Request, Direct, (), methods::AiStatusResult;
     AI_PROVIDER_TEST, Request, Direct, methods::AiProviderTestParams, methods::AiProviderTestResult;

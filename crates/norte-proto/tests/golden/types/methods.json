@@ -44,6 +44,96 @@
   "ai_find_kind_later": "socket",
   "ai_skill_content_later": "reads_files",
   "ai_skill_source_later": "plugin",
+  "ai_run_event_ask_consent": {
+    "kind": "ask",
+    "id": 1,
+    "ask": {
+      "kind": "consent",
+      "skill": "read",
+      "provider": "claude",
+      "root": "file:///casa/docs",
+      "files": 2,
+      "bytes": 1258291,
+      "first": ["file:///casa/docs/a.pdf"]
+    }
+  },
+  "ai_run_event_ask_cap_files": {
+    "kind": "ask",
+    "id": 2,
+    "ask": { "kind": "cap", "cap": "files", "done": 20 }
+  },
+  "ai_run_event_ask_cap_bytes": {
+    "kind": "ask",
+    "id": 2,
+    "ask": { "kind": "cap", "cap": "bytes", "done": 20 }
+  },
+  "ai_run_event_ask_consent_no_first": {
+    "kind": "ask",
+    "id": 3,
+    "ask": {
+      "kind": "consent",
+      "skill": "summarise",
+      "provider": "claude",
+      "root": "file:///casa",
+      "files": 1,
+      "bytes": 10
+    }
+  },
+  "ai_run_event_ask_later": {
+    "kind": "ask",
+    "id": 4,
+    "ask": { "kind": "pick_one", "options": [] }
+  },
+  "ai_run_event_ask_cap_later": {
+    "kind": "ask",
+    "id": 5,
+    "ask": { "kind": "cap", "cap": "minutes", "done": 3 }
+  },
+  "ai_run_event_egress_once": {
+    "kind": "egress",
+    "provider": "claude",
+    "files": 2,
+    "bytes": 1258291,
+    "how": "once"
+  },
+  "ai_run_event_egress_always": {
+    "kind": "egress",
+    "provider": "claude",
+    "files": 2,
+    "bytes": 1258291,
+    "how": "always"
+  },
+  "ai_run_event_egress_local": {
+    "kind": "egress",
+    "provider": "claude",
+    "files": 2,
+    "bytes": 1258291,
+    "how": "local"
+  },
+  "ai_answer_params_once": { "task_id": 41, "ask": 1, "answer": "once" },
+  "ai_answer_params_always": { "task_id": 41, "ask": 1, "answer": "always" },
+  "ai_answer_params_no": { "task_id": 41, "ask": 1, "answer": "no" },
+  "ai_consents_result": {
+    "consents": [
+      {
+        "skill": "read",
+        "provider": "claude",
+        "root": "file:///casa/docs",
+        "granted_ms": 1766000000000
+      }
+    ]
+  },
+  "ai_consent_revoke_params": {
+    "skill": "read",
+    "provider": "claude",
+    "root": "file:///casa/docs"
+  },
+  "ai_answer_result": {},
+  "ai_consent_revoke_result": { "removed": true },
+  "ai_run_ask_later": { "kind": "pick_one", "options": [] },
+  "ai_run_cap_later": "minutes",
+  "ai_run_answer_later": "edit",
+  "ai_consent_how_later": "policy",
   "ai_run_event_skill": {
     "kind": "skill",
     "name": "count"

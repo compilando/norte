@@ -1311,6 +1311,43 @@ impl RemoteBackend {
             .await
     }
 
+    /// `ai.answer` (1.1.0, ADR 0200): the reader's answer to a run's
+    /// [`methods::AiRunEvent::Ask`].
+    ///
+    /// # Errors
+    /// `NotFound` when the run is gone or was started by another
+    /// connection; `InvalidParams` for an ask that is not the pending one,
+    /// nothing pending, or `always` to a cap; `Unsupported` from a daemon
+    /// without it.
+    pub async fn ai_answer(
+        &self,
+        params: &methods::AiAnswerParams,
+    ) -> Result<methods::AiAnswerResult, Error> {
+        self.call_no_method_is_unsupported(methods::AI_ANSWER, params)
+            .await
+    }
+
+    /// `ai.consents` (1.1.0, ADR 0200): the standing "always" grants.
+    ///
+    /// # Errors
+    /// `Unsupported` from a daemon without it; `PolicyDenied` for an agent.
+    pub async fn ai_consents(&self) -> Result<methods::AiConsentsResult, Error> {
+        self.call_no_method_is_unsupported(methods::AI_CONSENTS, &methods::AiConsentsParams {})
+            .await
+    }
+
+    /// `ai.consent_revoke` (1.1.0, ADR 0200): forget one grant.
+    ///
+    /// # Errors
+    /// `Unsupported` from a daemon without it; `PolicyDenied` for an agent.
+    pub async fn ai_consent_revoke(
+        &self,
+        params: &methods::AiConsentRevokeParams,
+    ) -> Result<methods::AiConsentRevokeResult, Error> {
+        self.call_no_method_is_unsupported(methods::AI_CONSENT_REVOKE, params)
+            .await
+    }
+
     /// `ai.status` (1.1.0, ADR 0194): `[ai]` as the daemon has it loaded,
     /// with where each key lives — never the key.
     ///

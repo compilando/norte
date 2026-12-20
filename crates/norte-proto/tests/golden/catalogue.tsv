@@ -1,4 +1,7 @@
+ai.answer	Request	Direct	methods::AiAnswerParams	methods::AiAnswerResult	
 ai.chat	Request	Direct	methods::AiChatParams	methods::AiChatResult	
+ai.consent_revoke	Request	Direct	methods::AiConsentRevokeParams	methods::AiConsentRevokeResult	
+ai.consents	Request	Direct	methods::AiConsentsParams	methods::AiConsentsResult	
 ai.events	Notification	Stream	methods::AiRunEvents	()	
 ai.organize_plan	Request	Direct	methods::AiOrganizePlanParams	methods::AiOrganizePlanResult	
 ai.provider_test	Request	Direct	methods::AiProviderTestParams	methods::AiProviderTestResult	
