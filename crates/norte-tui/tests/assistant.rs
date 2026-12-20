@@ -96,7 +96,7 @@ async fn apply_opens_the_usual_confirmation() {
     ask(&mut app, &backend, &mut work, "copy the pdfs over").await;
     let mut stream = futures::stream::pending();
     let mut events = norte_tui::console::Console::detached(&mut stream);
-    norte_tui::assistant::apply(&mut app, &backend, &mut events, &mut work).await;
+    norte_tui::assistant::apply(&mut app, &backend, &mut events, &mut work, &sh()).await;
     assert!(
         matches!(
             app.modal,
@@ -159,7 +159,7 @@ async fn an_order_written_elsewhere_says_so_and_runs_here() {
     );
     let mut stream = futures::stream::pending();
     let mut events = norte_tui::console::Console::detached(&mut stream);
-    norte_tui::assistant::apply(&mut app, &backend, &mut events, &mut work).await;
+    norte_tui::assistant::apply(&mut app, &backend, &mut events, &mut work, &sh()).await;
     assert!(
         app.modal.is_none(),
         "the other pane has no pdf: nothing to copy"
@@ -193,6 +193,112 @@ async fn the_selected_order_is_scrolled_into_view() {
         screen.contains("sel ext:pdf"),
         "the order under the cursor is painted"
     );
+}
+
+const COMMAND: &str = r#"{"kind":"command","text":"echo hi","note":"Says hi."}"#;
+
+fn sh() -> norte_frontend::shell_profiles::ShellProfile {
+    norte_frontend::shell_profiles::ShellProfile {
+        name: "sh".to_owned(),
+        program: std::path::PathBuf::from("/bin/sh"),
+        args: Vec::new(),
+        icon: None,
+        color: None,
+    }
+}
+
+/// A command turn shows its line, the shell it was written for, and why.
+#[tokio::test]
+async fn a_command_turn_shows_its_line_shell_and_why() {
+    let (mut app, backend) = rig(&[COMMAND], true);
+    let mut work = InFlight::default();
+    ask(&mut app, &backend, &mut work, "say hi").await;
+    app.open_assistant();
+    let screen = painted(&app, 120, 16);
+    assert!(screen.contains("echo hi"), "{screen}");
+    assert!(screen.contains("Says hi."), "{screen}");
+    let shell = if cfg!(windows) { "powershell" } else { "sh" };
+    let label = norte_i18n::ta("assistant-command-for", &[("shell", shell)]);
+    assert!(screen.contains(&label), "{screen}");
+}
+
+/// Apply on a command opens a NEW terminal tab — never types into a shell
+/// that is already there (ADR 0153) — with the line queued to be typed,
+/// not run. The pane here is not local (`mem://`), so the shell starts in
+/// the home folder rather than failing.
+#[cfg(unix)]
+#[tokio::test]
+async fn apply_on_a_command_opens_a_new_terminal_tab_with_the_line_queued() {
+    let (mut app, backend) = rig(&[COMMAND], true);
+    let mut work = InFlight::default();
+    ask(&mut app, &backend, &mut work, "say hi").await;
+    let mut stream = futures::stream::pending();
+    let mut events = norte_tui::console::Console::detached(&mut stream);
+    norte_tui::assistant::apply(&mut app, &backend, &mut events, &mut work, &sh()).await;
+    assert_eq!(app.message, None, "no refusal");
+    assert!(app.terminal_slot().is_some(), "the panel opened");
+    assert_eq!(app.terminals.len(), 1, "one new tab");
+    let id = app.terminals.active_id().expect("the new tab is in front");
+    assert_eq!(app.terminals.pending_paste(id), Some("echo hi"));
+    norte_tui::assistant::apply(&mut app, &backend, &mut events, &mut work, &sh()).await;
+    assert_eq!(app.terminals.len(), 2, "a second Apply is a second tab");
+}
+
+/// Against REAL line editors: the line shows at the prompt and does not
+/// run. `echo norte$((6*7))` would print `norte42` if it ran; typed and
+/// not submitted, the screen only ever shows the expression. Shells not
+/// installed here are skipped, and no rc file is read.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_real_shell_gets_the_line_typed_and_not_run() {
+    let cases: [(&str, &[&str]); 3] = [
+        ("/usr/bin/bash", &["--norc", "--noprofile", "-i"]),
+        ("/usr/bin/zsh", &["-f", "-i"]),
+        ("/usr/bin/fish", &["--no-config", "-i"]),
+    ];
+    for (program, args) in cases {
+        if !std::path::Path::new(program).exists() {
+            continue;
+        }
+        let (mut app, _backend) = rig(&[], true);
+        let profile = norte_frontend::shell_profiles::ShellProfile {
+            name: program.to_owned(),
+            program: std::path::PathBuf::from(program),
+            args: args.iter().map(std::ffi::OsString::from).collect(),
+            icon: None,
+            color: None,
+        };
+        norte_tui::termpanel::start_pasted(&mut app, &profile, "echo norte$((6*7))")
+            .expect("started");
+        let id = app.terminals.active_id().expect("a tab");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let screen = |app: &App| -> String {
+            let i = app.terminals.active().expect("tab");
+            (0..24)
+                .map(|r| i.shell.0.screen().row_text(r))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        while app.terminals.pending_paste(id).is_some() || !screen(&app).contains("6*7") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{program}: never typed:\n{}",
+                screen(&app)
+            );
+            app.terminals.tick(Some((80, 24)));
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // Let it settle: had it run, `norte42` would show by now.
+        for _ in 0..25 {
+            app.terminals.tick(Some((80, 24)));
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(
+            !screen(&app).contains("norte42"),
+            "{program} ran it:\n{}",
+            screen(&app)
+        );
+    }
 }
 
 /// Text the model wrote is masked before it is painted.
@@ -231,7 +337,8 @@ async fn esc_cancels_a_turn_in_flight_then_returns_the_keys() {
     let mut stream = futures::stream::pending();
     let mut events = norte_tui::console::Console::detached(&mut stream);
     let (none, esc) = (KeyModifiers::NONE, KeyCode::Esc);
-    norte_tui::assistant::on_key(&mut app, &backend, &mut events, &mut work, none, esc).await;
+    norte_tui::assistant::on_key(&mut app, &backend, &mut events, &mut work, &sh(), none, esc)
+        .await;
     assert!(!app.assistant.pending(), "cancelled");
     assert!(work.assistant.is_none(), "the job is aborted");
     assert!(matches!(
@@ -239,7 +346,8 @@ async fn esc_cancels_a_turn_in_flight_then_returns_the_keys() {
         Some(Turn::Failed(_))
     ));
     assert_eq!(app.key_owner(), KeyOwner::Assistant, "the keys stay");
-    norte_tui::assistant::on_key(&mut app, &backend, &mut events, &mut work, none, esc).await;
+    norte_tui::assistant::on_key(&mut app, &backend, &mut events, &mut work, &sh(), none, esc)
+        .await;
     assert_eq!(app.key_owner(), KeyOwner::Panes);
 }
 

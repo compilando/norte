@@ -56,6 +56,9 @@ impl TerminalShell for Pty {
     fn write(&mut self, bytes: &[u8]) {
         self.0.write(bytes);
     }
+    fn bracketed_paste(&self) -> bool {
+        self.0.screen().bracketed_paste()
+    }
 }
 
 /// Cells the instance list takes on the right, when it shows.

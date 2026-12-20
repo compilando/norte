@@ -466,7 +466,8 @@ pub async fn on_key(
         .await;
     } else if app.key_owner() == crate::app::KeyOwner::Assistant && panel_keys(app) {
         // The assistant (ADR 0186): what is typed belongs to its input.
-        crate::assistant::on_key(app, backend, events, work, key.modifiers, key.code).await;
+        let shell = cfg.shell_profiles.default_profile();
+        crate::assistant::on_key(app, backend, events, work, shell, key.modifiers, key.code).await;
     } else if app.key_owner() == crate::app::KeyOwner::Terminal && panel_keys(app) {
         // The terminal panel (#362), and this arm does NOT look like its
         // neighbors: the others translate keys into commands, and here the

@@ -137,7 +137,18 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
                 }
             }
             Turn::Answer(s) => push("  ", s, Role::Regular),
-            Turn::Command { line, .. } => push("$ ", line, Role::Match),
+            Turn::Command { shell, line, why } => {
+                push("$ ", line, Role::Match);
+                push("  ", why, Role::Info);
+                push(
+                    "  ",
+                    &norte_i18n::ta("assistant-command-for", &[("shell", shell)]),
+                    Role::Info,
+                );
+                if selected {
+                    push("  ", &t("assistant-command-hint"), Role::Info);
+                }
+            }
             Turn::Failed(s) => push("! ", s, Role::Warning),
         }
     }

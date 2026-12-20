@@ -87,6 +87,9 @@ impl norte_frontend::terminals::TerminalShell for Pty {
     fn write(&mut self, bytes: &[u8]) {
         self.0.write(bytes);
     }
+    fn bracketed_paste(&self) -> bool {
+        self.0.screen().bracketed_paste()
+    }
 }
 
 /// The panel's shells (spec 2026-10-09): the same model and rules as the
@@ -233,6 +236,46 @@ pub fn start_order(
     if let Some(id) = app.terminals.active_id() {
         app.terminals.keep_on_success(id);
         app.terminals.rename(id, &order.title);
+    }
+    Ok(())
+}
+
+/// Opens a system command the assistant proposed: a NEW terminal-panel tab
+/// from `profile`, with `line` typed once its line editor reads and never
+/// run — the reader presses Enter. Never typed into a shell that is already
+/// there (ADR 0153). It starts in the focused folder when that is local,
+/// else in the home folder: a remote pane has no folder a shell can enter.
+///
+/// # Errors
+/// This layout cannot hold a terminal panel, the line is not one clean
+/// line, or the shell did not start.
+pub fn start_pasted(
+    app: &mut crate::app::App,
+    profile: &norte_frontend::shell_profiles::ShellProfile,
+    line: &str,
+) -> Result<(), String> {
+    if app.terminal_slot().is_none() {
+        app.toggle_terminal();
+    }
+    if app.terminal_slot().is_none() {
+        return Err(norte_i18n::t("cmd-not-here"));
+    }
+    let dir = crate::gestures::shell_cwd(app)
+        .ok()
+        .or_else(std::env::home_dir)
+        .ok_or_else(|| norte_i18n::t("cmd-not-here"))?;
+    start_instance_in(app, profile, &dir)?;
+    let id = app
+        .terminals
+        .active_id()
+        .ok_or_else(|| norte_i18n::t("cmd-not-here"))?;
+    if !app.terminals.queue_paste(id, line) {
+        return Err(norte_i18n::t("assistant-unparsable"));
+    }
+    app.terminals
+        .rename(id, &norte_i18n::t("assistant-open-terminal"));
+    if app.key_owner() != crate::app::KeyOwner::Terminal {
+        app.toggle_terminal();
     }
     Ok(())
 }

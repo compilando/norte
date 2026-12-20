@@ -138,6 +138,9 @@ pub trait TerminalShell {
     fn exit_code(&mut self) -> Option<i32>;
     /// Writes to the shell's input, as if typed.
     fn write(&mut self, bytes: &[u8]);
+    /// Is the program reading a line with bracketed paste on (`CSI
+    /// ?2004h`)? The sign a line editor is ready to be typed into.
+    fn bracketed_paste(&self) -> bool;
 }
 
 /// Can `line` be typed into a shell without running anything? One line, no
@@ -282,12 +285,19 @@ impl<S> Terminals<S> {
         id
     }
 
-    /// Types `line` into instance `id` — without Enter — once its shell
-    /// first prints: before that it may not be reading yet, and its start-up
-    /// can clear what was typed. It goes inside a bracketed paste, so a
-    /// shell that knows the mode does not act on it until the reader
-    /// presses Enter. Meant for a NEW instance only: an existing shell may
-    /// hold half a line, and typing onto it is ADR 0153's bug.
+    /// The line still waiting to be typed into instance `id`.
+    #[must_use]
+    pub fn pending_paste(&self, id: InstanceId) -> Option<&str> {
+        self.get(id)?.paste.as_deref()
+    }
+
+    /// Types `line` into instance `id` — without Enter — once its line
+    /// editor reads, which it says by turning bracketed paste on; the line
+    /// goes inside one, so nothing in it acts before the reader presses
+    /// Enter. A shell with no such editor (`dash`, `cmd`) never gets it:
+    /// the conversation still shows the line. Meant for a NEW instance only:
+    /// an existing shell may hold half a line, and typing onto it is ADR
+    /// 0153's bug.
     ///
     /// `false`, and nothing queued, for a line with a control character
     /// or an unknown instance.
@@ -493,7 +503,11 @@ impl<S> Terminals<S> {
             // Pumped BEFORE asking for the exit, so the last screen holds
             // the last thing the shell said.
             if shell.pump() {
-                if let Some(line) = i.paste.take() {
+                // Only once the line editor reads: an rc file's banner can
+                // come first, and an editor starting up may drop typeahead.
+                if shell.bracketed_paste()
+                    && let Some(line) = i.paste.take()
+                {
                     let mut bytes = b"\x1b[200~".to_vec();
                     bytes.extend_from_slice(line.as_bytes());
                     bytes.extend_from_slice(b"\x1b[201~");
@@ -784,6 +798,7 @@ mod tests {
         size: Option<(u16, u16)>,
         pumped: u32,
         written: Vec<u8>,
+        bracketed: bool,
     }
 
     impl TerminalShell for Fake {
@@ -793,6 +808,9 @@ mod tests {
         }
         fn write(&mut self, bytes: &[u8]) {
             self.written.extend_from_slice(bytes);
+        }
+        fn bracketed_paste(&self) -> bool {
+            self.bracketed
         }
         fn resize(&mut self, size: (u16, u16)) {
             self.size = Some(size);
@@ -820,16 +838,24 @@ mod tests {
             .shell
     }
 
-    /// The paste waits for the shell's first output (before it, the shell
-    /// may not be reading yet, and its start-up could clear what was typed),
-    /// goes in ONCE inside a bracketed paste, and never carries a newline.
+    /// The paste waits for the shell's line editor to be reading — it turns
+    /// bracketed paste on — not for any output: an rc file's banner comes
+    /// first, and typing then can be eaten by the editor's start-up. It goes
+    /// in ONCE inside a bracketed paste, and never carries a newline.
     #[test]
-    fn a_paste_waits_for_the_first_output_and_never_carries_a_newline() {
+    fn a_paste_waits_for_the_line_editor_and_never_carries_a_newline() {
         let (mut t, [a, _]) = fakes();
         assert!(t.queue_paste(a, "df -h"));
         t.tick(None);
         assert!(shell(&mut t, a).written.is_empty(), "no output yet");
         shell(&mut t, a).output = true;
+        t.tick(None);
+        assert!(
+            shell(&mut t, a).written.is_empty(),
+            "a banner, the editor is not reading yet"
+        );
+        shell(&mut t, a).output = true;
+        shell(&mut t, a).bracketed = true;
         t.tick(None);
         assert_eq!(shell(&mut t, a).written, b"\x1b[200~df -h\x1b[201~");
         shell(&mut t, a).output = true;
@@ -850,6 +876,7 @@ mod tests {
             assert!(!t.queue_paste(a, bad), "{bad:?}");
         }
         shell(&mut t, a).output = true;
+        shell(&mut t, a).bracketed = true;
         t.tick(None);
         assert!(shell(&mut t, a).written.is_empty());
     }
@@ -862,7 +889,10 @@ mod tests {
         assert!(t.queue_paste(a, "df -h"));
         shell(&mut t, a).code = Some(1);
         t.tick(None);
-        shell(&mut t, b).output = true;
+        for id in [a, b] {
+            shell(&mut t, id).output = true;
+            shell(&mut t, id).bracketed = true;
+        }
         t.tick(None);
         assert!(shell(&mut t, a).written.is_empty());
         assert!(shell(&mut t, b).written.is_empty());
