@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use norte_core::backend::Backend;
 use norte_frontend::assistant::Actionable;
 use norte_frontend::shell_profiles::ShellProfile;
-use norte_proto::methods::{AiRunEvent, AiRunParams};
+use norte_proto::methods::{AiRunAnswer, AiRunEvent, AiRunParams};
 use norte_proto::{Error, TaskState};
 use tokio::sync::mpsc;
 use tokio_util::sync::{CancellationToken, DropGuard};
@@ -72,6 +72,7 @@ pub enum RunMsg {
 pub struct RunJob {
     generation: u64,
     rx: mpsc::UnboundedReceiver<RunMsg>,
+    answers: mpsc::UnboundedSender<(u32, AiRunAnswer)>,
     _stop: DropGuard,
 }
 
@@ -80,33 +81,62 @@ impl RunJob {
     pub async fn next(&mut self) -> Option<RunMsg> {
         self.rx.recv().await
     }
+
+    /// Hands the reader's answer to question `ask` to the driver, which
+    /// owns the run.
+    pub fn answer(&self, ask: u32, answer: AiRunAnswer) {
+        let _ = self.answers.send((ask, answer));
+    }
 }
 
-/// How long a run may take, the daemon's own bound for a turn: a provider
-/// that stalls without closing must not leave the panel waiting.
-const RUN_MAX: Duration = Duration::from_mins(5);
+/// How long a run may take without asking the reader anything, in ms: the
+/// daemon's own bound for a turn, so a provider that stalls without
+/// closing does not leave the panel waiting. Shortened by tests.
+static RUN_MAX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(5 * 60 * 1000);
+
+fn run_max() -> Duration {
+    Duration::from_millis(RUN_MAX_MS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Shortens the run's deadline, for tests.
+#[doc(hidden)]
+pub fn set_run_max(d: Duration) {
+    RUN_MAX_MS.store(
+        u64::try_from(d.as_millis()).unwrap_or(u64::MAX),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
 
 fn send(app: &App, backend: &Backend, work: &mut InFlight, params: AiRunParams) {
     let (tx, rx) = mpsc::unbounded_channel();
+    let (answers, answers_rx) = mpsc::unbounded_channel();
     let stop = CancellationToken::new();
-    tokio::spawn(drive(backend.clone(), params, tx, stop.clone()));
+    tokio::spawn(drive(
+        backend.clone(),
+        params,
+        Channels { tx, answers_rx },
+        stop.clone(),
+    ));
     // A run still in flight is dropped, which stops it.
     work.assistant = Some(RunJob {
         generation: app.assistant.generation(),
         rx,
+        answers,
         _stop: stop.drop_guard(),
     });
+}
+
+/// The driver's two ends: what it tells the loop, and the reader's answers.
+struct Channels {
+    tx: mpsc::UnboundedSender<RunMsg>,
+    answers_rx: mpsc::UnboundedReceiver<(u32, AiRunAnswer)>,
 }
 
 /// Starts the run and forwards its events until its turn. The start is
 /// awaited whole even if `stop` fires: a run the daemon already began must
 /// be cancelled, not forgotten.
-async fn drive(
-    backend: Backend,
-    params: AiRunParams,
-    tx: mpsc::UnboundedSender<RunMsg>,
-    stop: CancellationToken,
-) {
+async fn drive(backend: Backend, params: AiRunParams, ch: Channels, stop: CancellationToken) {
+    let Channels { tx, mut answers_rx } = ch;
     let (task, mut rx) = match backend.ai_run(params).await {
         Ok(started) => started,
         Err(e) => {
@@ -114,8 +144,12 @@ async fn drive(
             return;
         }
     };
-    let deadline = tokio::time::sleep(RUN_MAX);
+    // While a card waits, the run's clock stops and the question's own
+    // ceiling (three deadlines) runs instead, as in the daemon (ADR 0200).
+    let run_max = run_max();
+    let deadline = tokio::time::sleep(run_max);
     tokio::pin!(deadline);
+    let mut paused: Option<Duration> = None;
     loop {
         tokio::select! {
             biased;
@@ -128,12 +162,25 @@ async fn drive(
                 let _ = tx.send(RunMsg::Ended(Error::ProviderUnavailable { retryable: true }));
                 return;
             }
+            Some((ask, answer)) = answers_rx.recv() => {
+                // A card the run already moved past is a normal race: its
+                // refusal says nothing the reader needs.
+                let _ = backend.ai_answer(task.id(), ask, answer).await;
+                if let Some(left) = paused.take() {
+                    deadline.as_mut().reset(tokio::time::Instant::now() + left);
+                }
+            }
             batch = rx.recv() => {
                 let Some(batch) = batch else { break };
                 let turned = batch
                     .events
                     .iter()
                     .any(|e| matches!(e, AiRunEvent::Turn { .. }));
+                if paused.is_none() && batch.events.iter().any(|e| matches!(e, AiRunEvent::Ask { .. })) {
+                    let now = tokio::time::Instant::now();
+                    paused = Some(deadline.deadline().saturating_duration_since(now));
+                    deadline.as_mut().reset(now + run_max.saturating_mul(3));
+                }
                 if tx.send(RunMsg::Events(batch.events)).is_err() {
                     task.cancel();
                     return;
@@ -208,6 +255,9 @@ pub async fn on_key(
         copy(app).await;
         return;
     }
+    if plain && app.assistant.asking().is_some() && answer_card(app, work, code) {
+        return;
+    }
     let empty = app.assistant.input().is_empty();
     match code {
         // With nothing typed, Space folds or unfolds the steps under the
@@ -249,6 +299,25 @@ pub async fn on_key(
         }
         _ => {}
     }
+}
+
+/// A key while the run asks (ADR 0200): `1`/Enter once (or continue), `2`
+/// always, `3`/Esc no (or stop) — Esc answers, it does not cancel the run.
+/// `false` for any other key, which keeps its usual meaning.
+fn answer_card(app: &mut App, work: &InFlight, code: KeyCode) -> bool {
+    let answer = match code {
+        KeyCode::Char('1') | KeyCode::Enter => AiRunAnswer::Once,
+        KeyCode::Char('2') => AiRunAnswer::Always,
+        KeyCode::Char('3') | KeyCode::Esc => AiRunAnswer::No,
+        _ => return false,
+    };
+    // `2` on a cap is not offered: the card stays, nothing is sent.
+    if let Some((ask, answer)) = app.assistant.answer(answer)
+        && let Some(job) = &work.assistant
+    {
+        job.answer(ask, answer);
+    }
+    true
 }
 
 /// Puts the command under the cursor on the clipboard (or arms OSC 52 when

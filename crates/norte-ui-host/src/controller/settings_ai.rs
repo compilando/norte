@@ -99,7 +99,9 @@ impl State {
             return (Self::stale(StaleAction::Modal), Vec::new());
         };
         let job = match effect {
-            AiEffect::None => return (self.applied(), Vec::new()),
+            // The window lists no grants yet (plan 4a, Task 9): no row
+            // yields a revoke here.
+            AiEffect::None | AiEffect::Revoke(_) => return (self.applied(), Vec::new()),
             AiEffect::OpenDialog(dialog) => {
                 let Some(section) = settings.ai.as_ref() else {
                     return (Self::stale(StaleAction::Modal), Vec::new());

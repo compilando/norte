@@ -187,6 +187,11 @@ pub(crate) fn rows_view(section: &AiSection, lang: Lang) -> Vec<AiRowView> {
             AiRow::AddProvider => AiRowView::Add {
                 label: t("ai-row-add-provider"),
             },
+            // Never set here yet (plan 4a, Task 9 gives it its own view).
+            AiRow::Consent(c) => AiRowView::Choice {
+                label: clamp_display(c.skill),
+                value: clamp_display(c.provider),
+            },
         })
         .collect()
 }

@@ -10,7 +10,8 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use futures::future::BoxFuture;
 use norte_proto::Error;
 use norte_proto::methods::{
-    AiKeyOrigin, AiProviderSpec, AiProviderStatus, AiProviderTestResult, AiStatusResult,
+    AiConsentInfo, AiConsentRevokeParams, AiKeyOrigin, AiProviderSpec, AiProviderStatus,
+    AiProviderTestResult, AiStatusResult,
 };
 use norte_tui::ai_screen::{Act, AiOps, AiScreen, run_job};
 use norte_tui::app::{App, Pane};
@@ -157,6 +158,58 @@ impl AiOps for Recorder {
             .push(if written { "reload+config" } else { "reload" }.to_owned());
         Box::pin(async { Ok(Vec::new()) })
     }
+    fn consents(&self) -> BoxFuture<'static, Result<Vec<AiConsentInfo>, Error>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn consent_revoke(&self, p: AiConsentRevokeParams) -> BoxFuture<'static, Result<bool, Error>> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .push(format!("revoke:{}", p.skill));
+        Box::pin(async { Ok(true) })
+    }
+}
+
+/// ADR 0200: the standing grants are listed after the providers, and
+/// Enter on one takes it back — the bar says so and the row goes.
+#[test]
+fn the_ai_screen_lists_and_revokes_a_consent() {
+    let grant = AiConsentInfo {
+        skill: "read".to_owned(),
+        provider: "anthropic".to_owned(),
+        root: norte_proto::VPath::parse("file:///casa/docs").expect("wire"),
+        granted_ms: 1,
+    };
+    let mut s = AiScreen::loaded(&status(vec![provider("anthropic", AiKeyOrigin::Keyring)]));
+    s.land_consents(Ok(vec![grant.clone()]));
+    let mut app = app_with(s);
+    let screen = painted(&app);
+    assert!(
+        screen.contains("Envía siempre: read → anthropic"),
+        "{screen}"
+    );
+    assert!(screen.contains("Intro lo retira"), "{screen}");
+    let s = app.ai_screen.as_mut().expect("screen");
+    press(s, KeyCode::End);
+    match press(s, KeyCode::Enter) {
+        Act::Revoke(p) => assert_eq!((p.skill, p.root), (grant.skill, grant.root)),
+        _ => panic!("Enter on a grant revokes it"),
+    }
+    norte_tui::ai_screen::harvest(
+        &mut app,
+        Ok(norte_tui::ai_screen::AiOutcome::Revoked {
+            removed: Ok(true),
+            consents: Ok(Vec::new()),
+        }),
+    );
+    assert!(
+        app.message
+            .as_deref()
+            .is_some_and(|m| m.contains("Permiso retirado")),
+        "{:?}",
+        app.message
+    );
+    assert!(!painted(&app).contains("Envía siempre"), "the row is gone");
 }
 
 /// Same order as the window: the key first — a config never names a
