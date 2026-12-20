@@ -1790,6 +1790,53 @@ impl Engine {
         self.provider_for(p).await?.read(p, range).await
     }
 
+    /// The assistant as a task (`ai.run`, ADR 0199): the model and its
+    /// read-only tools, following `p.skill` if any, its events on the
+    /// returned channel. The skill name was resolved by the caller against
+    /// `skills`.
+    ///
+    /// # Errors
+    /// [`Error::Unsupported`] with no provider or an unresolved skill;
+    /// [`Error::PolicyDenied`] when the AI gate refuses, as `ai_chat`.
+    pub fn ai_run_as(
+        self: &Arc<Self>,
+        p: norte_proto::methods::AiRunParams,
+        skills: crate::ai_skills::Catalogue,
+        limits: crate::ai_run::AiRunLimits,
+        actor: crate::journal::Actor,
+    ) -> Result<
+        (
+            TaskHandle,
+            tokio::sync::mpsc::Receiver<norte_proto::methods::AiRunEvents>,
+        ),
+        Error,
+    > {
+        let (provider, config) = self.ai_parts().ok_or(Error::Unsupported)?;
+        let roots: Vec<&norte_proto::VPath> =
+            std::iter::once(&p.here).chain(p.other.as_ref()).collect();
+        crate::ai::AiGate::new(&config)
+            .check(crate::ai::AiOp::Chat, provider.is_local(), &roots)
+            .map_err(|r| ai_denied_to_error(&r))?;
+        if p.skill.as_ref().is_some_and(|n| skills.get(n).is_none()) {
+            debug_assert!(false, "the caller resolves the skill");
+            return Err(Error::Unsupported);
+        }
+        let (tx, rx) = tokio::sync::mpsc::channel(32);
+        let engine = Arc::clone(self);
+        let handle = self.sched.submit(
+            "ai",
+            TaskKind::AiRun,
+            Priority::Normal,
+            actor,
+            Box::new(move |ctx| {
+                Box::pin(async move {
+                    crate::ai_run::run(&engine, p, skills, limits, provider, config, tx, &ctx).await
+                })
+            }),
+        );
+        Ok((handle, rx))
+    }
+
     /// Live search under a subtree (spec §17.1a, M4): cancelable Task
     /// ([`TaskKind::Search`]) + `mpsc` channel of hit batches. The name
     /// matches by glob OR regex, the content by multi-encoding literal OR
