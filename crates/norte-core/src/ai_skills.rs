@@ -43,6 +43,9 @@ pub struct Skill {
     pub params: Vec<SkillParam>,
     /// The instructions, every `{param}` replaced by its default.
     pub body: String,
+    /// SHA-256 of the whole file, hex: what a consent is given to (ADR
+    /// 0200), so an edited skill asks again.
+    pub hash: String,
 }
 
 /// A skill's parameter.
@@ -164,7 +167,19 @@ pub fn parse(file: &str, bytes: &[u8], source: AiSkillSource) -> Result<Skill, S
         source,
         params: front.params,
         body,
+        hash: sha256_hex(bytes),
     })
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    use std::fmt::Write as _;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 /// The skills norte ships, by name.
@@ -405,6 +420,24 @@ mod tests {
     fn no_front_matter_is_a_broken_skill() {
         assert!(parse("x.md", b"just text", AiSkillSource::User).is_err());
         assert!(parse("x.md", b"+++\nname = \"x\"\n", AiSkillSource::User).is_err());
+    }
+
+    /// A consent is keyed on the file's hash: one byte edited is another
+    /// skill (ADR 0200).
+    #[test]
+    fn the_hash_follows_every_byte_of_the_file() {
+        let one = "+++\nname = \"x\"\ntitle = \"X\"\ndescription = \"d\"\ntools = [\"list\"]\n+++\nbody\n";
+        let a = parse("x.md", one.as_bytes(), AiSkillSource::User).expect("parses");
+        let b = parse("x.md", one.as_bytes(), AiSkillSource::User).expect("parses");
+        let c = parse(
+            "x.md",
+            one.replace("body", "body!").as_bytes(),
+            AiSkillSource::User,
+        )
+        .expect("parses");
+        assert_eq!(a.hash, b.hash);
+        assert_ne!(a.hash, c.hash);
+        assert_eq!(a.hash.len(), 64, "sha256 in hex");
     }
 
     #[test]

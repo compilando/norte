@@ -1,0 +1,158 @@
+//! The standing "always" grants for file content (ADR 0200). A grant is
+//! keyed on the skill's name AND the hash of its file, the provider and a
+//! root: an edited skill, another provider or a wider folder asks again.
+//! It lives in the user's STATE (not `norte.toml`: nobody writes it by
+//! hand), as JSON, written atomically.
+//!
+//! Synchronous `std::fs` over the daemon's own state file; async callers
+//! go through `spawn_blocking`, as `ai_skills::load` does.
+
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use norte_proto::VPath;
+use norte_proto::methods::AiConsentInfo;
+use serde::{Deserialize, Serialize};
+
+/// The file's name inside the state directory.
+pub const CONSENT_FILE: &str = "ai-consent.json";
+
+/// What a grant is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsentKey {
+    /// The skill's `name`.
+    pub skill: String,
+    /// The hash of the skill's whole file ([`crate::ai_skills::Skill::hash`]).
+    pub skill_hash: String,
+    /// The provider's name in `[ai.providers]`.
+    pub provider: String,
+    /// The folder it covers, with what is below it.
+    pub root: VPath,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Grant {
+    #[serde(flatten)]
+    key: ConsentKey,
+    granted_ms: i64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct File {
+    #[serde(default)]
+    grants: Vec<Grant>,
+}
+
+/// The grants, as loaded from and written to one file.
+#[derive(Debug)]
+pub struct ConsentStore {
+    path: PathBuf,
+    grants: Vec<Grant>,
+}
+
+impl ConsentStore {
+    /// The grants in `path`. A missing file is no grant; a broken one is
+    /// no grant either, with a warning: forgetting a consent asks again,
+    /// which is safe, and failing would leave the assistant unusable.
+    #[must_use]
+    pub fn open(path: PathBuf) -> Self {
+        let grants = match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<File>(&bytes) {
+                Ok(f) => f.grants,
+                Err(e) => {
+                    tracing::warn!(error = %e, "ai consent file is broken; starting empty");
+                    Vec::new()
+                }
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => {
+                tracing::warn!(error = %e, "ai consent file unreadable; starting empty");
+                Vec::new()
+            }
+        };
+        Self { path, grants }
+    }
+
+    /// A grant for this skill version and provider covers `file`.
+    #[must_use]
+    pub fn covers(&self, skill: &str, skill_hash: &str, provider: &str, file: &VPath) -> bool {
+        self.grants.iter().any(|g| {
+            g.key.skill == skill
+                && g.key.skill_hash == skill_hash
+                && g.key.provider == provider
+                && crate::policy::is_under(&g.key.root, file)
+        })
+    }
+
+    /// Records `key`, replacing a grant for the same skill, provider and
+    /// root.
+    ///
+    /// # Errors
+    /// Writing the file.
+    pub fn grant(&mut self, key: ConsentKey, now_ms: i64) -> io::Result<()> {
+        self.grants
+            .retain(|g| !same(&g.key, &key.skill, &key.provider, &key.root));
+        self.grants.push(Grant {
+            key,
+            granted_ms: now_ms,
+        });
+        self.save()
+    }
+
+    /// Forgets the grant for this skill, provider and root; `false` when
+    /// there was none.
+    ///
+    /// # Errors
+    /// Writing the file.
+    pub fn revoke(&mut self, skill: &str, provider: &str, root: &VPath) -> io::Result<bool> {
+        let before = self.grants.len();
+        self.grants.retain(|g| !same(&g.key, skill, provider, root));
+        if self.grants.len() == before {
+            return Ok(false);
+        }
+        self.save()?;
+        Ok(true)
+    }
+
+    /// The grants that still cover something: those whose skill exists
+    /// with the hash it had, by `current_hash(name)`. Oldest first.
+    pub fn list(&self, current_hash: impl Fn(&str) -> Option<String>) -> Vec<AiConsentInfo> {
+        self.grants
+            .iter()
+            .filter(|g| current_hash(&g.key.skill).as_deref() == Some(g.key.skill_hash.as_str()))
+            .map(|g| AiConsentInfo {
+                skill: g.key.skill.clone(),
+                provider: g.key.provider.clone(),
+                root: g.key.root.clone(),
+                granted_ms: g.granted_ms,
+            })
+            .collect()
+    }
+
+    /// Temp file in the same directory, then rename: a crash never leaves
+    /// half a file.
+    fn save(&self) -> io::Result<()> {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let body = serde_json::to_vec_pretty(&File {
+            grants: self.grants.clone(),
+        })
+        .map_err(io::Error::other)?;
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = self.path.with_extension(format!(
+            "json.{}.{}.tmp",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&tmp, body)?;
+        std::fs::rename(&tmp, &self.path).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+    }
+}
+
+fn same(k: &ConsentKey, skill: &str, provider: &str, root: &VPath) -> bool {
+    k.skill == skill && k.provider == provider && &k.root == root
+}

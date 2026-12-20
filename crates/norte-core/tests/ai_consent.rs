@@ -1,0 +1,154 @@
+//! The "always" grants for file content (ADR 0200): keyed on the skill's
+//! name AND hash, the provider and a root; kept in the user's state,
+//! revocable, and never fatal when the file is broken.
+
+use norte_core::ai_consent::{ConsentKey, ConsentStore};
+use norte_proto::{Segment, VPath};
+
+fn vp(s: &str) -> VPath {
+    VPath::parse(s).expect("wire")
+}
+
+fn key(hash: &str, provider: &str, root: &str) -> ConsentKey {
+    ConsentKey {
+        skill: "read".to_owned(),
+        skill_hash: hash.to_owned(),
+        provider: provider.to_owned(),
+        root: vp(root),
+    }
+}
+
+fn store(dir: &tempfile::TempDir) -> ConsentStore {
+    ConsentStore::open(dir.path().join("ai-consent.json"))
+}
+
+#[test]
+fn always_covers_the_root_and_below() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = store(&dir);
+    s.grant(key("h1", "claude", "file:///casa/docs"), 1)
+        .expect("grant");
+    assert!(s.covers("read", "h1", "claude", &vp("file:///casa/docs")));
+    assert!(s.covers("read", "h1", "claude", &vp("file:///casa/docs/2025/a.pdf")));
+    // A sibling that shares the prefix as text is not below.
+    assert!(!s.covers("read", "h1", "claude", &vp("file:///casa/docsx/a.pdf")));
+}
+
+#[test]
+fn a_wider_root_asks_again() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = store(&dir);
+    s.grant(key("h1", "claude", "file:///casa/docs"), 1)
+        .expect("grant");
+    assert!(!s.covers("read", "h1", "claude", &vp("file:///casa/b.pdf")));
+}
+
+#[test]
+fn an_edited_skill_asks_again() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = store(&dir);
+    s.grant(key("h1", "claude", "file:///casa"), 1)
+        .expect("grant");
+    assert!(!s.covers("read", "h2", "claude", &vp("file:///casa/a.pdf")));
+    assert!(!s.covers("summarise", "h1", "claude", &vp("file:///casa/a.pdf")));
+}
+
+#[test]
+fn another_provider_asks_again() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = store(&dir);
+    s.grant(key("h1", "claude", "file:///casa"), 1)
+        .expect("grant");
+    assert!(!s.covers("read", "h1", "openai", &vp("file:///casa/a.pdf")));
+}
+
+#[test]
+fn a_new_always_replaces_the_old() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = store(&dir);
+    s.grant(key("h1", "claude", "file:///casa"), 1)
+        .expect("grant");
+    s.grant(key("h2", "claude", "file:///casa"), 2)
+        .expect("grant");
+    let all = s.list(|_| Some("h2".to_owned()));
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].granted_ms, 2);
+    assert!(!s.covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
+}
+
+#[test]
+fn a_grant_for_an_edited_skill_is_not_listed() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = store(&dir);
+    s.grant(key("h1", "claude", "file:///casa"), 1)
+        .expect("grant");
+    assert_eq!(s.list(|_| Some("h1".to_owned())).len(), 1);
+    assert!(s.list(|_| Some("h9".to_owned())).is_empty());
+    assert!(s.list(|_| None).is_empty(), "a skill that is gone");
+}
+
+#[test]
+fn revoke_forgets_it() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = store(&dir);
+    s.grant(key("h1", "claude", "file:///casa"), 1)
+        .expect("grant");
+    assert!(
+        s.revoke("read", "claude", &vp("file:///casa"))
+            .expect("revoke")
+    );
+    assert!(!s.covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
+    assert!(
+        !s.revoke("read", "claude", &vp("file:///casa"))
+            .expect("revoke")
+    );
+    // And it stays forgotten.
+    assert!(!store(&dir).covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
+}
+
+#[test]
+fn a_grant_survives_reopening() {
+    let dir = tempfile::tempdir().expect("tmp");
+    store(&dir)
+        .grant(key("h1", "claude", "file:///casa"), 1)
+        .expect("grant");
+    assert!(store(&dir).covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
+}
+
+#[test]
+fn a_broken_store_is_empty_not_fatal() {
+    let dir = tempfile::tempdir().expect("tmp");
+    std::fs::write(dir.path().join("ai-consent.json"), b"{ not json").expect("write");
+    let mut s = store(&dir);
+    assert!(s.list(|_| Some("h1".to_owned())).is_empty());
+    s.grant(key("h1", "claude", "file:///casa"), 1)
+        .expect("grant");
+    assert!(store(&dir).covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
+}
+
+#[test]
+fn a_non_utf8_root_round_trips() {
+    let dir = tempfile::tempdir().expect("tmp");
+    for h in norte_testkit::corpus::hostile_names() {
+        let Ok(seg) = Segment::new(h.bytes.clone()) else {
+            continue;
+        };
+        let root = vp("file:///casa").join(seg);
+        let mut s = store(&dir);
+        s.grant(
+            ConsentKey {
+                skill: "read".to_owned(),
+                skill_hash: "h1".to_owned(),
+                provider: "claude".to_owned(),
+                root: root.clone(),
+            },
+            1,
+        )
+        .expect("grant");
+        assert!(
+            store(&dir).covers("read", "h1", "claude", &root),
+            "{}",
+            h.id
+        );
+    }
+}

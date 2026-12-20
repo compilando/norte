@@ -11,6 +11,8 @@
 
 #[path = "ai_chat.rs"]
 mod ai_chat;
+#[path = "ai_consent.rs"]
+mod ai_consent;
 #[path = "ai_rename.rs"]
 mod ai_rename;
 #[path = "ai_run.rs"]
