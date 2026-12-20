@@ -11,8 +11,49 @@ use std::collections::BTreeSet;
 use norte_proto::VPath;
 use norte_proto::methods::{
     AI_CHAT_MAX_MESSAGES, AI_CHAT_MAX_TEXT_BYTES, AI_SKILL_NAME_MAX, AiChatMessage, AiChatRole,
-    AiChatTurn, AiFindQuery, AiRunEvent, AiRunParams, AiSkillInfo,
+    AiChatTurn, AiConsentHow, AiFindQuery, AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent,
+    AiRunParams, AiSkillInfo,
 };
+
+/// What a run is waiting for the reader to say (ADR 0200).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asking {
+    /// May these files' content go to this provider?
+    Consent {
+        /// The skill reading them.
+        skill: String,
+        /// Where the content would go.
+        provider: String,
+        /// The pane folder an "always" would cover.
+        root: VPath,
+        /// How many files.
+        files: u64,
+        /// Their size, in bytes.
+        bytes: u64,
+        /// The first few of them.
+        first: Vec<VPath>,
+    },
+    /// The run reached a cap: go on for as much again?
+    Cap {
+        /// Which cap.
+        cap: AiRunCap,
+        /// Files or bytes sent so far.
+        done: u64,
+    },
+}
+
+/// What a run said it sent, and on what authority.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Egress {
+    /// Where it went.
+    pub provider: String,
+    /// How many files.
+    pub files: u64,
+    /// How many bytes.
+    pub bytes: u64,
+    /// Asked now, a standing "always", or a local model.
+    pub how: AiConsentHow,
+}
 
 /// One tool call of a run, as the panel lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +114,9 @@ pub enum Turn {
         ms: u64,
         /// The last `find`, if it counted anything: "See the N".
         find: Option<Found>,
+        /// What file content left, when any did: always shown, folded or
+        /// not.
+        egress: Option<Egress>,
     },
 }
 
@@ -115,6 +159,12 @@ pub struct Assistant {
     skills: Option<Vec<AiSkillInfo>>,
     /// The `Steps` turns shown unfolded, by absolute number.
     unfolded: BTreeSet<usize>,
+    /// The question the run in flight waits on, with its id. Boxed, like
+    /// the egress: the controller's futures carry this struct, and clippy
+    /// caps their size.
+    asking: Option<Box<(u32, Asking)>>,
+    /// What the run in flight said it sent.
+    live_egress: Option<Box<Egress>>,
 }
 
 /// `/name rest` → the name and the rest, when the name could be a skill's
@@ -236,6 +286,8 @@ impl Assistant {
         self.generation += 1;
         self.live.clear();
         self.live_find = None;
+        self.live_egress = None;
+        self.asking = None;
         let mut messages: Vec<AiChatMessage> = self
             .turns
             .iter()
@@ -380,11 +432,69 @@ impl Assistant {
                         row.skill = Some(name.clone());
                     }
                 }
+                AiRunEvent::Ask { id, ask } => {
+                    let asking = match ask {
+                        AiRunAsk::Consent {
+                            skill,
+                            provider,
+                            root,
+                            files,
+                            bytes,
+                            first,
+                        } => Asking::Consent {
+                            skill: skill.clone(),
+                            provider: provider.clone(),
+                            root: root.clone(),
+                            files: *files,
+                            bytes: *bytes,
+                            first: first.clone(),
+                        },
+                        AiRunAsk::Cap { cap, done } => Asking::Cap {
+                            cap: *cap,
+                            done: *done,
+                        },
+                        // A newer question: the run waits until it is
+                        // cancelled, which the reader can always do.
+                        _ => continue,
+                    };
+                    self.asking = Some(Box::new((*id, asking)));
+                }
+                AiRunEvent::Egress {
+                    provider,
+                    files,
+                    bytes,
+                    how,
+                } => {
+                    self.live_egress = Some(Box::new(Egress {
+                        provider: provider.clone(),
+                        files: *files,
+                        bytes: *bytes,
+                        how: *how,
+                    }));
+                }
                 AiRunEvent::Turn { turn } => self.land_for(generation, Ok(turn.clone())),
                 // A later daemon's event: nothing this panel can show.
                 _ => {}
             }
         }
+    }
+
+    /// The question the run in flight waits on.
+    #[must_use]
+    pub fn asking(&self) -> Option<&Asking> {
+        self.asking.as_deref().map(|(_, a)| a)
+    }
+
+    /// Answers the question: the card goes, and the id and answer to send
+    /// come back. `None` when nothing asks, or for "always" to a cap.
+    pub fn answer(&mut self, answer: AiRunAnswer) -> Option<(u32, AiRunAnswer)> {
+        let (id, asking) = self.asking.as_deref()?;
+        if matches!(asking, Asking::Cap { .. }) && answer == AiRunAnswer::Always {
+            return None;
+        }
+        let id = *id;
+        self.asking = None;
+        Some((id, answer))
     }
 
     /// The run in flight's steps so far.
@@ -421,9 +531,16 @@ impl Assistant {
         // What the run did goes before what it said.
         let rows = std::mem::take(&mut self.live);
         let find = self.live_find.take();
+        let egress = self.live_egress.take().map(|e| *e);
+        self.asking = None;
         if !rows.is_empty() {
             let ms = rows.iter().map(|r| r.ms).sum();
-            self.push(Turn::Steps { rows, ms, find });
+            self.push(Turn::Steps {
+                rows,
+                ms,
+                find,
+                egress,
+            });
         }
         let turn = match res {
             Ok(AiChatTurn::Order { text, note }) => Turn::Order {
@@ -465,6 +582,13 @@ impl Assistant {
         self.generation += 1;
         self.live.clear();
         self.live_find = None;
+        self.asking = None;
+        // A cancelled run may still have sent: the egress line says so even
+        // with no turn to carry it.
+        if let Some(e) = self.live_egress.take() {
+            let line = egress_line(&e.provider, e.files, e.bytes, e.how, lang);
+            self.push(Turn::Failed(line));
+        }
         self.push(Turn::Failed(norte_i18n::t_in(lang, "assistant-cancelled")));
         true
     }
@@ -626,6 +750,121 @@ pub fn step_line(row: &StepRow, lang: norte_i18n::Lang) -> String {
     s
 }
 
+/// The card for a question, translated: what would leave and where, the
+/// first files, and the answers on offer (1, 2, 3 — no 2 for a cap). Not
+/// masked: file names are in it, so each frontend masks as it paints.
+#[must_use]
+pub fn ask_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
+    let t = |id: &str| norte_i18n::t_in(lang, id);
+    match asking {
+        Asking::Consent {
+            skill,
+            provider,
+            root,
+            files,
+            bytes,
+            first,
+        } => {
+            let size = crate::human_bytes(*bytes);
+            let mut lines = vec![
+                norte_i18n::ta_in(
+                    lang,
+                    "assistant-ask-consent",
+                    &[
+                        ("provider", provider),
+                        ("files", &files.to_string()),
+                        ("size", &size),
+                    ],
+                ),
+                norte_i18n::ta_in(
+                    lang,
+                    "assistant-ask-consent-from",
+                    &[("skill", skill), ("root", &crate::path_display(root).0)],
+                ),
+            ];
+            lines.extend(
+                first
+                    .iter()
+                    .map(|p| format!("  {}", crate::path_display(p).0)),
+            );
+            let more = files.saturating_sub(first.len() as u64);
+            if more > 0 {
+                lines.push(norte_i18n::ta_in(
+                    lang,
+                    "assistant-ask-more",
+                    &[("n", &more.to_string())],
+                ));
+            }
+            lines.push(format!(
+                "1 {} · 2 {} · 3 {}",
+                t("assistant-ask-once"),
+                t("assistant-ask-always"),
+                t("assistant-ask-no")
+            ));
+            lines
+        }
+        Asking::Cap { cap, done } => {
+            let line = match cap {
+                AiRunCap::Bytes => norte_i18n::ta_in(
+                    lang,
+                    "assistant-ask-cap-bytes",
+                    &[("size", &crate::human_bytes(*done))],
+                ),
+                _ => norte_i18n::ta_in(
+                    lang,
+                    "assistant-ask-cap-files",
+                    &[("done", &done.to_string())],
+                ),
+            };
+            vec![
+                line,
+                format!(
+                    "1 {} · 3 {}",
+                    t("assistant-ask-continue"),
+                    t("assistant-ask-stop")
+                ),
+            ]
+        }
+    }
+}
+
+/// The line that says what file content left, and on what authority.
+#[must_use]
+pub fn egress_line(
+    provider: &str,
+    files: u64,
+    bytes: u64,
+    how: AiConsentHow,
+    lang: norte_i18n::Lang,
+) -> String {
+    let (files, size) = (files.to_string(), crate::human_bytes(bytes));
+    if how == AiConsentHow::Local {
+        return norte_i18n::ta_in(
+            lang,
+            "assistant-egress-local",
+            &[("provider", provider), ("files", &files), ("size", &size)],
+        );
+    }
+    let how = norte_i18n::t_in(
+        lang,
+        if how == AiConsentHow::Always {
+            "assistant-egress-always"
+        } else {
+            "assistant-egress-once"
+        },
+    );
+    norte_i18n::ta_in(
+        lang,
+        "assistant-egress",
+        &[
+            ("provider", provider),
+            ("files", &files),
+            ("size", &size),
+            ("how", &how),
+        ],
+    )
+}
+
 /// What a `find` found, as the action that opens it: `See the 212`.
 #[must_use]
 pub fn see_found(found: &Found, lang: norte_i18n::Lang) -> String {
@@ -647,7 +886,7 @@ pub fn setup_help(lang: norte_i18n::Lang) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use norte_proto::methods::{AiFindKind, AiSkillContent, AiSkillSource};
+    use norte_proto::methods::{AiFindKind, AiRunAsk, AiSkillContent, AiSkillSource};
 
     fn here() -> VPath {
         VPath::parse("file:///home").expect("vpath")
@@ -1126,7 +1365,7 @@ mod tests {
             })
             .collect();
         assert_eq!(kinds, ["reader", "steps", "answer"]);
-        let Turn::Steps { rows, ms, find } = &a.turns()[1] else {
+        let Turn::Steps { rows, ms, find, .. } = &a.turns()[1] else {
             panic!()
         };
         assert_eq!(rows.len(), 2);
@@ -1209,5 +1448,104 @@ mod tests {
         assert!(a.toggle_unfold(first + 1));
         assert!(!a.unfolded(first + 1));
         assert!(!a.toggle_unfold(first + 2), "an answer");
+    }
+
+    fn consent_ask(id: u32) -> AiRunEvent {
+        AiRunEvent::Ask {
+            id,
+            ask: AiRunAsk::Consent {
+                skill: "read".into(),
+                provider: "claude".into(),
+                root: here(),
+                files: 2,
+                bytes: 2048,
+                first: vec![VPath::parse("file:///d/a.pdf").expect("wire")],
+            },
+        }
+    }
+
+    #[test]
+    fn an_ask_shows_a_card_until_answered() {
+        let mut a = Assistant::default();
+        a.ask("lee", &here(), None).expect("request");
+        assert_eq!(a.answer(AiRunAnswer::Once), None, "nothing asks yet");
+        a.on_events(a.generation(), &[step(1, "read"), consent_ask(4)]);
+        assert!(matches!(a.asking(), Some(Asking::Consent { files: 2, .. })));
+        assert_eq!(
+            a.answer(AiRunAnswer::Always),
+            Some((4, AiRunAnswer::Always))
+        );
+        assert!(a.asking().is_none(), "the card goes with the answer");
+        assert!(a.pending(), "the run goes on");
+    }
+
+    #[test]
+    fn always_is_not_offered_for_a_cap() {
+        let mut a = Assistant::default();
+        a.ask("lee", &here(), None).expect("request");
+        let cap = AiRunEvent::Ask {
+            id: 2,
+            ask: AiRunAsk::Cap {
+                cap: AiRunCap::Files,
+                done: 20,
+            },
+        };
+        a.on_events(a.generation(), &[cap]);
+        assert_eq!(a.answer(AiRunAnswer::Always), None);
+        assert!(a.asking().is_some(), "still asking");
+        let asking = a.asking().expect("asking").clone();
+        let lines = ask_lines(&asking, norte_i18n::Lang::En).join("\n");
+        assert!(lines.contains("20"), "{lines}");
+        assert!(!lines.contains(&norte_i18n::t_in(
+            norte_i18n::Lang::En,
+            "assistant-ask-always"
+        )));
+        assert_eq!(a.answer(AiRunAnswer::No), Some((2, AiRunAnswer::No)));
+    }
+
+    #[test]
+    fn egress_lands_with_the_turn() {
+        let mut a = Assistant::default();
+        a.ask("lee", &here(), None).expect("request");
+        let egress = AiRunEvent::Egress {
+            provider: "claude".into(),
+            files: 2,
+            bytes: 2048,
+            how: AiConsentHow::Once,
+        };
+        a.on_events(
+            a.generation(),
+            &[step(1, "read"), done(1, 3, None), egress, answer("done")],
+        );
+        let Some(Turn::Steps {
+            egress: Some(e), ..
+        }) = a.turns().iter().find(|t| matches!(t, Turn::Steps { .. }))
+        else {
+            panic!("{:?}", a.turns());
+        };
+        assert_eq!((e.files, e.bytes), (2, 2048));
+        for lang in [norte_i18n::Lang::En, norte_i18n::Lang::Es] {
+            let line = egress_line(&e.provider, e.files, e.bytes, e.how, lang);
+            assert!(line.contains("claude") && line.contains('2'), "{line}");
+        }
+        let local = egress_line("ollama", 1, 10, AiConsentHow::Local, norte_i18n::Lang::En);
+        assert_ne!(
+            local,
+            egress_line("ollama", 1, 10, AiConsentHow::Once, norte_i18n::Lang::En)
+        );
+    }
+
+    #[test]
+    fn a_stale_ask_is_dropped() {
+        let mut a = Assistant::default();
+        a.ask("lee", &here(), None).expect("request");
+        let old = a.generation();
+        a.cancel(norte_i18n::Lang::En);
+        a.ask("otra", &here(), None).expect("request");
+        a.on_events(old, &[consent_ask(1)]);
+        assert!(a.asking().is_none());
+        a.on_events(a.generation(), &[consent_ask(1)]);
+        assert!(a.cancel(norte_i18n::Lang::En));
+        assert!(a.asking().is_none(), "cancelling takes the card away");
     }
 }

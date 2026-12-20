@@ -312,7 +312,7 @@ fn conversation(
                 }
             }
             Turn::Failed(s) => push("! ", s, Role::Warning),
-            Turn::Steps { rows, ms, find } => {
+            Turn::Steps { rows, ms, find, .. } => {
                 let unfolded = a.unfolded(a.first() + i);
                 steps_turn(rows, *ms, find.as_ref(), unfolded, selected, &mut push);
             }
