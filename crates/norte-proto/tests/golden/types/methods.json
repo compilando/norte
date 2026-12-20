@@ -41,6 +41,9 @@
     "kind": "question",
     "text": "¿cuál?"
   },
+  "ai_find_kind_later": "socket",
+  "ai_skill_content_later": "reads_files",
+  "ai_skill_source_later": "plugin",
   "ai_run_event_skill": {
     "kind": "skill",
     "name": "count"

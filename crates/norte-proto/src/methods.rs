@@ -2622,8 +2622,9 @@ pub const AI_ORGANIZE_PLAN: &str = "ai.organize_plan";
 pub const AI_CHAT: &str = "ai.chat";
 /// `ai.run` — the assistant as a TASK (1.1.0): the [`AI_CHAT`] loop, with
 /// `find` and skills, streaming its steps as [`AI_EVENTS`]. Answers
-/// [`FsTaskResult`]. Human connections only. A 1.0 daemon answers
-/// `METHOD_NOT_FOUND`.
+/// [`FsTaskResult`]. Human connections only. A daemon that serves 1.1.0
+/// without it answers `METHOD_NOT_FOUND`; a 1.0 daemon refuses a 1.1 client
+/// at `initialize` already.
 ///
 /// ```
 /// assert_eq!(norte_proto::methods::AI_RUN, "ai.run");
@@ -2632,8 +2633,11 @@ pub const AI_RUN: &str = "ai.run";
 /// `ai.events` — server→client notification with a batch of one
 /// [`AI_RUN`]'s events ([`AiRunEvents`]). It ONLY travels to the connection
 /// that started the run, like [`SEARCH_HITS`]; an owner that stops reading
-/// ends the run as `Cancelled`. After the last batch the owner gets the
-/// task's terminal snapshot.
+/// ends the run as `Cancelled`, and so does one that disconnects. After the
+/// last batch the owner gets the task's terminal snapshot directly, but the
+/// broadcast copy of that terminal may arrive BEFORE the last batch: read
+/// the events until the run's [`AiRunEvent::Turn`] or a short grace after
+/// the terminal, not up to the first terminal seen.
 ///
 /// ```
 /// assert_eq!(norte_proto::methods::AI_EVENTS, "ai.events");

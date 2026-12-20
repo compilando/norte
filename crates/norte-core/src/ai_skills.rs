@@ -188,6 +188,36 @@ pub fn builtins() -> Vec<Skill> {
     .collect()
 }
 
+/// The most user skill files read; the rest are listed as broken.
+pub const SKILL_FILES_MAX: usize = 100;
+
+/// A regular file's bytes, at most [`SKILL_MAX_BYTES`]. A FIFO would hang
+/// the blocking thread and `/dev/zero` reports length 0, so the kind is
+/// checked before opening and again on the open file, and the read is
+/// capped whatever the length said.
+fn read_capped(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let not_regular = || "not a regular file".to_owned();
+    if !std::fs::metadata(path)
+        .map_err(|e| e.to_string())?
+        .is_file()
+    {
+        return Err(not_regular());
+    }
+    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    if !f.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err(not_regular());
+    }
+    let mut bytes = Vec::new();
+    f.take(SKILL_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > SKILL_MAX_BYTES {
+        return Err(format!("too big (over {SKILL_MAX_BYTES} bytes)"));
+    }
+    Ok(bytes)
+}
+
 /// The built-ins plus the reader's `<config_dir>/skills/*.md`. Synchronous
 /// `std::fs` over the daemon's own config directory; async callers go
 /// through `spawn_blocking` (hard rule 2).
@@ -213,12 +243,10 @@ pub fn load(config_dir: &Path) -> Catalogue {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let read = match std::fs::metadata(&path) {
-            Ok(m) if m.len() > SKILL_MAX_BYTES => {
-                Err(format!("{file}: too big (over {SKILL_MAX_BYTES} bytes)"))
-            }
-            Ok(_) => std::fs::read(&path).map_err(|e| format!("{file}: {e}")),
-            Err(e) => Err(format!("{file}: {e}")),
+        let read = if users.len() + cat.broken.len() >= SKILL_FILES_MAX {
+            Err(format!("{file}: over {SKILL_FILES_MAX} skill files"))
+        } else {
+            read_capped(&path).map_err(|why| format!("{file}: {why}"))
         };
         match read.and_then(|b| parse(&file, &b, AiSkillSource::User)) {
             Ok(skill) => {
@@ -437,6 +465,24 @@ mod tests {
         let c = load(dir.path());
         assert!(c.get("big").is_none());
         assert!(c.broken_reason("big").is_some_and(|w| w.contains("big")));
+    }
+
+    /// A device behind a skill's name is refused before it is read:
+    /// `/dev/zero` reports length 0 and would otherwise be read forever.
+    #[cfg(unix)]
+    #[test]
+    fn a_skill_that_is_not_a_regular_file_is_broken_not_read() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let skills = dir.path().join("skills");
+        std::fs::create_dir(&skills).expect("mkdir");
+        std::os::unix::fs::symlink("/dev/zero", skills.join("zero.md")).expect("symlink");
+        let c = load(dir.path());
+        assert!(
+            c.broken_reason("zero")
+                .is_some_and(|w| w.contains("not a regular file")),
+            "{:?}",
+            c.broken
+        );
     }
 
     #[test]

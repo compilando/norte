@@ -234,6 +234,22 @@ async fn find_reports_its_query_and_count() {
     assert!(second.contains("a/b/3.pdf"), "{second}");
 }
 
+/// A bare name matches anywhere in it, as in the search form: the results
+/// tab "See the N" opens must find the same N.
+#[tokio::test]
+async fn find_by_a_bare_name_matches_anywhere_in_it() {
+    let bare = find("pdf");
+    let r = rig(&[Some(&bare), Some(ANSWER)], enabled());
+    tree(&r.mem).await;
+    let (events, _) = go(&r, run("pdf", None), builtins(), AiRunLimits::default()).await;
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, AiRunEvent::StepDone { count: Some(3), .. })),
+        "{events:?}"
+    );
+}
+
 #[tokio::test]
 async fn find_over_a_capped_tree_says_at_least() {
     let any = find("*");
@@ -283,6 +299,47 @@ async fn find_outside_the_panes_is_refused_as_a_result() {
     let last = seen[1].1.lines().last().unwrap_or_default().to_owned();
     assert!(seen[1].1.contains("refused"), "{last}");
     assert!(!seen[1].1.contains("passwd"));
+}
+
+/// A link inside the pane (a cloned repo's `docs -> /home`) is not a way
+/// out: the provider follows it when it opens the walk's root, and every
+/// check before is on the path's bytes. Refused for `find`, `list` and
+/// `sizes`, below the link as well as at it.
+#[tokio::test]
+async fn a_tool_through_a_link_is_refused() {
+    for (tool, path) in [
+        ("find", "docs"),
+        ("find", "docs/inner"),
+        ("list", "docs"),
+        ("sizes", "docs"),
+    ] {
+        let call = if tool == "find" {
+            find("*").replace(r#""path":"."#, &format!(r#""path":"{path}"#))
+        } else {
+            format!(
+                r#"{{"kind":"tool","text":"","note":"","tool":"{tool}","path":"{path}","n":0}}"#
+            )
+        };
+        let r = rig(&[Some(&call), Some(ANSWER)], enabled());
+        tree(&r.mem).await;
+        r.mem.mkdir(&vp("mem:///etc")).await.expect("mkdir");
+        r.mem.mkdir(&vp("mem:///etc/inner")).await.expect("mkdir");
+        file(&r.mem, "mem:///etc/inner/passwd").await;
+        r.mem
+            .symlink(&vp("mem:///d/docs"), b"/etc", norte_vfs::SymlinkKind::Dir)
+            .await
+            .expect("symlink");
+        let (events, _) = go(&r, run("x", None), builtins(), AiRunLimits::default()).await;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, AiRunEvent::StepDone { refused: true, .. })),
+            "{tool} {path}: {events:?}"
+        );
+        let seen = r.seen.lock().unwrap();
+        assert!(seen[1].1.contains("link"), "{tool} {path}: {}", seen[1].1);
+        assert!(!seen[1].1.contains("passwd"), "{tool} {path}");
+    }
 }
 
 #[tokio::test]

@@ -277,6 +277,7 @@ async fn connected_agent(d: &TestDaemon, session: &str) -> Client {
 // grouped by the method family each test exercises. The helpers are
 // `pub(super)` and travel between files via `use x::*`.
 
+mod ai_run;
 mod ai_settings;
 mod compare_sync;
 mod fs_ops;

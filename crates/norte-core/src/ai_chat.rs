@@ -540,13 +540,31 @@ impl crate::Engine {
                     .any(|d| crate::policy::is_under(d, path))
         };
         let refused = || "refused: outside the reader's panes".to_owned();
+        let linked = || LINK_REFUSAL.to_owned();
         match call {
-            ToolCall::List(dir) if allowed(dir) => self.tool_list(dir, config).await,
-            ToolCall::Stat(path) if allowed(path) => match self.stat(path).await {
-                Ok(e) => serde_json::json!(entry_json(&e)).to_string(),
-                Err(e) => tool_error(&e),
-            },
-            ToolCall::Sizes(dir) if allowed(dir) => self.tool_sizes(dir, cancel).await,
+            ToolCall::List(dir) if allowed(dir) => {
+                if self.through_a_link(roots, dir, true).await {
+                    return linked();
+                }
+                self.tool_list(dir, config).await
+            }
+            // `stat` describes a link without following it: only what is
+            // above the leaf has to be checked.
+            ToolCall::Stat(path) if allowed(path) => {
+                if self.through_a_link(roots, path, false).await {
+                    return linked();
+                }
+                match self.stat(path).await {
+                    Ok(e) => serde_json::json!(entry_json(&e)).to_string(),
+                    Err(e) => tool_error(&e),
+                }
+            }
+            ToolCall::Sizes(dir) if allowed(dir) => {
+                if self.through_a_link(roots, dir, true).await {
+                    return linked();
+                }
+                self.tool_sizes(dir, cancel).await
+            }
             ToolCall::Log(n) => match self.journal_page(None, *n, Some("user")).await {
                 Ok(rows) => {
                     let page = crate::journal::page_to_wire(&rows, *n);
@@ -626,6 +644,50 @@ impl crate::Engine {
             "complete": finished.is_some(),
         })
         .to_string()
+    }
+}
+
+/// What the model reads when a path goes through a link.
+pub(crate) const LINK_REFUSAL: &str = "refused: the path goes through a link";
+
+impl crate::Engine {
+    /// Whether `path` passes through a symlink below the pane that holds
+    /// it (`leaf`: the last component counts too). Confinement is checked
+    /// on the path's bytes, and the provider FOLLOWS a link when it opens a
+    /// folder: a cloned repo's `docs -> /home` would otherwise be a way out
+    /// of the panes and past every denied prefix. A component that cannot
+    /// be read stops the check; the tool then fails on its own.
+    pub(crate) async fn through_a_link(&self, roots: &[&VPath], path: &VPath, leaf: bool) -> bool {
+        let Some(root) = roots
+            .iter()
+            .filter(|r| crate::policy::is_under(r, path))
+            .max_by_key(|r| r.segments().count())
+        else {
+            return false;
+        };
+        let below: Vec<Vec<u8>> = path
+            .segments()
+            .skip(root.segments().count())
+            .map(<[u8]>::to_vec)
+            .collect();
+        let upto = if leaf {
+            below.len()
+        } else {
+            below.len().saturating_sub(1)
+        };
+        let mut at = (*root).clone();
+        for seg in below.into_iter().take(upto) {
+            let Ok(seg) = norte_proto::Segment::new(seg) else {
+                return false;
+            };
+            at = at.join(seg);
+            match self.stat(&at).await {
+                Ok(e) if e.kind == norte_proto::EntryKind::Symlink => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+        false
     }
 }
 

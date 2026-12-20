@@ -1292,10 +1292,11 @@ fn golden_methods() {
     // 236 → 249 in 1.1.0: Settings → AI. Every key origin and every test
     // reason appears, plus the shapes a later daemon may send. 249 → 250:
     // `fs.list { sized }`. 250 → 251: `AiChatTurn::Command`. 251 → 263:
-    // `ai.run`, its events and `ai.skills`.
+    // `ai.run`, its events and `ai.skills`. 263 → 266: a later value of
+    // each of its three closed vocabularies.
     assert_eq!(
         fixtures.len(),
-        263,
+        266,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -1489,6 +1490,17 @@ fn check_methods_ai_run(fixtures: &BTreeMap<String, Value>) {
     let later: AiRunEvent =
         serde_json::from_value(fixtures["ai_run_event_later"].clone()).expect("reads");
     assert_eq!(later, AiRunEvent::Unknown);
+    // A later value of each closed vocabulary reads as `Unknown`, which the
+    // frontends treat as documented (any kind; a skill that sends).
+    let kind: AiFindKind =
+        serde_json::from_value(fixtures["ai_find_kind_later"].clone()).expect("reads");
+    assert_eq!(kind, AiFindKind::Unknown);
+    let content: norte_proto::methods::AiSkillContent =
+        serde_json::from_value(fixtures["ai_skill_content_later"].clone()).expect("reads");
+    assert_eq!(content, norte_proto::methods::AiSkillContent::Unknown);
+    let source: norte_proto::methods::AiSkillSource =
+        serde_json::from_value(fixtures["ai_skill_source_later"].clone()).expect("reads");
+    assert_eq!(source, norte_proto::methods::AiSkillSource::Unknown);
     check_methods_ai_skills(fixtures);
 }
 

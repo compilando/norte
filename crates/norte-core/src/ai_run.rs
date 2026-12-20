@@ -17,8 +17,8 @@ use norte_proto::{EntryKind, Error, VPath};
 use tokio::sync::mpsc;
 
 use crate::ai_chat::{
-    CancelOnDrop, FindArgs, MAX_LIST, Reply, Settled, ToolCall, build_request, drain, parse_reply,
-    settle, system_prompt, tool_error,
+    CancelOnDrop, FindArgs, LINK_REFUSAL, MAX_LIST, Reply, Settled, ToolCall, build_request, drain,
+    parse_reply, settle, system_prompt, tool_error,
 };
 use crate::ai_skills::{Catalogue, Skill, TOOLS_KNOWN};
 use crate::scheduler::TaskCtx;
@@ -132,7 +132,8 @@ fn prompt(p: &AiRunParams, tools: &[String], active: Option<&Skill>, skills: &Ca
          The tools you may call now: {}. \
          Your JSON object also carries `name`, `min_bytes`, `max_bytes`, `days`, \
          `recursive` and `type`; use \"\", 0 or false when they do not apply.\n\
-         `find` searches under `path` by a name glob (`name`, e.g. `*.pdf`), \
+         `find` searches under `path` by a name glob (`name`, e.g. `*.pdf`; a \
+         name without wildcards matches anywhere in the name), \
          size in bytes (`min_bytes`, `max_bytes`), `days` (modified in the last N \
          days), `recursive` (into subfolders) and `type` (`file`, `dir`, or \"\" \
          for both). It answers `count`, `at_least` (true when it stopped at its \
@@ -148,7 +149,9 @@ fn prompt(p: &AiRunParams, tools: &[String], active: Option<&Skill>, skills: &Ca
              its name, then follow its instructions.",
         );
         for skill in choosable(skills) {
-            let _ = write!(s, "\n- {}: {}", skill.name, skill.description);
+            // Capped: every description rides in every request's prompt.
+            let description: String = skill.description.chars().take(200).collect();
+            let _ = write!(s, "\n- {}: {description}", skill.name);
         }
     }
     s
@@ -286,10 +289,12 @@ pub(crate) async fn run(
                     }
                 },
                 ToolCall::Find(args) => {
-                    if within(&roots, &config.denied_prefixes, &args.root) {
-                        engine.ai_find(args, &config, limits, ctx).await?
-                    } else {
+                    if !within(&roots, &config.denied_prefixes, &args.root) {
                         Outcome::refused("outside the reader's panes")
+                    } else if engine.through_a_link(&roots, &args.root, true).await {
+                        Outcome::text(LINK_REFUSAL.to_owned())
+                    } else {
+                        engine.ai_find(args, &config, limits, ctx).await?
                     }
                 }
                 other => Outcome::text(engine.run_tool(other, &roots, &config, &ctx.cancel).await),
@@ -330,7 +335,15 @@ impl crate::Engine {
         ctx: &TaskCtx,
     ) -> Result<Outcome, Error> {
         let mut params = FsSearchParams::new(args.root.clone());
-        params.name_glob = (!args.name.is_empty()).then(|| args.name.clone());
+        // The search form's rule (`norte_frontend::search::name_glob_of`): a
+        // bare name matches anywhere, so the results tab finds the same set.
+        params.name_glob = (!args.name.is_empty()).then(|| {
+            if args.name.contains(['*', '?', '[', '{']) {
+                args.name.clone()
+            } else {
+                format!("*{}*", args.name)
+            }
+        });
         params.max_hits = Some(limits.find_max_hits);
         params.recursive = args.recursive;
         params.kinds = match args.kind {
@@ -343,11 +356,15 @@ impl crate::Engine {
         params.mtime_after = args
             .days
             .map(|d| now_ms().saturating_sub(i64::from(d) * 86_400_000));
+        // The daemon's own state (keys, journal, sessions) too: a run is a
+        // User task, which `walk_exclusions` leaves unfenced, but the model
+        // steering it can be steered by a file name.
         params.exclude_roots = config
             .denied_prefixes
             .iter()
-            .filter(|d| crate::policy::is_under(&args.root, d))
             .cloned()
+            .chain(crate::policy::protected_roots())
+            .filter(|d| crate::policy::is_under(&args.root, d))
             .collect();
         let (handle, mut rx) = match self.search_as(params, crate::journal::Actor::User).await {
             Ok(x) => x,

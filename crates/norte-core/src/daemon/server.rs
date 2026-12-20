@@ -385,6 +385,18 @@ struct Subscriber {
     /// closes (#384). Staying up unsubscribed left the client deaf to every
     /// progress and approval with no way to know.
     undrained: CancellationToken,
+    /// Cancelled when the connection is released, whatever closed it: a
+    /// directed feed that may stay silent for minutes (`ai.run` while the
+    /// model thinks) learns its owner left without having to send.
+    closed: CancellationToken,
+}
+
+/// Every way a subscriber leaves the map — released, evicted by a
+/// broadcast, found closed — fires `closed`, not only `release_connection`.
+impl Drop for Subscriber {
+    fn drop(&mut self) {
+        self.closed.cancel();
+    }
 }
 
 /// A live task registered in the daemon: the handle + WHO queued it. The
@@ -636,6 +648,23 @@ impl Shared {
             shared: Arc::clone(self),
             conn_id,
         }
+    }
+
+    /// Cancelled once `conn_id` is released; already cancelled if it is
+    /// gone. Taken under the subscribers lock, so no release slips between.
+    fn conn_closed(&self, conn_id: u64) -> CancellationToken {
+        self.subscribers
+            .lock()
+            .expect("subscribers lock is sound")
+            .get(&conn_id)
+            .map_or_else(
+                || {
+                    let t = CancellationToken::new();
+                    t.cancel();
+                    t
+                },
+                |s| s.closed.clone(),
+            )
     }
 
     fn broadcast_where(&self, frame: &Arc<[u8]>, wants: impl Fn(&Subscriber) -> bool) {
@@ -2438,6 +2467,7 @@ async fn release_connection(shared: &Arc<Shared>, conn_id: u64, pending_scope_id
     // Remove OUR subscription before the caller waits for the writer: it is
     // the sender's other owner — without this, deadlock (the writer drains
     // until EVERYONE dies).
+    // Dropping it cancels its `closed` token.
     shared
         .subscribers
         .lock()
@@ -2730,6 +2760,7 @@ async fn handle_value(
                             // The actor was fixed server-side by THIS initialize.
                             actor: conn.actor.clone(),
                             undrained: conn.undrained.clone(),
+                            closed: CancellationToken::new(),
                         },
                     );
             }
@@ -6083,6 +6114,124 @@ async fn handle_fs_search(
     to_value(&methods::FsTaskResult { task_id })
 }
 
+/// `ai.chat`'s and `ai.run`'s caps on the conversation, before any model
+/// call.
+fn check_chat_messages(messages: &[methods::AiChatMessage]) -> Result<(), RpcError> {
+    let over = messages.is_empty()
+        || messages.len() > methods::AI_CHAT_MAX_MESSAGES
+        || messages
+            .iter()
+            .any(|m| m.text.len() > methods::AI_CHAT_MAX_TEXT_BYTES);
+    if over {
+        return Err(invalid_params(format!(
+            "1..={} messages of at most {} bytes",
+            methods::AI_CHAT_MAX_MESSAGES,
+            methods::AI_CHAT_MAX_TEXT_BYTES
+        )));
+    }
+    Ok(())
+}
+
+/// The assistant's skills, read from disk off the reactor (rule 2).
+async fn load_skills(shared: &Shared) -> Result<crate::ai_skills::Catalogue, RpcError> {
+    let dir = ai_config_dir(shared);
+    crate::blocking::spawn_blocking(move || crate::ai_skills::load(&dir))
+        .await
+        .map_err(|_| RpcError::protocol(codes::INTERNAL_ERROR, "skills task panicked"))
+}
+
+/// `ai.run` (1.1.0, ADR 0199): the assistant as a task, its `ai.events`
+/// to the owner only. Human-only BEFORE parsing, as `ai.chat`.
+async fn handle_ai_run(
+    params: Option<serde_json::Value>,
+    conn_id: u64,
+    actor: &Actor,
+    shared: &Arc<Shared>,
+) -> Reply {
+    human_only(actor)?;
+    let p: methods::AiRunParams = parse_params(params)?;
+    check_chat_messages(&p.messages)?;
+    if p.skill
+        .as_ref()
+        .is_some_and(|s| s.len() > methods::AI_SKILL_NAME_MAX)
+    {
+        return Err(invalid_params(format!(
+            "a skill name is at most {} bytes",
+            methods::AI_SKILL_NAME_MAX
+        )));
+    }
+    read_gate(actor, &p.here, shared)?;
+    if let Some(other) = &p.other {
+        read_gate(actor, other, shared)?;
+    }
+    let skills = load_skills(shared).await?;
+    // Resolved HERE, not in the task: the reader learns at once, and a
+    // run that cannot start never shows up in `task.list`.
+    if let Some(name) = &p.skill
+        && skills.get(name).is_none()
+    {
+        return Err(invalid_params(skills.broken_reason(name).map_or_else(
+            || format!("there is no skill called {name}"),
+            |why| format!("the skill {name} is broken: {why}"),
+        )));
+    }
+    let limits = crate::ai_run::AiRunLimits::default();
+    let (handle, mut rx) = shared
+        .engine
+        .ai_run_as(p, skills, limits, actor.clone())
+        .map_err(RpcError::from)?;
+    // INVARIANT (#64): ZERO `.await` between the submit (inside
+    // `ai_run_as`) and this register.
+    let progress = handle.progress();
+    let token = handle.cancel_token();
+    let task_id = register_task_id(shared, handle, actor.clone())?;
+
+    let shared_pump = Arc::clone(shared);
+    let feed = shared_pump.feed_guard(conn_id);
+    let closed = shared_pump.conn_closed(conn_id);
+    crate::blocking::spawn(async move {
+        let _feed = feed;
+        // Bounded like `ai.chat`'s turn: a provider that stalls without
+        // closing must not hold a scheduler slot forever.
+        let deadline = tokio::time::sleep(AI_CHAT_TURN_MAX);
+        tokio::pin!(deadline);
+        let mut expired = false;
+        loop {
+            let events = tokio::select! {
+                // The owner left while the model thinks: nobody would read
+                // the rest, and silence would hide it until the deadline.
+                () = closed.cancelled() => {
+                    token.cancel();
+                    return;
+                }
+                () = &mut deadline, if !expired => {
+                    expired = true;
+                    token.cancel();
+                    continue;
+                }
+                e = rx.recv() => e,
+            };
+            let Some(events) = events else { break };
+            let notif = Notification {
+                jsonrpc: norte_proto::wire::JsonRpcVersion,
+                method: methods::AI_EVENTS.into(),
+                params: serde_json::to_value(&events).ok(),
+            };
+            if let Ok(frame) = encode_frame(&notif)
+                && !shared_pump
+                    .send_to_conn_waiting(conn_id, Arc::from(frame.into_boxed_slice()))
+                    .await
+            {
+                token.cancel();
+                return;
+            }
+        }
+        shared_pump.send_terminal_to_owner(conn_id, progress).await;
+    });
+
+    to_value(&methods::FsTaskResult { task_id })
+}
+
 /// The pair cap of a rename batch (0.36.0), applied AT THE BOUNDARY.
 ///
 /// The constant is the contract ([`methods::FS_RENAME_BATCH_MAX_PAIRS`]) and
@@ -6215,6 +6364,9 @@ async fn dispatch_fs_task(
         // fs.search (0.18.0): HITS belong to whoever launched it → needs
         // conn_id for the directed send (never broadcast).
         methods::FS_SEARCH => handle_fs_search(req.params, conn_id, &actor, shared).await,
+        // ai.run (1.1.0, ADR 0199): its events belong to whoever launched
+        // it, same as `fs.search`'s hits.
+        methods::AI_RUN => handle_ai_run(req.params, conn_id, &actor, shared).await,
         // fs.compare (0.39.0): ROWS belong to whoever launched it → conn_id,
         // same as `fs.search` (directed send, never broadcast).
         methods::FS_COMPARE => handle_fs_compare(req.params, conn_id, &actor, shared).await,
@@ -6375,21 +6527,7 @@ async fn dispatch_fs_task(
         methods::AI_CHAT => {
             human_only(&actor)?;
             let p: methods::AiChatParams = parse_params(req.params)?;
-            let over = p.messages.is_empty()
-                || p.messages.len() > methods::AI_CHAT_MAX_MESSAGES
-                || p.messages
-                    .iter()
-                    .any(|m| m.text.len() > methods::AI_CHAT_MAX_TEXT_BYTES);
-            if over {
-                return Err(RpcError::protocol(
-                    codes::INVALID_PARAMS,
-                    format!(
-                        "1..={} messages of at most {} bytes",
-                        methods::AI_CHAT_MAX_MESSAGES,
-                        methods::AI_CHAT_MAX_TEXT_BYTES
-                    ),
-                ));
-            }
+            check_chat_messages(&p.messages)?;
             read_gate(&actor, &p.here, shared)?;
             if let Some(other) = &p.other {
                 read_gate(&actor, other, shared)?;
@@ -6406,6 +6544,13 @@ async fn dispatch_fs_task(
                 })?
                 .map_err(RpcError::from)?;
             to_value(&methods::AiChatResult { turn })
+        }
+        // ai.skills (1.1.0, ADR 0199): human-only for `ai.chat`'s reason —
+        // a skill file is the reader's own instructions to the model.
+        methods::AI_SKILLS => {
+            human_only(&actor)?;
+            let catalogue = load_skills(shared).await?;
+            to_value(&catalogue.to_wire())
         }
         // Settings → AI (1.1.0, ADR 0194). Human-only and BEFORE parsing:
         // an agent may not learn where keys live, replace one, or point a
@@ -7292,6 +7437,7 @@ mod tests {
                 tx: tx1,
                 actor: Actor::User,
                 undrained: tokio_util::sync::CancellationToken::new(),
+                closed: tokio_util::sync::CancellationToken::new(),
             },
         );
         subs.lock().expect("lock").insert(
@@ -7300,6 +7446,7 @@ mod tests {
                 tx: tx2,
                 actor: Actor::User,
                 undrained: tokio_util::sync::CancellationToken::new(),
+                closed: tokio_util::sync::CancellationToken::new(),
             },
         );
         let frame: Arc<[u8]> = Arc::from(vec![1u8, 2, 3].into_boxed_slice());
@@ -7373,6 +7520,7 @@ mod tests {
                 tx,
                 actor: Actor::User,
                 undrained: tokio_util::sync::CancellationToken::new(),
+                closed: tokio_util::sync::CancellationToken::new(),
             },
         );
         let frame: Arc<[u8]> = Arc::from(vec![1u8].into_boxed_slice());
@@ -7425,6 +7573,7 @@ mod tests {
                 tx,
                 actor: Actor::User,
                 undrained: tokio_util::sync::CancellationToken::new(),
+                closed: tokio_util::sync::CancellationToken::new(),
             },
         );
         let running = TaskProgress {
@@ -7480,6 +7629,7 @@ mod tests {
                 tx,
                 actor: Actor::User,
                 undrained: tokio_util::sync::CancellationToken::new(),
+                closed: tokio_util::sync::CancellationToken::new(),
             },
         );
         let (_progress_tx, progress) = watch::channel(TaskProgress {
@@ -7527,6 +7677,7 @@ mod tests {
                     tx,
                     actor: Actor::User,
                     undrained: token,
+                    closed: tokio_util::sync::CancellationToken::new(),
                 },
             );
         }
