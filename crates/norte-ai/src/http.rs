@@ -16,6 +16,10 @@ use crate::provider::{AiError, ChatRequest, ChatRole, ChatStream};
 /// 0031: hostile cases are cut off typed, never accumulated without limit).
 const MAX_LINE_BYTES: usize = 1024 * 1024;
 
+/// The longest provider explanation kept, in characters — the protocol's
+/// `PROVIDER_MESSAGE_MAX` (this crate does not depend on the protocol).
+pub(crate) const DETAIL_MAX: usize = 300;
+
 /// Result of interpreting ONE wire line.
 pub(crate) enum WireEvent {
     /// Text delta to deliver to the consumer.
@@ -30,7 +34,11 @@ pub(crate) enum WireEvent {
 /// [`AiError::Auth`], 429 → [`AiError::RateLimited`] (with `retry-after` in
 /// seconds if it came), any other non-2xx → [`AiError::Http`]. A 2xx passes
 /// through untouched.
-pub(crate) fn check_status(resp: reqwest::Response) -> Result<reqwest::Response, AiError> {
+///
+/// The other non-2xx keep the provider's own explanation: a 400 for a
+/// parameter the model refuses says WHICH parameter, and "http error: 400"
+/// alone left the reader guessing (2026-12-20).
+pub(crate) async fn check_status(resp: reqwest::Response) -> Result<reqwest::Response, AiError> {
     let status = resp.status();
     if status.is_success() {
         return Ok(resp);
@@ -44,8 +52,96 @@ pub(crate) fn check_status(resp: reqwest::Response) -> Result<reqwest::Response,
                 .and_then(|v| v.to_str().ok())
                 .and_then(|s| s.trim().parse::<u64>().ok()),
         },
-        s => AiError::Http { status: s },
+        s => AiError::Http {
+            status: s,
+            detail: error_detail(resp).await,
+        },
     })
+}
+
+/// What a refusing provider said, from its JSON body: `error.message`
+/// (`OpenAI`, Anthropic, Gemini, Groq…), a bare `error` string (Ollama) or a
+/// top-level `message`. Read bounded; never the raw body.
+async fn error_detail(mut resp: reqwest::Response) -> Option<String> {
+    const MAX_BODY: usize = 16 * 1024;
+    let mut body = Vec::new();
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        body.extend_from_slice(&chunk);
+        if body.len() >= MAX_BODY {
+            break;
+        }
+    }
+    let v: serde_json::Value = serde_json::from_slice(&body).ok()?;
+    let v = v.get(0).unwrap_or(&v); // Gemini wraps some errors in an array
+    let msg = v
+        .pointer("/error/message")
+        .or_else(|| v.get("error"))
+        .or_else(|| v.get("message"))
+        .and_then(serde_json::Value::as_str)?;
+    let clean = sanitize_provider_text(msg, DETAIL_MAX);
+    (!clean.is_empty()).then_some(clean)
+}
+
+/// A provider's explanation made safe to show and to log: control and
+/// format characters (bidi overrides, zero-width) removed, whitespace
+/// collapsed, any word holding a key- or token-shaped run redacted (some
+/// providers echo a fragment of the key they refused), bounded to `max`
+/// characters.
+///
+/// ```
+/// let out = norte_ai::sanitize_provider_text("bad api_key=sk-abc123", 300);
+/// assert_eq!(out, "bad [redacted]");
+/// ```
+#[must_use]
+pub fn sanitize_provider_text(msg: &str, max: usize) -> String {
+    const SECRET_PREFIXES: [&str; 9] = [
+        "sk-", "ya29.", "AIza", "xai-", "gsk_", "hf_", "pplx-", "csk-", "eyJ",
+    ];
+    let holds_secret = |w: &str| {
+        w.char_indices().any(|(i, _)| {
+            let at_boundary = w[..i]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric());
+            at_boundary && SECRET_PREFIXES.iter().any(|p| w[i..].starts_with(p))
+        })
+    };
+    let words: Vec<String> = msg
+        .chars()
+        .filter(|c| !is_format_char(*c))
+        .collect::<String>()
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            if holds_secret(w) {
+                "[redacted]".to_owned()
+            } else {
+                w.to_owned()
+            }
+        })
+        .collect();
+    let joined = words.join(" ");
+    if joined.chars().count() > max {
+        let cut: String = joined.chars().take(max.saturating_sub(1)).collect();
+        format!("{cut}…")
+    } else {
+        joined
+    }
+}
+
+/// Unicode format characters (category Cf) that change how text reads
+/// without being seen: bidi embeddings/overrides/isolates, zero-width
+/// marks, the soft hyphen and the BOM.
+fn is_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
 }
 
 /// The HTTP client every provider uses (#388): a host that swallows packets
@@ -71,7 +167,8 @@ pub(crate) async fn model_ids(
     field: &str,
 ) -> Result<Vec<crate::provider::ModelInfo>, AiError> {
     let resp = req.send().await.map_err(|e| transport(&e))?;
-    let raw = check_status(resp)?
+    let raw = check_status(resp)
+        .await?
         .bytes()
         .await
         .map_err(|e| transport(&e))?;
@@ -364,8 +461,48 @@ pub(crate) mod testutil {
 
     use futures::StreamExt;
 
-    use super::{MAX_LINE_BYTES, WireEvent, check_status, delta_stream};
+    use super::{MAX_LINE_BYTES, WireEvent, check_status, delta_stream, sanitize_provider_text};
     use crate::provider::AiError;
+
+    /// A key echoed inside a word (`api_key=sk-…`, `"key":"AIza…"`) is
+    /// redacted too, and so are the other providers' shapes.
+    #[test]
+    fn a_key_is_redacted_wherever_it_sits_in_a_word() {
+        for (raw, secret) in [
+            ("bad api_key=sk-proj-Secret1", "Secret1"),
+            (r#"got "key":"AIzaSecret2""#, "Secret2"),
+            ("token gsk_Secret3 refused", "Secret3"),
+            ("hf_Secret4", "Secret4"),
+            ("pplx-Secret5", "Secret5"),
+            ("Bearer eyJhbGciSecret6", "Secret6"),
+            ("ya29.Secret7", "Secret7"),
+        ] {
+            let out = sanitize_provider_text(raw, 300);
+            assert!(!out.contains(secret), "{raw} -. {out}");
+            assert!(out.contains("[redacted]"), "{raw} -. {out}");
+        }
+        assert_eq!(
+            sanitize_provider_text("Unsupported parameter: 'max_tokens'", 300),
+            "Unsupported parameter: 'max_tokens'",
+            "ordinary words survive"
+        );
+    }
+
+    /// Bidi overrides and zero-width characters go: they would make the
+    /// text read differently from what it says.
+    #[test]
+    fn format_characters_are_stripped() {
+        let out = sanitize_provider_text("abc\u{202E}def\u{200B}ghi\u{2066}", 300);
+        assert_eq!(out, "abcdefghi");
+    }
+
+    /// Bounded, with an ellipsis that keeps it within the bound.
+    #[test]
+    fn the_text_is_bounded() {
+        let out = sanitize_provider_text(&"x".repeat(1000), 300);
+        assert_eq!(out.chars().count(), 300);
+        assert!(out.ends_with('…'));
+    }
 
     /// Every line is a delta; the tail with no final `\n` is also delivered
     /// and trailing `\r`s (even doubled) are trimmed.
@@ -373,7 +510,7 @@ pub(crate) mod testutil {
     async fn lines_with_a_tail_with_no_newline_and_double_cr() {
         let srv = serve_once(response(200, "OK", &[], "a\r\r\nb\nc")).await;
         let resp = reqwest::get(format!("{}/x", srv.base_url)).await.unwrap();
-        let s = delta_stream(check_status(resp).unwrap(), |l| {
+        let s = delta_stream(check_status(resp).await.unwrap(), |l| {
             Ok(WireEvent::Delta(l.to_string()))
         });
         let got: Vec<String> = s.map(Result::unwrap).collect().await;
@@ -387,7 +524,7 @@ pub(crate) mod testutil {
         let huge = "x".repeat(MAX_LINE_BYTES + 1);
         let srv = serve_once(response(200, "OK", &[], &huge)).await;
         let resp = reqwest::get(format!("{}/x", srv.base_url)).await.unwrap();
-        let mut s = delta_stream(check_status(resp).unwrap(), |_| Ok(WireEvent::Skip));
+        let mut s = delta_stream(check_status(resp).await.unwrap(), |_| Ok(WireEvent::Skip));
         let item = s.next().await.unwrap();
         assert!(matches!(item, Err(AiError::Protocol(_))), "{item:?}");
         assert!(s.next().await.is_none(), "the stream ends after the Err");
@@ -398,7 +535,7 @@ pub(crate) mod testutil {
     async fn stop_ends_the_stream() {
         let srv = serve_once(response(200, "OK", &[], "one\nSTOP\nignored\n")).await;
         let resp = reqwest::get(format!("{}/x", srv.base_url)).await.unwrap();
-        let s = delta_stream(check_status(resp).unwrap(), |l| {
+        let s = delta_stream(check_status(resp).await.unwrap(), |l| {
             if l == "STOP" {
                 Ok(WireEvent::Stop)
             } else {

@@ -272,6 +272,24 @@ pub fn failure_text(e: &norte_proto::Error, lang: norte_i18n::Lang) -> String {
         norte_proto::Error::PolicyDenied { rule } if rule == "ai-denied-path" => {
             norte_i18n::t_in(lang, "assistant-denied-path")
         }
+        // The provider's own words: they name what was wrong (a parameter,
+        // a model) far better than any category could.
+        norte_proto::Error::ProviderRejected { status, message } => {
+            let status = status.to_string();
+            if message.trim().is_empty() {
+                norte_i18n::ta_in(
+                    lang,
+                    "assistant-provider-rejected-bare",
+                    &[("status", &status)],
+                )
+            } else {
+                norte_i18n::ta_in(
+                    lang,
+                    "assistant-provider-rejected",
+                    &[("status", &status), ("message", message)],
+                )
+            }
+        }
         _ => norte_i18n::t_in(lang, crate::error::error_key(e)),
     }
 }
@@ -434,6 +452,28 @@ mod tests {
         let path = failure_text(&denied("ai-denied-path"), lang);
         assert!(path.contains("never leave"), "{path}");
         assert_ne!(local, path);
+    }
+
+    /// A provider's refusal shows its status and its own words: "internal
+    /// error" over an `OpenAI` 400 told the reader nothing (2026-12-20).
+    #[test]
+    fn a_provider_refusal_shows_what_the_provider_said() {
+        let e = norte_proto::Error::ProviderRejected {
+            status: 400,
+            message: "Unsupported parameter: 'max_tokens'".into(),
+        };
+        let text = failure_text(&e, norte_i18n::Lang::En);
+        assert!(text.contains("400"), "{text}");
+        assert!(
+            text.contains("Unsupported parameter: 'max_tokens'"),
+            "{text}"
+        );
+        let bare = norte_proto::Error::ProviderRejected {
+            status: 404,
+            message: String::new(),
+        };
+        let text = failure_text(&bare, norte_i18n::Lang::En);
+        assert!(text.contains("404"), "{text}");
     }
 
     #[test]

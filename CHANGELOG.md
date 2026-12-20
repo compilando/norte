@@ -53,6 +53,15 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **The assistant works with OpenAI's current models.** They refuse
+  `max_tokens`, so every question ended in "internal error"; norte now
+  sends `max_completion_tokens` to OpenAI's own API (other compatible
+  servers keep `max_tokens`).
+- **A provider's refusal says why.** When a provider rejects a request
+  (a parameter, a model that does not exist), the assistant shows its
+  status and the provider's own words — keys redacted — instead of
+  "internal error". A provider failing on its side (5xx) reads as
+  unavailable, try again. Protocol 1.1.0 gains `provider_rejected`.
 - **A busy machine no longer fails to open `secrets.age`.** Decrypting
   calibrated its work limit to the CPU's load at that moment, so under a
   heavy build it could refuse the file norte itself wrote ("wrong

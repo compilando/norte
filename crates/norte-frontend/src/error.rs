@@ -62,6 +62,9 @@ pub fn error_key(e: &Error) -> &'static str {
         Error::Busy => "err-busy",
         Error::Cancelled => "err-cancelled",
         Error::PolicyDenied { .. } => "err-policy-denied",
+        // 1.1.0: what the provider said travels too; the assistant paints it
+        // (`assistant::failure_text`), elsewhere the category is enough.
+        Error::ProviderRejected { .. } => "err-provider-rejected",
         Error::EncodingLoss => "err-encoding-loss",
         Error::Unsupported => "err-unsupported",
         Error::InvalidPath => "err-invalid-path",

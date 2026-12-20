@@ -1996,7 +1996,7 @@
       ]
     },
     "Error": {
-      "description": "norte protocol error (spec §17.7).\n\nWire: an object tagged `{\"kind\": \"...\", …fields}`. The variant is the API:\nfrontends match by category and the human-readable detail travels\nseparately (the JSON-RPC error's `message` field), never inside this\ntaxonomy.\n\nN/N-1 tolerance (ADR 0004): an unknown category deserializes to\n[`Error::Unknown`] — the old client degrades to \"generic error\", it does\nnot break. `#[non_exhaustive]` also forces the `_` arm in Rust.\n\n```\nuse norte_proto::Error;\nlet e: Error = serde_json::from_str(r#\"{\"kind\": \"not_found\"}\"#).unwrap();\nassert_eq!(e, Error::NotFound);\nlet future: Error = serde_json::from_str(r#\"{\"kind\": \"quota_del_futuro\"}\"#).unwrap();\nassert_eq!(future, Error::Unknown);\n```",
+      "description": "norte protocol error (spec §17.7).\n\nWire: an object tagged `{\"kind\": \"...\", …fields}`. The variant is the API:\nfrontends match by category and the human-readable detail travels\nseparately (the JSON-RPC error's `message` field), never inside this\ntaxonomy. One exception: [`Error::ProviderRejected`]'s `message`, a\nthird party's text, bounded and for display only.\n\nN/N-1 tolerance (ADR 0004): an unknown category deserializes to\n[`Error::Unknown`] — the old client degrades to \"generic error\", it does\nnot break. `#[non_exhaustive]` also forces the `_` arm in Rust.\n\n```\nuse norte_proto::Error;\nlet e: Error = serde_json::from_str(r#\"{\"kind\": \"not_found\"}\"#).unwrap();\nassert_eq!(e, Error::NotFound);\nlet future: Error = serde_json::from_str(r#\"{\"kind\": \"quota_del_futuro\"}\"#).unwrap();\nassert_eq!(future, Error::Unknown);\n```",
       "oneOf": [
         {
           "description": "The path does not exist.",
@@ -2150,6 +2150,32 @@
           "required": [
             "kind",
             "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An AI provider refused the request with a 4xx the other categories\ndo not cover (1.1.0) — typically a 400 for a parameter the model does\nnot take, or a 404 for a model that does not exist. A 5xx is\n[`Error::ProviderUnavailable`], retryable.\n\nExists because \"internal error\" over a provider's 400 left the reader\nwith nothing to act on, while the provider had said exactly what was\nwrong. A 1.0 client degrades to [`Error::Unknown`].",
+          "properties": {
+            "kind": {
+              "const": "provider_rejected",
+              "type": "string"
+            },
+            "message": {
+              "description": "The provider's own explanation, as it gave it: control characters\nremoved, anything shaped like a key or token redacted, at most\n[`PROVIDER_MESSAGE_MAX`] characters. Empty when it gave none.\nForeign text — a receiver displays it, never interprets it.",
+              "type": "string"
+            },
+            "status": {
+              "description": "The HTTP status.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "status",
+            "message"
           ],
           "type": "object"
         },

@@ -5229,7 +5229,28 @@ pub(crate) fn ai_to_proto_error(e: &norte_ai::AiError) -> Error {
             tracing::warn!("AI provider: response that does not match the format");
             Error::Internal { panic: false }
         }
-        // Http and any future variant (AiError is non_exhaustive): a coarse
+        // A 5xx (500, 503, Anthropic's 529 overloaded) is the provider being
+        // down for now: retryable, like a transport error.
+        A::Http { status, .. } if *status >= 500 => {
+            tracing::warn!(status, "AI provider failed on its side");
+            Error::ProviderUnavailable { retryable: true }
+        }
+        // A 4xx refusal with, usually, its reason: both travel (1.1.0) —
+        // "internal error" over an OpenAI 400 hid which parameter the model
+        // refused. Sanitized again here: `AiError::Http` has public fields,
+        // so norte-ai's own pass is not the only way in.
+        A::Http { status, detail } => {
+            let message = norte_ai::sanitize_provider_text(
+                detail.as_deref().unwrap_or(""),
+                norte_proto::error::PROVIDER_MESSAGE_MAX,
+            );
+            tracing::warn!(status, detail = %message, "AI provider refused");
+            Error::ProviderRejected {
+                status: *status,
+                message,
+            }
+        }
+        // Any future variant (AiError is non_exhaustive): a coarse
         // category, detail to the log.
         _ => {
             tracing::warn!(error = %e, "AI provider: unexpected response or status");
@@ -5898,6 +5919,55 @@ fn plan_dest_trash(reader: &crate::sync::SpoolReader) -> norte_proto::methods::D
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A provider's refusal reaches the wire with its status and its words,
+    /// not as "internal error" (2026-12-20: an `OpenAI` 400 for `max_tokens`).
+    #[test]
+    fn a_provider_refusal_travels_with_its_reason() {
+        let e = norte_ai::AiError::Http {
+            status: 400,
+            detail: Some("Unsupported parameter: 'max_tokens'".into()),
+        };
+        assert_eq!(
+            ai_to_proto_error(&e),
+            Error::ProviderRejected {
+                status: 400,
+                message: "Unsupported parameter: 'max_tokens'".into(),
+            }
+        );
+        // Bounded and re-sanitized here: whoever built the AiError.
+        let long = norte_ai::AiError::Http {
+            status: 400,
+            detail: Some(format!("{} key=sk-leak", "x".repeat(5000))),
+        };
+        let Error::ProviderRejected { message, .. } = ai_to_proto_error(&long) else {
+            panic!("ProviderRejected")
+        };
+        assert_eq!(
+            message.chars().count(),
+            norte_proto::error::PROVIDER_MESSAGE_MAX
+        );
+        let leak = norte_ai::AiError::Http {
+            status: 400,
+            detail: Some("bad key=sk-leak".into()),
+        };
+        assert_eq!(
+            ai_to_proto_error(&leak),
+            Error::ProviderRejected {
+                status: 400,
+                message: "bad [redacted]".into(),
+            }
+        );
+        // A 5xx is the provider being down: retryable, not "refused".
+        let down = norte_ai::AiError::Http {
+            status: 529,
+            detail: Some("Overloaded".into()),
+        };
+        assert_eq!(
+            ai_to_proto_error(&down),
+            Error::ProviderUnavailable { retryable: true }
+        );
+    }
 
     fn hit(wire: &str) -> norte_index::IndexHit {
         norte_index::IndexHit {

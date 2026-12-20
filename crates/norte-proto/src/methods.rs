@@ -1483,7 +1483,10 @@ use crate::{
 /// [`AI_SECRET_SET`], [`AI_SECRET_FORGET`] and [`AI_RELOAD`]. Keys travel
 /// client → daemon only, and the daemon puts them in the keyring; no reply
 /// carries one. And [`FsListParams::sized`]: a listing with every entry's
-/// size and mtime, which is what sorting by date or size needs.
+/// size and mtime, which is what sorting by date or size needs. And
+/// [`Error::ProviderRejected`](crate::Error::ProviderRejected): an AI
+/// provider's refusal with its status and its own words, instead of an
+/// internal error.
 ///
 /// A **1.0 client against a 1.1 daemon** never calls them and loses nothing
 /// it had: `[ai]` is still read at start-up. A **1.1 client against a 1.0

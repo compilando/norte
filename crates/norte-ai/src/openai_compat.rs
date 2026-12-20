@@ -195,7 +195,7 @@ impl OpenAiCompatProvider {
             .send()
             .await
             .map_err(|e| http::transport(&e))?;
-        http::check_status(resp)
+        http::check_status(resp).await
     }
 
     /// `/v1/chat/completions` body: `req.system` is prepended as a message
@@ -220,7 +220,16 @@ impl OpenAiCompatProvider {
             "messages": messages,
         });
         if let Some(n) = req.max_tokens {
-            body["max_tokens"] = json!(n);
+            // OpenAI's own API: its current models (GPT-5 on, the o-series)
+            // refuse `max_tokens` with a 400 and take only
+            // `max_completion_tokens`, which every model there accepts. The
+            // other compatible servers keep the name they all understand.
+            let field = if is_official(&self.base_url) {
+                "max_completion_tokens"
+            } else {
+                "max_tokens"
+            };
+            body[field] = json!(n);
         }
         // The typed-output contract, in THIS API's mechanism: it is not
         // `output_config` like Anthropic's, it is `response_format`, and
@@ -424,7 +433,7 @@ impl AiProvider for OpenAiCompatProvider {
             // without a contract because it says nothing about the
             // contract, and retrying blindly is spending the reader's quota
             // to fail again.
-            Err(AiError::Http { status: 400 }) if req.json_schema.is_some() => {
+            Err(AiError::Http { status: 400, .. }) if req.json_schema.is_some() => {
                 tracing::info!(
                     provider = "openai-compat",
                     "the server rejected typed output; retrying without the contract"
@@ -451,7 +460,7 @@ impl AiProvider for OpenAiCompatProvider {
             .send()
             .await
             .map_err(|e| http::transport(&e))?;
-        let resp = http::check_status(resp)?;
+        let resp = http::check_status(resp).await?;
         let raw = resp.bytes().await.map_err(|e| http::transport(&e))?;
         let parsed: EmbeddingsResponse = serde_json::from_slice(&raw)
             .map_err(|e| AiError::Protocol(format!("invalid /v1/embeddings response: {e}")))?;
@@ -605,7 +614,7 @@ mod tests {
 
         assert!(matches!(
             chat_err(&p, req).await,
-            AiError::Http { status: 500 }
+            AiError::Http { status: 500, .. }
         ));
         assert_eq!(srv.requests().await.len(), 1, "a single round trip");
     }
@@ -825,6 +834,43 @@ mod tests {
             remote.list_models().await.unwrap_err(),
             AiError::Auth
         ));
+    }
+
+    /// A refusal keeps the provider's own explanation (`OpenAI`'s
+    /// `error.message`), with anything shaped like a key redacted.
+    #[tokio::test]
+    async fn a_refusal_keeps_what_the_provider_said() {
+        let body = r#"{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead. (key sk-proj-AbC123xyz)","type":"invalid_request_error"}}"#;
+        let srv = serve_once(response(400, "Bad Request", &[], body)).await;
+        let p = provider(&srv.base_url, Some("k"));
+        let AiError::Http { status, detail } = p.list_models().await.unwrap_err() else {
+            panic!("an http error")
+        };
+        assert_eq!(status, 400);
+        let detail = detail.expect("the provider's words");
+        assert!(detail.contains("max_completion_tokens"), "{detail}");
+        assert!(
+            !detail.contains("AbC123"),
+            "a key never travels on: {detail}"
+        );
+    }
+
+    /// `OpenAI`'s own API takes `max_completion_tokens`: its current models
+    /// refuse `max_tokens` with a 400. Other compatible servers keep the
+    /// name they all understand.
+    #[test]
+    fn the_output_cap_is_named_per_server() {
+        let mut req = ChatRequest::new(vec![ChatMessage::user("x")]);
+        req.max_tokens = Some(64);
+        let official = provider("https://api.openai.com", Some("k"))
+            .build_body(&req)
+            .unwrap();
+        assert_eq!(official["max_completion_tokens"], 64);
+        assert!(official.get("max_tokens").is_none(), "{official}");
+        let other = provider("https://openrouter.ai/api/v1", Some("k"))
+            .build_body(&req)
+            .unwrap();
+        assert_eq!(other["max_tokens"], 64);
     }
 
     /// A server on loopback is local — `local_only` lets it through, as it

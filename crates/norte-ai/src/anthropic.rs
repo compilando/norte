@@ -251,7 +251,7 @@ impl AiProvider for AnthropicProvider {
             .send()
             .await
             .map_err(|e| http::transport(&e))?;
-        let resp = http::check_status(resp)?;
+        let resp = http::check_status(resp).await?;
         // The returned stream owns the body: dropping it aborts the HTTP
         // request (rule 3, drop-based cancellation).
         Ok(http::delta_stream(resp, parse_line))

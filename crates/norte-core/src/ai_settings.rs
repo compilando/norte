@@ -234,7 +234,7 @@ fn test_reason(e: &norte_ai::AiError) -> AiTestReason {
     match e {
         A::Auth => AiTestReason::Auth,
         A::Transport(_) => AiTestReason::Network,
-        A::Http { status: 404 } => AiTestReason::NotFound,
+        A::Http { status: 404, .. } => AiTestReason::NotFound,
         A::Protocol(_) => AiTestReason::Protocol,
         A::RateLimited { .. } => AiTestReason::RateLimited,
         _ => AiTestReason::Other,
@@ -292,14 +292,23 @@ mod tests {
     fn a_404_is_not_found_a_429_rate_limited_and_a_500_other() {
         use norte_ai::AiError as A;
         assert_eq!(
-            test_reason(&A::Http { status: 404 }),
+            test_reason(&A::Http {
+                status: 404,
+                detail: None
+            }),
             AiTestReason::NotFound
         );
         assert_eq!(
             test_reason(&A::RateLimited { retry_after: None }),
             AiTestReason::RateLimited
         );
-        assert_eq!(test_reason(&A::Http { status: 500 }), AiTestReason::Other);
+        assert_eq!(
+            test_reason(&A::Http {
+                status: 500,
+                detail: None
+            }),
+            AiTestReason::Other
+        );
     }
 
     #[test]

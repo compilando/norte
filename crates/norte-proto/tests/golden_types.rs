@@ -383,6 +383,15 @@ fn golden_error() {
                     reason: "already-decided".to_owned(),
                 },
             ),
+            // 1.1.0: an AI provider's refusal, with its status and its
+            // own explanation.
+            (
+                "provider_rejected",
+                Error::ProviderRejected {
+                    status: 400,
+                    message: "Unsupported parameter: 'max_tokens'".to_owned(),
+                },
+            ),
             ("encoding_loss", Error::EncodingLoss),
             ("unsupported", Error::Unsupported),
             ("invalid_path", Error::InvalidPath),
