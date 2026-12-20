@@ -429,6 +429,40 @@ fn the_go_up_row_stays_first_after_re_sorting() {
     assert_eq!(p.entries().len(), 4);
 }
 
+/// Re-sorting keeps the cursor on the ENTRY it was on, with the `..` row
+/// there too. The anchor used to be read after `..` was taken out, so it
+/// named the next entry and a click on a header moved the cursor to it.
+#[test]
+fn re_sorting_keeps_the_cursor_on_its_entry_beside_the_go_up_row() {
+    use crate::sort::{SortColumn, SortDir, SortSpec};
+    let mut p = child_pane(&["a", "b", "c", "d"]);
+    p.set_cursor(2); // `..`, a, [b], c, d
+    let on = p.entries()[p.cursor()].path.clone();
+    p.set_sort(SortSpec {
+        column: SortColumn::Name,
+        dir: SortDir::Desc,
+        dirs_first: true,
+    });
+    assert_eq!(p.entries()[p.cursor()].path, on, "still on b");
+}
+
+/// Hiding dotfiles keeps the cursor on its entry with `..` there, for the
+/// same reason as re-sorting.
+#[test]
+fn hiding_keeps_the_cursor_on_its_entry_beside_the_go_up_row() {
+    let mut p = child_pane(&["a", "b", ".h", "c"]);
+    p.set_show_hidden(true);
+    let b = VPath::parse("mem:///casa/b").unwrap();
+    let at = p
+        .entries()
+        .iter()
+        .position(|e| e.path == b)
+        .expect("b listed");
+    p.set_cursor(at);
+    p.set_show_hidden(false);
+    assert_eq!(p.entries()[p.cursor()].path, b, "still on b");
+}
+
 /// And a paginated fill neither duplicates it nor loses it: it comes out of
 /// the merge and comes back afterwards, because the merge pairs by sort key.
 #[test]
