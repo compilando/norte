@@ -275,7 +275,9 @@ impl Assistant {
         self.skills = skills;
     }
 
-    fn usable_skills(&self) -> impl Iterator<Item = &AiSkillInfo> {
+    /// The skills `/` may name: the broken ones are listed by `ai.skills`
+    /// but never offered.
+    pub fn usable_skills(&self) -> impl Iterator<Item = &AiSkillInfo> {
         self.skills.iter().filter(|s| s.broken.is_none())
     }
 
@@ -561,6 +563,45 @@ pub fn steps_summary(rows: &[StepRow], ms: u64, lang: norte_i18n::Lang) -> Strin
         "assistant-steps"
     };
     norte_i18n::ta_in(lang, id, &[("n", &n), ("secs", &secs)])
+}
+
+/// A count as the panel says it: `212`, or `at least 5000` at the cap.
+fn count_text(n: u64, at_least: bool, lang: norte_i18n::Lang) -> String {
+    if at_least {
+        norte_i18n::ta_in(lang, "assistant-at-least", &[("n", &n.to_string())])
+    } else {
+        n.to_string()
+    }
+}
+
+/// One step as a row: `find /d … 212`. Not masked: a name the model chose
+/// is in it, so each frontend masks it as it paints.
+#[must_use]
+pub fn step_line(row: &StepRow, lang: norte_i18n::Lang) -> String {
+    let mut s = row.tool.clone();
+    if let Some(skill) = &row.skill {
+        s.push(' ');
+        s.push_str(skill);
+    } else if let Some(p) = &row.path {
+        s.push(' ');
+        s.push_str(&crate::path_display(p).0);
+    }
+    if row.refused {
+        s.push_str(" … ");
+        s.push_str(&norte_i18n::t_in(lang, "assistant-step-refused"));
+    } else if let Some(n) = row.count {
+        s.push_str(" … ");
+        s.push_str(&count_text(n, row.at_least, lang));
+    }
+    s
+}
+
+/// What a `find` found, as the action that opens it: `See the 212`.
+#[must_use]
+pub fn see_found(found: &Found, lang: norte_i18n::Lang) -> String {
+    let (_, n, at_least) = found;
+    let n = count_text(*n, *at_least, lang);
+    norte_i18n::ta_in(lang, "assistant-see-found", &[("n", &n)])
 }
 
 /// What the panel shows with AI off: where to turn it on (Settings → AI,

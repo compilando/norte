@@ -50,6 +50,11 @@
     "slot_id": 16,
     "text": "copia los pdf al otro panel"
   },
+  "assistant_unfold": {
+    "action": "assistant_unfold",
+    "slot_id": 16,
+    "turn": 1
+  },
   "breadcrumb_activate": {
     "action": "breadcrumb_activate",
     "depth": 1,

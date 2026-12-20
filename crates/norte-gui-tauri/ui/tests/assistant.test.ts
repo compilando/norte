@@ -215,3 +215,92 @@ describe("copying from the conversation", () => {
     dom.scroller.remove();
   });
 });
+
+// A run's steps (bridge 127, ADR 0199).
+describe("the assistant's steps", () => {
+  const steps = (over: Partial<AssistantTurnView>): AssistantTurnView => ({
+    kind: "steps",
+    text: "2 steps · 0.4 s",
+    note: "",
+    written_for: "",
+    shell: "",
+    rows: ["find ⟨mem⟩/casa … 3", "stat ⟨mem⟩/casa/a"],
+    unfolded: false,
+    found: "",
+    ...over,
+  });
+
+  it("folds a run's steps into one line and unfolds them", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(screen, dom, view({ turns: [reader, steps({})], first: 3 }));
+    const toggle = dom.scroller.querySelector(".assistant-steps") as HTMLButtonElement;
+    expect(toggle.textContent).toContain("2 steps · 0.4 s");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(dom.scroller.querySelectorAll(".assistant-step-row")).toHaveLength(0);
+    toggle.click();
+    expect(sent).toEqual([{ action: "assistant_unfold", slot_id: 7, turn: 4 }]);
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader, steps({ unfolded: true })], first: 3 }),
+    );
+    const rows = [...dom.scroller.querySelectorAll(".assistant-step-row")];
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "find ⟨mem⟩/casa … 3",
+      "stat ⟨mem⟩/casa/a",
+    ]);
+    expect(
+      dom.scroller.querySelector(".assistant-steps")?.getAttribute("aria-expanded"),
+    ).toBe("true");
+  });
+
+  it("offers See the N on found files and sends assistant_apply", () => {
+    const { dom, screen, sent } = rig();
+    const turns = [reader, steps({ found: "See the 3" }), reader];
+    paintAssistant.call(screen, dom, view({ turns, first: 2 }));
+    const found = dom.scroller.querySelector(".assistant-found") as HTMLButtonElement;
+    expect(found.textContent).toContain("See the 3");
+    found.click();
+    expect(sent).toEqual([{ action: "assistant_apply", slot_id: 7, turn: 3 }]);
+    // The newest thing to act on: an empty Enter opens it too.
+    expect(lastActionable(view({ turns }))).toBe(1);
+    expect(lastActionable(view({ turns: [steps({})] }))).toBe(-1);
+  });
+
+  it("lists matching skills under a slash", () => {
+    const { dom, screen } = rig();
+    const skills = [
+      { name: "count", description: "Counts files." },
+      { name: "copy-list", description: "Copies a list." },
+      { name: "find", description: "Finds files." },
+    ];
+    paintAssistant.call(screen, dom, view({ skills }));
+    const field = dom.scroller.querySelector(".assistant-input") as HTMLInputElement;
+    const picker = (): string[] =>
+      [...dom.scroller.querySelectorAll(".assistant-skill-name")].map(
+        (e) => e.textContent ?? "",
+      );
+    field.value = "/co";
+    field.dispatchEvent(new Event("input"));
+    expect(picker()).toEqual(["/count", "/copy-list"]);
+    key(field, "Tab");
+    expect(field.value, "two match: Tab completes nothing").toBe("/co");
+    field.value = "/cou";
+    field.dispatchEvent(new Event("input"));
+    key(field, "Tab");
+    expect(field.value).toBe("/count ");
+    expect(picker(), "a space ends the name").toEqual([]);
+  });
+
+  it("paints live steps while the run works", () => {
+    const { dom, screen } = rig();
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader], pending: true, live: ["find ⟨mem⟩/casa … 3"] }),
+    );
+    const live = [...dom.scroller.querySelectorAll(".assistant-live-row")];
+    expect(live.map((r) => r.textContent)).toEqual(["find ⟨mem⟩/casa … 3"]);
+    expect(dom.scroller.querySelector(".assistant-thinking")).not.toBeNull();
+  });
+});

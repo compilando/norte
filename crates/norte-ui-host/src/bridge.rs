@@ -657,7 +657,12 @@ use serde::{Deserialize, Serialize};
 ///   system command the reader opens in a new terminal tab.
 /// - **126**: the action `assistant_copy { slot_id, turn }` — a command's
 ///   line to the clipboard through the host's native effect.
-pub const BRIDGE_VERSION: u32 = 126;
+/// - **127**: a run's steps (ADR 0199): an assistant turn of kind `steps`
+///   with `rows`, `unfolded` and `found`; `AssistantSlotView.live` and
+///   `.skills` (`AssistantSkillView`); the action
+///   `assistant_unfold { slot_id, turn }`. `assistant_apply` on a `steps`
+///   turn opens what its `find` found as a results tab.
+pub const BRIDGE_VERSION: u32 = 127;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

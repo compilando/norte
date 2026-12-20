@@ -8,19 +8,102 @@
 use super::*;
 
 use norte_frontend::assistant::{Actionable, Turn};
+use norte_proto::methods::{AiRunEvent, AiRunParams};
 
 /// The panel's kind id.
 pub(super) const KIND: &str = "assistant";
 
+/// How long a run may take, the daemon's own bound for a turn: a provider
+/// that stalls without closing must not leave the panel waiting.
+const RUN_MAX: std::time::Duration = std::time::Duration::from_mins(5);
+
+/// `bg` to the host's loop; `false` once the host is gone.
+async fn tell(mailbox: &mpsc::Sender<Message>, bg: Background) -> bool {
+    mailbox
+        .send(Message::Background(Box::new(bg)))
+        .await
+        .is_ok()
+}
+
+/// Starts the run and forwards its events until its turn. The start is
+/// awaited whole even if `stop` fires: a run the daemon already began must
+/// be cancelled, not forgotten. `stop` fires when its sender is dropped.
+async fn drive_run(
+    backend: Arc<dyn HostBackend>,
+    params: AiRunParams,
+    generation: u64,
+    mailbox: mpsc::Sender<Message>,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+) {
+    let (task, mut rx) = match backend.ai_run(params).await {
+        Ok(started) => started,
+        Err(e) => {
+            tell(&mailbox, Background::AssistantEnded(generation, e)).await;
+            return;
+        }
+    };
+    let deadline = tokio::time::sleep(RUN_MAX);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut stop => {
+                (task.cancel)();
+                return;
+            }
+            () = &mut deadline => {
+                (task.cancel)();
+                let why = Error::ProviderUnavailable { retryable: true };
+                tell(&mailbox, Background::AssistantEnded(generation, why)).await;
+                return;
+            }
+            batch = rx.recv() => {
+                let Some(batch) = batch else { break };
+                let turned = batch
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, AiRunEvent::Turn { .. }));
+                if !tell(&mailbox, Background::AssistantEvents(generation, batch.events)).await {
+                    (task.cancel)();
+                    return;
+                }
+                if turned {
+                    return;
+                }
+            }
+        }
+    }
+    // The feed closed before a turn: the run ended without one, or its feed
+    // overflowed. Stopped either way; its end says why.
+    (task.cancel)();
+    let mut progress = task.progress;
+    let why = match progress.wait_for(|p| p.state.is_terminal()).await {
+        Ok(p) => match &p.state {
+            norte_proto::TaskState::Failed { error } => error.clone(),
+            _ => Error::Internal { panic: false },
+        },
+        Err(_) => Error::Internal { panic: false },
+    };
+    tell(&mailbox, Background::AssistantEnded(generation, why)).await;
+}
+
+/// A model-chosen string as the renderer may show it.
+fn shown(s: &str) -> String {
+    clamp_display(norte_encoding::mask_terminal_hazards(s))
+}
+
 impl State {
     /// The panel's projection.
     pub(super) fn assistant_view(&self, id: u32) -> crate::dto::AssistantSlotView {
+        use norte_frontend::assistant::{see_found, step_line};
         let here = self.slot().pane.dir().clone();
+        let first = self.assistant.first();
         let turns = self
             .assistant
             .turns()
             .iter()
-            .map(|t| {
+            .enumerate()
+            .map(|(i, t)| {
                 let (kind, text, note, written_for) = match t {
                     Turn::Reader(s) => ("reader", s.clone(), String::new(), String::new()),
                     Turn::Order {
@@ -59,13 +142,42 @@ impl State {
                     Turn::Command { shell, .. } => norte_encoding::mask_terminal_hazards(shell),
                     _ => String::new(),
                 };
+                let (rows, unfolded, found) = match t {
+                    Turn::Steps { rows, find, .. } => (
+                        rows.iter()
+                            .map(|r| shown(&step_line(r, self.lang)))
+                            .collect(),
+                        self.assistant.unfolded(first + i),
+                        find.as_ref()
+                            .map(|f| shown(&see_found(f, self.lang)))
+                            .unwrap_or_default(),
+                    ),
+                    _ => (Vec::new(), false, String::new()),
+                };
                 crate::dto::AssistantTurnView {
                     kind: kind.to_owned(),
                     text: clamp_display(text),
-                    note: clamp_display(norte_encoding::mask_terminal_hazards(&note)),
+                    note: shown(&note),
                     written_for: clamp_display(written_for),
                     shell: clamp_display(shell),
+                    rows,
+                    unfolded,
+                    found,
                 }
+            })
+            .collect();
+        let live = self
+            .assistant
+            .live_steps()
+            .iter()
+            .map(|r| shown(&step_line(r, self.lang)))
+            .collect();
+        let skills = self
+            .assistant
+            .usable_skills()
+            .map(|s| crate::dto::AssistantSkillView {
+                name: shown(&s.name),
+                description: shown(&s.description),
             })
             .collect();
         crate::dto::AssistantSlotView {
@@ -73,7 +185,9 @@ impl State {
             turns,
             pending: self.assistant.pending(),
             empty: norte_i18n::t_in(self.lang, "assistant-empty"),
-            first: u32::try_from(self.assistant.first()).unwrap_or(u32::MAX),
+            first: u32::try_from(first).unwrap_or(u32::MAX),
+            live,
+            skills,
         }
     }
 
@@ -107,42 +221,68 @@ impl State {
                 self.repaint_assistant()
             };
         };
-        // Until the window drives `ai.run` (Task 7): the same conversation as
-        // one `ai.chat` turn.
-        let params = norte_proto::methods::AiChatParams {
-            messages: run.messages,
-            here: run.here,
-            other: run.other,
-        };
         let generation = self.assistant.generation();
-        let backend = Arc::clone(backend);
-        let mailbox = mailbox.clone();
-        let task = tokio::spawn(async move {
-            let res = backend.ai_chat(params).await;
-            let _ = mailbox
-                .send(Message::Background(Box::new(Background::AssistantTurn(
-                    generation, res,
-                ))))
-                .await;
-        });
-        self.assistant_task = Some(task.abort_handle());
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        tokio::spawn(drive_run(
+            Arc::clone(backend),
+            run,
+            generation,
+            mailbox.clone(),
+            stopped,
+        ));
+        // A run still in flight is dropped here, which stops it.
+        self.assistant_stop = Some(stop);
         self.repaint_assistant()
     }
 
-    /// The turn arrived (or why not). The conversation outlives the panel,
-    /// so a turn that lands with it closed is kept for when it reopens; one
-    /// for a cancelled request is dropped.
-    pub(super) fn assistant_landed(
+    /// A batch of the run: its steps, and at last its turn. The
+    /// conversation outlives the panel, so a turn that lands with it closed
+    /// is kept for when it reopens; one for a cancelled request is dropped.
+    pub(super) fn assistant_events(
         &mut self,
         generation: u64,
-        res: Result<norte_proto::methods::AiChatTurn, Error>,
+        events: &[AiRunEvent],
     ) -> Vec<BridgeEnvelope<UiUpdate>> {
-        let lang = self.lang;
-        self.assistant.land_for(
-            generation,
-            res.map_err(|e| norte_frontend::assistant::failure_text(&e, lang)),
-        );
+        self.assistant.on_events(generation, events);
         self.repaint_assistant()
+    }
+
+    /// The run ended without a turn: why, as the panel says it.
+    pub(super) fn assistant_ended(
+        &mut self,
+        generation: u64,
+        why: &Error,
+    ) -> Vec<BridgeEnvelope<UiUpdate>> {
+        let why = norte_frontend::assistant::failure_text(why, self.lang);
+        self.assistant.land_for(generation, Err(why));
+        self.repaint_assistant()
+    }
+
+    /// What a `find` found, as a results tab next to the active listing,
+    /// running the same query.
+    fn open_found(
+        &mut self,
+        q: &norte_proto::methods::AiFindQuery,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        use norte_frontend::results::{MAX_HITS, ResultSet, SavedSearch};
+        let set = ResultSet::new(SavedSearch::from_find(q), MAX_HITS);
+        let (slot, mut out) = self.open_results_slot(set, Vec::new(), backend, mailbox);
+        self.launch_results(slot, backend, mailbox);
+        out.extend(self.repaint_results(slot));
+        (self.applied(), out)
+    }
+
+    /// The skills, asked for each time the panel is shown: a recipe written
+    /// meanwhile is offered. A daemon that cannot list them offers none.
+    fn fetch_skills(backend: &Arc<dyn HostBackend>, mailbox: &mpsc::Sender<Message>) {
+        let (backend, mailbox) = (Arc::clone(backend), mailbox.clone());
+        tokio::spawn(async move {
+            if let Ok(skills) = backend.ai_skills().await {
+                tell(&mailbox, Background::AssistantSkills(skills)).await;
+            }
+        });
     }
 
     /// The panel's actions. Each names its slot: one that is not the panel's
@@ -157,6 +297,7 @@ impl State {
             UiAction::AssistantSubmit { slot_id, .. }
             | UiAction::AssistantApply { slot_id, .. }
             | UiAction::AssistantCopy { slot_id, .. }
+            | UiAction::AssistantUnfold { slot_id, .. }
             | UiAction::AssistantCancel { slot_id } => *slot_id,
             _ => return (Self::stale(StaleAction::Modal), Vec::new()),
         };
@@ -179,6 +320,10 @@ impl State {
                     // typed, never run (ADR 0153).
                     let line = line.to_owned();
                     return self.start_pasted(&line, backend, mailbox);
+                }
+                if let Some(Actionable::Found(q)) = target {
+                    let q = q.clone();
+                    return self.open_found(&q, backend, mailbox);
                 }
                 let numbered = match target {
                     Some(Actionable::Order(t)) => Some(t),
@@ -209,12 +354,17 @@ impl State {
                 (self.applied(), self.say("assistant-command-copied"))
             }
             UiAction::AssistantCancel { .. } => {
-                // The request itself stops too: a remote model would bill
-                // for an answer nobody reads.
-                if let Some(task) = self.assistant_task.take() {
-                    task.abort();
-                }
+                // The run itself stops too: a remote model would bill for
+                // an answer nobody reads.
+                self.assistant_stop = None;
                 self.assistant.cancel(self.lang);
+                (self.applied(), self.repaint_assistant())
+            }
+            UiAction::AssistantUnfold { turn, .. } => {
+                let toggled = usize::try_from(*turn).is_ok_and(|n| self.assistant.toggle_unfold(n));
+                if !toggled {
+                    return (Self::stale(StaleAction::Generation), Vec::new());
+                }
                 (self.applied(), self.repaint_assistant())
             }
             _ => (Self::stale(StaleAction::Modal), Vec::new()),
@@ -255,6 +405,7 @@ impl State {
             Some(_) => (self.applied(), Vec::new()),
         };
         if let Some(id) = self.slot_of_kind(KIND) {
+            Self::fetch_skills(backend, mailbox);
             self.roles.set(RoleId::Active, id);
             self.reconciles_roles();
             out.push(self.parche(vec![ViewChange::Layout(self.layout())]));

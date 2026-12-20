@@ -157,34 +157,10 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
     frame.render_widget(Paragraph::new(line), at);
 }
 
-/// A count as the panel says it: `212`, or `at least 5000` at the cap.
-fn count_text(n: u64, at_least: bool) -> String {
-    if at_least {
-        norte_i18n::ta("assistant-at-least", &[("n", &n.to_string())])
-    } else {
-        n.to_string()
-    }
-}
-
-/// One step as a row: `find /d … 212`. The path is masked: a name the
-/// model chose reaches the terminal here.
+/// One step as a row; masked where it is painted (`wrapped`), since a name
+/// the model chose is in it.
 fn step_text(row: &StepRow) -> String {
-    let mut s = row.tool.clone();
-    if let Some(skill) = &row.skill {
-        s.push(' ');
-        s.push_str(skill);
-    } else if let Some(p) = &row.path {
-        s.push(' ');
-        s.push_str(&norte_frontend::path_display(p).0);
-    }
-    if row.refused {
-        s.push_str(" … ");
-        s.push_str(&t("assistant-step-refused"));
-    } else if let Some(n) = row.count {
-        s.push_str(" … ");
-        s.push_str(&count_text(n, row.at_least));
-    }
-    s
+    norte_frontend::assistant::step_line(row, norte_i18n::active())
 }
 
 /// A `Steps` turn: one line folded, a row per step unfolded, and what a
@@ -204,9 +180,8 @@ fn steps_turn(
             push("  · ", &step_text(row), Role::Info);
         }
     }
-    if let Some((_, n, at_least)) = found {
-        let n = count_text(*n, *at_least);
-        let see = norte_i18n::ta("assistant-see-found", &[("n", &n)]);
+    if let Some(found) = found {
+        let see = norte_frontend::assistant::see_found(found, norte_i18n::active());
         let see = if selected {
             format!("[Enter] {see}")
         } else {

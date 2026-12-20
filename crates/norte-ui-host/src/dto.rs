@@ -512,12 +512,30 @@ pub struct AssistantSlotView {
     /// `first + index`, which stays its name when older turns are dropped.
     #[serde(default)]
     pub first: u32,
+    /// The run in flight's steps so far, one masked row each (bridge 127,
+    /// ADR 0199): `find /casa … 3`.
+    #[serde(default)]
+    pub live: Vec<String>,
+    /// The usable skills, in catalogue order, for the `/` picker the
+    /// renderer filters as the reader types (bridge 127).
+    #[serde(default)]
+    pub skills: Vec<AssistantSkillView>,
+}
+
+/// A skill the `/` picker offers (bridge 127).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantSkillView {
+    /// What follows the `/`.
+    pub name: String,
+    /// One line on what it does, masked.
+    pub description: String,
 }
 
 /// One turn of the assistant panel, already sanitized and translated.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssistantTurnView {
-    /// `reader`, `order`, `answer`, `command` (bridge 125) or `failed`.
+    /// `reader`, `order`, `answer`, `command` (bridge 125), `failed` or
+    /// `steps` (bridge 127: `text` is the folded line).
     pub kind: String,
     /// The text: what was typed, the order's or the command's line, the
     /// answer, or why not.
@@ -533,6 +551,18 @@ pub struct AssistantTurnView {
     /// empty otherwise (bridge 125).
     #[serde(default)]
     pub shell: String,
+    /// For `steps`, one masked row per step; shown when `unfolded`
+    /// (bridge 127).
+    #[serde(default)]
+    pub rows: Vec<String>,
+    /// For `steps`, whether the reader unfolded it (`assistant_unfold`).
+    #[serde(default)]
+    pub unfolded: bool,
+    /// For `steps` whose `find` counted something, the action that opens
+    /// it as a results tab (`See the 3`, through `assistant_apply`); empty
+    /// otherwise.
+    #[serde(default)]
+    pub found: String,
 }
 
 /// An order typed in the box (bridge 115, ADR 0185).
