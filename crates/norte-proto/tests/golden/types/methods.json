@@ -19,6 +19,140 @@
       "text": "lo que más ocupa es video/ (3,2 GiB)"
     }
   },
+  "ai_find_query_dir": {
+    "root": "file:///casa/docs",
+    "name": "*.pdf",
+    "min_bytes": 1024,
+    "max_bytes": null,
+    "days": 30,
+    "recursive": true,
+    "kind": "dir"
+  },
+  "ai_find_query_file": {
+    "root": "file:///casa/docs",
+    "name": "*.pdf",
+    "min_bytes": 1024,
+    "max_bytes": null,
+    "days": 30,
+    "recursive": true,
+    "kind": "file"
+  },
+  "ai_run_event_later": {
+    "kind": "question",
+    "text": "¿cuál?"
+  },
+  "ai_run_event_skill": {
+    "kind": "skill",
+    "name": "count"
+  },
+  "ai_run_event_step": {
+    "kind": "step",
+    "step": 1,
+    "tool": "find",
+    "path": "file:///casa/docs"
+  },
+  "ai_run_event_step_done": {
+    "kind": "step_done",
+    "step": 2,
+    "count": null,
+    "at_least": false,
+    "unreadable": null,
+    "refused": true,
+    "ms": 3
+  },
+  "ai_run_event_step_done_find": {
+    "kind": "step_done",
+    "step": 1,
+    "count": 5000,
+    "at_least": true,
+    "unreadable": 2,
+    "refused": false,
+    "ms": 840,
+    "find": {
+      "root": "file:///casa/docs",
+      "name": "*.pdf",
+      "min_bytes": 1024,
+      "max_bytes": null,
+      "days": 30,
+      "recursive": true,
+      "kind": "any"
+    }
+  },
+  "ai_run_event_turn": {
+    "kind": "turn",
+    "turn": {
+      "kind": "answer",
+      "text": "al menos 5000 pdf"
+    }
+  },
+  "ai_run_events": {
+    "task_id": 41,
+    "events": [
+      {
+        "kind": "step",
+        "step": 1,
+        "tool": "find",
+        "path": "file:///casa/docs"
+      },
+      {
+        "kind": "turn",
+        "turn": {
+          "kind": "answer",
+          "text": "al menos 5000 pdf"
+        }
+      }
+    ]
+  },
+  "ai_run_params": {
+    "messages": [
+      {
+        "role": "user",
+        "text": "cuántos pdf hay aquí y debajo"
+      }
+    ],
+    "here": "file:///casa/docs",
+    "other": null
+  },
+  "ai_run_params_skill": {
+    "messages": [
+      {
+        "role": "user",
+        "text": "cuántos pdf hay aquí y debajo"
+      }
+    ],
+    "here": "file:///casa/docs",
+    "other": null,
+    "skill": "count"
+  },
+  "ai_skills_result": {
+    "skills": [
+      {
+        "name": "find",
+        "title": "FIND",
+        "description": "d",
+        "family": "basic",
+        "content": "none",
+        "source": "builtin"
+      },
+      {
+        "name": "count",
+        "title": "COUNT",
+        "description": "d",
+        "family": "basic",
+        "content": "none",
+        "source": "overrides"
+      },
+      {
+        "name": "nominas",
+        "title": "NOMINAS",
+        "description": "d",
+        "family": "basic",
+        "content": "send",
+        "source": "user",
+        "broken": "unknown tool: read"
+      }
+    ]
+  },
   "ai_chat_result_later_kind": {
     "turn": {
       "kind": "question",

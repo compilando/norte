@@ -2409,6 +2409,7 @@ gui-task-kind-split = split
 gui-task-kind-combine = combine
 gui-task-kind-sync-plan = plan
 gui-task-kind-sync = sync
+gui-task-kind-ai-run = assistant
 # It was launched by ANOTHER client of the same session. It is painted the
 # same and cancelled the same — it is the same session — but the board says
 # so: an operation you did not ask for, and indistinguishable from your own,

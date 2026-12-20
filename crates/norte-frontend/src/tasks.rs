@@ -64,6 +64,7 @@ pub fn class(kind: norte_proto::TaskKind) -> &'static str {
         K::Sync => "sync",
         K::Checksum => "checksum",
         K::SetMode => "set-mode",
+        K::AiRun => "ai-run",
         K::Unknown | _ => "unknown",
     }
 }
@@ -315,6 +316,8 @@ pub fn counts_as_work(kind: norte_proto::TaskKind) -> bool {
             | norte_proto::TaskKind::Index
             | norte_proto::TaskKind::Embed
             | norte_proto::TaskKind::SyncPlan
+            // An assistant run paints its steps in its own panel.
+            | norte_proto::TaskKind::AiRun
     )
 }
 
@@ -351,6 +354,7 @@ mod tests {
             K::Combine,
             K::SyncPlan,
             K::Sync,
+            K::AiRun,
         ] {
             assert_ne!(class(kind), "unknown", "{kind:?} has no class of its own");
             for lang in [Lang::En, Lang::Es] {
@@ -379,6 +383,7 @@ mod tests {
             K::Mkdir,
             K::Index,
             K::RenameBatch,
+            K::AiRun,
             K::Unknown,
         ] {
             let (en, es) = (kind_label(Lang::En, kind), kind_label(Lang::Es, kind));
@@ -431,6 +436,7 @@ mod tests {
             K::Combine,
             K::SyncPlan,
             K::Sync,
+            K::AiRun,
         ] {
             let expected = match kind {
                 // WORK: moves bytes or changes the disk, and stops from the
@@ -458,7 +464,9 @@ mod tests {
                 | K::Checksum
                 | K::Index
                 | K::Embed
-                | K::SyncPlan => false,
+                | K::SyncPlan
+                // The assistant's panel shows the run's steps itself.
+                | K::AiRun => false,
                 // No wildcard ON PURPOSE: see this test's rustdoc.
                 other => panic!(
                     "new class on the wire ({other:?}): decide here whether it opens \

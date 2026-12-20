@@ -223,6 +223,12 @@ pub enum TaskKind {
     /// (rule 4). Unlike [`TaskKind::SyncPlan`] its progress does have bytes to
     /// count. An N-1 client (0.39.x) degrades it to [`TaskKind::Unknown`].
     Sync,
+    /// An assistant run (`ai.run`, 1.1.0, ADR 0199): the model and its
+    /// read-only tools. Pure read in 1.1.0 (rule 4 does not apply).
+    /// `entries_done` counts its STEPS (tool calls); there is no total, the
+    /// model decides when it is done. A 1.0 client degrades it to
+    /// [`TaskKind::Unknown`].
+    AiRun,
     /// Unknown class: an N+1 daemon (0.11+) sent a kind THIS proto does not
     /// know → accepted as generic instead of failing the parse
     /// (forward-compat since 0.10, like [`TaskState::Unknown`]). Does not

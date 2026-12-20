@@ -705,6 +705,23 @@ fn golden_task_progress() {
                 },
             ),
             (
+                // 1.1.0: TaskKind::AiRun. Its progress counts STEPS (tool
+                // calls) done; no total, since the model decides when to stop.
+                "running_ai_run",
+                TaskProgress {
+                    task_id: TaskId::new(41),
+                    kind: TaskKind::AiRun,
+                    state: TaskState::Running,
+                    bytes_done: 0,
+                    bytes_total: None,
+                    entries_done: 2,
+                    entries_total: None,
+                    current: None,
+                    unreadable: None,
+                    unvisited: None,
+                },
+            ),
+            (
                 // 0.50.0 (#132): TaskKind::Split. Both totals are known
                 // from the start —the file's size and the whole split—, so
                 // it is one of the few honest bars end to end. `current` is
@@ -1104,6 +1121,7 @@ fn golden_methods() {
     check_methods_journal(&fixtures);
     check_methods_organize(&fixtures);
     check_methods_ai_chat(&fixtures);
+    check_methods_ai_run(&fixtures);
     check_methods_ai_settings(&fixtures);
     // 98 → 101 in 0.32.0: + ai_rename_plan_params/result/result_empty (M4-IA,
     // ADR 0031). 101 → 106 in 0.33.0: + index_embed_params,
@@ -1273,10 +1291,11 @@ fn golden_methods() {
     // result once per turn kind, and one of a kind a later daemon may add.
     // 236 → 249 in 1.1.0: Settings → AI. Every key origin and every test
     // reason appears, plus the shapes a later daemon may send. 249 → 250:
-    // `fs.list { sized }`. 250 → 251: `AiChatTurn::Command`.
+    // `fs.list { sized }`. 250 → 251: `AiChatTurn::Command`. 251 → 263:
+    // `ai.run`, its events and `ai.skills`.
     assert_eq!(
         fixtures.len(),
-        251,
+        263,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -1380,6 +1399,124 @@ fn check_methods_ai_chat(fixtures: &BTreeMap<String, Value>) {
             turn: AiChatTurn::Answer {
                 text: "lo que más ocupa es video/ (3,2 GiB)".to_owned(),
             },
+        },
+    );
+}
+
+/// The assistant's runs (1.1.0): one fixture per event kind and per find
+/// kind, and every skill content and source in one listing.
+fn check_methods_ai_run(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::{
+        AiChatMessage, AiChatRole, AiChatTurn, AiFindKind, AiFindQuery, AiRunEvent, AiRunEvents,
+        AiRunParams, AiSkillContent, AiSkillInfo, AiSkillSource, AiSkillsResult,
+    };
+    let messages = vec![AiChatMessage {
+        role: AiChatRole::User,
+        text: "cuántos pdf hay aquí y debajo".to_owned(),
+    }];
+    let params = |skill: Option<&str>| AiRunParams {
+        messages: messages.clone(),
+        here: vpath("file:///casa/docs"),
+        other: None,
+        skill: skill.map(str::to_owned),
+    };
+    check_one(fixtures, "ai_run_params", &params(None));
+    check_one(fixtures, "ai_run_params_skill", &params(Some("count")));
+    let query = |kind: AiFindKind| AiFindQuery {
+        root: vpath("file:///casa/docs"),
+        name: "*.pdf".to_owned(),
+        min_bytes: Some(1024),
+        max_bytes: None,
+        days: Some(30),
+        recursive: true,
+        kind,
+    };
+    check_one(fixtures, "ai_find_query_file", &query(AiFindKind::File));
+    check_one(fixtures, "ai_find_query_dir", &query(AiFindKind::Dir));
+    let step = AiRunEvent::Step {
+        step: 1,
+        tool: "find".to_owned(),
+        path: Some(vpath("file:///casa/docs")),
+    };
+    check_one(fixtures, "ai_run_event_step", &step);
+    check_one(
+        fixtures,
+        "ai_run_event_step_done",
+        &AiRunEvent::StepDone {
+            step: 2,
+            count: None,
+            at_least: false,
+            unreadable: None,
+            refused: true,
+            ms: 3,
+            find: None,
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_run_event_step_done_find",
+        &AiRunEvent::StepDone {
+            step: 1,
+            count: Some(5000),
+            at_least: true,
+            unreadable: Some(2),
+            refused: false,
+            ms: 840,
+            find: Some(query(AiFindKind::Any)),
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_run_event_skill",
+        &AiRunEvent::Skill {
+            name: "count".to_owned(),
+        },
+    );
+    let turn = AiRunEvent::Turn {
+        turn: AiChatTurn::Answer {
+            text: "al menos 5000 pdf".to_owned(),
+        },
+    };
+    check_one(fixtures, "ai_run_event_turn", &turn);
+    check_one(
+        fixtures,
+        "ai_run_events",
+        &AiRunEvents {
+            task_id: norte_proto::TaskId::new(41),
+            events: vec![step, turn],
+        },
+    );
+    let later: AiRunEvent =
+        serde_json::from_value(fixtures["ai_run_event_later"].clone()).expect("reads");
+    assert_eq!(later, AiRunEvent::Unknown);
+    let skill = |name: &str, content, source, broken: Option<&str>| AiSkillInfo {
+        name: name.to_owned(),
+        title: name.to_uppercase(),
+        description: "d".to_owned(),
+        family: "basic".to_owned(),
+        content,
+        source,
+        broken: broken.map(str::to_owned),
+    };
+    check_one(
+        fixtures,
+        "ai_skills_result",
+        &AiSkillsResult {
+            skills: vec![
+                skill("find", AiSkillContent::None, AiSkillSource::Builtin, None),
+                skill(
+                    "count",
+                    AiSkillContent::None,
+                    AiSkillSource::Overrides,
+                    None,
+                ),
+                skill(
+                    "nominas",
+                    AiSkillContent::Send,
+                    AiSkillSource::User,
+                    Some("unknown tool: read"),
+                ),
+            ],
         },
     );
 }

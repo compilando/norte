@@ -165,6 +165,89 @@
         }
       ]
     },
+    "AiFindKind": {
+      "description": "Which entries an [`AiFindQuery`] counts.\n\n```\nuse norte_proto::methods::AiFindKind;\nassert_eq!(serde_json::to_string(&AiFindKind::Dir).unwrap(), \"\\\"dir\\\"\");\n```",
+      "oneOf": [
+        {
+          "const": "any",
+          "description": "Files and folders.",
+          "type": "string"
+        },
+        {
+          "const": "file",
+          "description": "Files only.",
+          "type": "string"
+        },
+        {
+          "const": "dir",
+          "description": "Folders only.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A kind from a newer daemon; a client treats it as [`Self::Any`].",
+          "type": "string"
+        }
+      ]
+    },
+    "AiFindQuery": {
+      "description": "What a `find` step searched (1.1.0): enough to run the same search\nagain as an `fs.search` results tab.\n\n```\nuse norte_proto::methods::{AiFindKind, AiFindQuery};\nlet q = AiFindQuery {\n    root: norte_proto::VPath::parse(\"file:///d\").unwrap(),\n    name: \"*.pdf\".into(), min_bytes: None, max_bytes: None,\n    days: None, recursive: true, kind: AiFindKind::File,\n};\nassert!(serde_json::to_string(&q).unwrap().contains(\"\\\"kind\\\":\\\"file\\\"\"));\n```",
+      "properties": {
+        "days": {
+          "default": null,
+          "description": "Modified in the last N days.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/AiFindKind",
+          "description": "Which entries count."
+        },
+        "max_bytes": {
+          "default": null,
+          "description": "At most this many bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min_bytes": {
+          "default": null,
+          "description": "At least this many bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "default": "",
+          "description": "A name glob; empty = any name.",
+          "type": "string"
+        },
+        "recursive": {
+          "description": "Into subfolders.",
+          "type": "boolean"
+        },
+        "root": {
+          "$ref": "#/$defs/VPath",
+          "description": "Where it searched."
+        }
+      },
+      "required": [
+        "root",
+        "recursive",
+        "kind"
+      ],
+      "type": "object"
+    },
     "AiKeyOrigin": {
       "description": "Where a provider's key lives — the resolver's order, first match wins.\n\n```\nuse norte_proto::methods::AiKeyOrigin;\nlet o: AiKeyOrigin = serde_json::from_str(\"\\\"vault\\\"\").unwrap();\nassert_eq!(o, AiKeyOrigin::Unknown);\n```",
       "oneOf": [
@@ -540,6 +623,226 @@
       ],
       "type": "object"
     },
+    "AiRunEvent": {
+      "description": "One thing that happened in an [`AI_RUN`] (1.1.0).\n\nThe last event of a run that completes is [`AiRunEvent::Turn`]; then the\nowner gets the task's terminal snapshot. A run that fails or is cancelled\nends with that snapshot alone.\n\n```\nuse norte_proto::methods::AiRunEvent;\nlet e: AiRunEvent = serde_json::from_str(r#\"{\"kind\":\"skill\",\"name\":\"count\"}\"#).unwrap();\nassert_eq!(e, AiRunEvent::Skill { name: \"count\".into() });\n```",
+      "oneOf": [
+        {
+          "description": "A tool call started.",
+          "properties": {
+            "kind": {
+              "const": "step",
+              "type": "string"
+            },
+            "path": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VPath"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "What it looks at, when it is a path."
+            },
+            "step": {
+              "description": "1-based, in the run.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tool": {
+              "description": "The tool: `list`, `stat`, `sizes`, `log`, `find`, `skill`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "step",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The tool call `step` ended.",
+          "properties": {
+            "at_least": {
+              "default": false,
+              "description": "`count` is a lower bound: the walk stopped at its cap.",
+              "type": "boolean"
+            },
+            "count": {
+              "default": null,
+              "description": "How many things it found or listed; `None` when it counts none.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "find": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AiFindQuery"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a `find`, its query: what \"See the N\" opens as a results tab."
+            },
+            "kind": {
+              "const": "step_done",
+              "type": "string"
+            },
+            "ms": {
+              "description": "How long it took.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "refused": {
+              "default": false,
+              "description": "The call was refused (outside the panes, a tool the skill does\nnot allow); the model was told why.",
+              "type": "boolean"
+            },
+            "step": {
+              "description": "The step it ends.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unreadable": {
+              "default": null,
+              "description": "What the walk could not read; `None` = not counted (as\n[`crate::TaskProgress::unreadable`]).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "step",
+            "ms"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model chose a skill from the catalogue mid-run.",
+          "properties": {
+            "kind": {
+              "const": "skill",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its `name`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The answer; the run's last event.",
+          "properties": {
+            "kind": {
+              "const": "turn",
+              "type": "string"
+            },
+            "turn": {
+              "$ref": "#/$defs/AiChatTurn",
+              "description": "As [`AiChatResult::turn`]."
+            }
+          },
+          "required": [
+            "kind",
+            "turn"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A kind from a newer daemon: skipped, never emitted.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AiRunEvents": {
+      "description": "Payload of [`AI_EVENTS`]: a batch of one run's events, in order.\n\n```\nuse norte_proto::methods::{AiRunEvent, AiRunEvents};\nlet e = AiRunEvents { task_id: norte_proto::TaskId::new(3), events: vec![AiRunEvent::Unknown] };\nassert_eq!(e.events.len(), 1);\n```",
+      "properties": {
+        "events": {
+          "description": "Oldest first.",
+          "items": {
+            "$ref": "#/$defs/AiRunEvent"
+          },
+          "type": "array"
+        },
+        "task_id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The run's task."
+        }
+      },
+      "required": [
+        "task_id",
+        "events"
+      ],
+      "type": "object"
+    },
+    "AiRunParams": {
+      "description": "Params of [`AI_RUN`] (1.1.0): an [`AI_CHAT`] conversation, run as a task\nthat may follow a skill.\n\n```\nuse norte_proto::methods::{AiChatMessage, AiChatRole, AiRunParams};\nlet p = AiRunParams {\n    messages: vec![AiChatMessage { role: AiChatRole::User, text: \"cuántos pdf\".into() }],\n    here: norte_proto::VPath::parse(\"file:///home\").unwrap(),\n    other: None,\n    skill: Some(\"count\".into()),\n};\nassert!(serde_json::to_string(&p).unwrap().contains(\"\\\"skill\\\":\\\"count\\\"\"));\n```",
+      "properties": {
+        "here": {
+          "$ref": "#/$defs/VPath",
+          "description": "The focused pane's folder, as in [`AiChatParams::here`]."
+        },
+        "messages": {
+          "description": "Oldest first, the last one the reader's new message; the same caps as\n[`AiChatParams::messages`].",
+          "items": {
+            "$ref": "#/$defs/AiChatMessage"
+          },
+          "type": "array"
+        },
+        "other": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VPath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The other pane's folder, as in [`AiChatParams::other`]."
+        },
+        "skill": {
+          "description": "The `name` of the skill the reader chose (`/count`), from\n[`AI_SKILLS`]; `None` is the generic assistant. An unknown or broken\none is `INVALID_PARAMS`, and no task starts.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "messages",
+        "here"
+      ],
+      "type": "object"
+    },
     "AiSecretForgetParams": {
       "description": "Params of [`AI_SECRET_FORGET`].\n\n```\nuse norte_proto::methods::AiSecretForgetParams;\nlet p: AiSecretForgetParams = serde_json::from_str(r#\"{\"name\":\"c\"}\"#).unwrap();\nassert_eq!(p.name, \"c\");\n```",
       "properties": {
@@ -594,6 +897,116 @@
       },
       "required": [
         "stored_in"
+      ],
+      "type": "object"
+    },
+    "AiSkillContent": {
+      "description": "Whether a skill may send file content to a model.\n\n```\nuse norte_proto::methods::AiSkillContent;\nassert_eq!(serde_json::to_string(&AiSkillContent::Send).unwrap(), \"\\\"send\\\"\");\n```",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "Names and metadata only.",
+          "type": "string"
+        },
+        {
+          "const": "send",
+          "description": "May send file content (asks first).",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "From a newer daemon; a client treats it as [`Self::Send`].",
+          "type": "string"
+        }
+      ]
+    },
+    "AiSkillInfo": {
+      "description": "One skill of the catalogue, as the picker shows it.\n\n```\nuse norte_proto::methods::{AiSkillContent, AiSkillInfo, AiSkillSource};\nlet s = AiSkillInfo {\n    name: \"count\".into(), title: \"Count\".into(), description: \"d\".into(),\n    family: \"basic\".into(), content: AiSkillContent::None,\n    source: AiSkillSource::Builtin, broken: None,\n};\nassert!(!serde_json::to_string(&s).unwrap().contains(\"broken\"));\n```",
+      "properties": {
+        "broken": {
+          "description": "Why it cannot be used; `None` = usable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content": {
+          "$ref": "#/$defs/AiSkillContent",
+          "description": "Whether it may send file content to a model."
+        },
+        "description": {
+          "description": "One line on what it does.",
+          "type": "string"
+        },
+        "family": {
+          "description": "`basic`, `documents`, …",
+          "type": "string"
+        },
+        "name": {
+          "description": "What `/name` types; the file's file name for a broken one that has\nno readable name.",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/AiSkillSource",
+          "description": "Where it comes from."
+        },
+        "title": {
+          "description": "The title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "description",
+        "family",
+        "content",
+        "source"
+      ],
+      "type": "object"
+    },
+    "AiSkillSource": {
+      "description": "Where a skill comes from.\n\n```\nuse norte_proto::methods::AiSkillSource;\nassert_eq!(serde_json::to_string(&AiSkillSource::Overrides).unwrap(), \"\\\"overrides\\\"\");\n```",
+      "oneOf": [
+        {
+          "const": "builtin",
+          "description": "Shipped in norte.",
+          "type": "string"
+        },
+        {
+          "const": "user",
+          "description": "The reader's, in the config folder.",
+          "type": "string"
+        },
+        {
+          "const": "overrides",
+          "description": "The reader's, replacing a built-in of the same name.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "From a newer daemon.",
+          "type": "string"
+        }
+      ]
+    },
+    "AiSkillsParams": {
+      "description": "Params of [`AI_SKILLS`]: none.",
+      "type": "object"
+    },
+    "AiSkillsResult": {
+      "description": "Result of [`AI_SKILLS`]: every skill, usable or broken, built-in first.\n\n```\nuse norte_proto::methods::AiSkillsResult;\nlet r: AiSkillsResult = serde_json::from_str(r#\"{\"skills\":[]}\"#).unwrap();\nassert!(r.skills.is_empty());\n```",
+      "properties": {
+        "skills": {
+          "description": "The catalogue.",
+          "items": {
+            "$ref": "#/$defs/AiSkillInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "skills"
       ],
       "type": "object"
     },
@@ -7031,6 +7444,11 @@
           "type": "string"
         },
         {
+          "const": "ai_run",
+          "description": "An assistant run (`ai.run`, 1.1.0, ADR 0199): the model and its\nread-only tools. Pure read in 1.1.0 (rule 4 does not apply).\n`entries_done` counts its STEPS (tool calls); there is no total, the\nmodel decides when it is done. A 1.0 client degrades it to\n[`TaskKind::Unknown`].",
+          "type": "string"
+        },
+        {
           "const": "unknown",
           "description": "Unknown class: an N+1 daemon (0.11+) sent a kind THIS proto does not\nknow → accepted as generic instead of failing the parse\n(forward-compat since 0.10, like [`TaskState::Unknown`]). Does not\ncover the 0.9→0.10 backward edge (see `Undo`); DOES cover 0.17→0.18\n(see `Search`, already born inside this fallback's window).\n\n`TaskKind::Index` (0.25.0, `index.build`) is the same case as `Search`:\na 0.24.x client degrades it here without failing.",
           "type": "string"
@@ -7425,6 +7843,12 @@
     "ai_chat_turn": {
       "$ref": "#/$defs/AiChatTurn"
     },
+    "ai_find_kind": {
+      "$ref": "#/$defs/AiFindKind"
+    },
+    "ai_find_query": {
+      "$ref": "#/$defs/AiFindQuery"
+    },
     "ai_key_origin": {
       "$ref": "#/$defs/AiKeyOrigin"
     },
@@ -7461,6 +7885,15 @@
     "ai_rename_plan_result": {
       "$ref": "#/$defs/AiRenamePlanResult"
     },
+    "ai_run_event": {
+      "$ref": "#/$defs/AiRunEvent"
+    },
+    "ai_run_events": {
+      "$ref": "#/$defs/AiRunEvents"
+    },
+    "ai_run_params": {
+      "$ref": "#/$defs/AiRunParams"
+    },
     "ai_secret_forget_params": {
       "$ref": "#/$defs/AiSecretForgetParams"
     },
@@ -7472,6 +7905,21 @@
     },
     "ai_secret_set_result": {
       "$ref": "#/$defs/AiSecretSetResult"
+    },
+    "ai_skill_content": {
+      "$ref": "#/$defs/AiSkillContent"
+    },
+    "ai_skill_info": {
+      "$ref": "#/$defs/AiSkillInfo"
+    },
+    "ai_skill_source": {
+      "$ref": "#/$defs/AiSkillSource"
+    },
+    "ai_skills_params": {
+      "$ref": "#/$defs/AiSkillsParams"
+    },
+    "ai_skills_result": {
+      "$ref": "#/$defs/AiSkillsResult"
     },
     "ai_status_result": {
       "$ref": "#/$defs/AiStatusResult"
@@ -8292,6 +8740,16 @@
     "ai_chat_role",
     "ai_chat_turn",
     "ai_chat_result",
+    "ai_run_params",
+    "ai_run_events",
+    "ai_run_event",
+    "ai_find_query",
+    "ai_find_kind",
+    "ai_skills_params",
+    "ai_skills_result",
+    "ai_skill_info",
+    "ai_skill_content",
+    "ai_skill_source",
     "ai_status_result",
     "ai_provider_status",
     "ai_key_origin",
