@@ -180,7 +180,7 @@ impl Assistant {
                 written_for,
             },
             Ok(AiChatTurn::Answer { text }) => Turn::Answer(plain(&text)),
-            Ok(AiChatTurn::Unknown) => Turn::Failed(norte_i18n::t_in(
+            Ok(AiChatTurn::Unknown | AiChatTurn::Command { .. }) => Turn::Failed(norte_i18n::t_in(
                 norte_i18n::active(),
                 "assistant-newer-kind",
             )),

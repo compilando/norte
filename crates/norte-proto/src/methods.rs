@@ -1486,7 +1486,8 @@ use crate::{
 /// size and mtime, which is what sorting by date or size needs. And
 /// [`Error::ProviderRejected`](crate::Error::ProviderRejected): an AI
 /// provider's refusal with its status and its own words, instead of an
-/// internal error.
+/// internal error. And [`AiChatTurn::Command`]: a system command the reader
+/// runs themselves.
 ///
 /// A **1.0 client against a 1.1 daemon** never calls them and loses nothing
 /// it had: `[ai]` is still read at start-up. A **1.1 client against a 1.0
@@ -3786,6 +3787,21 @@ pub enum AiChatTurn {
     Answer {
         /// What to show.
         text: String,
+    },
+    /// A system command for the reader to run THEMSELVES (1.1.0): restart a
+    /// service, kill a process, install a package — what changes the system
+    /// rather than files in the panes. norte never runs it; a frontend
+    /// offers it in a new terminal tab, typed and not submitted. A 1.0
+    /// client reads it as [`AiChatTurn::Unknown`].
+    Command {
+        /// The shell it was written for: `"sh"` (Unix) or `"powershell"`
+        /// (Windows), chosen by the daemon from its OS.
+        shell: String,
+        /// One line, vetted by the daemon: no newline and no control
+        /// character, so it can be typed without being submitted.
+        line: String,
+        /// One sentence on why, from the model.
+        why: String,
     },
     /// A kind this client does not know yet: a newer daemon inside the
     /// window may add one. Never emitted; a client says it needs a newer
