@@ -1451,6 +1451,7 @@ impl Engine {
         task: TaskId,
         ask: u32,
         answer: norte_proto::methods::AiRunAnswer,
+        note: Option<String>,
     ) -> Result<(), crate::ai_read::AnswerError> {
         let answers = self
             .ai_answers
@@ -1459,7 +1460,7 @@ impl Engine {
             .get(&task)
             .cloned()
             .ok_or(crate::ai_read::AnswerError::NoRun)?;
-        answers.answer(ask, answer)
+        answers.answer_with_note(ask, answer, note)
     }
 
     /// The standing grants that still apply to a skill of `skills` as its

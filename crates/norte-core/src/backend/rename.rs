@@ -234,18 +234,23 @@ impl Backend {
         task_id: norte_proto::TaskId,
         ask: u32,
         answer: norte_proto::methods::AiRunAnswer,
+        note: Option<String>,
     ) -> Result<(), Error> {
         match self {
-            Self::Embedded(engine) => engine.ai_answer(task_id, ask, answer).map_err(|e| match e {
-                crate::ai_read::AnswerError::NoRun => Error::NotFound,
-                _ => Error::Internal { panic: false },
-            }),
+            Self::Embedded(engine) => {
+                engine
+                    .ai_answer(task_id, ask, answer, note)
+                    .map_err(|e| match e {
+                        crate::ai_read::AnswerError::NoRun => Error::NotFound,
+                        _ => Error::Internal { panic: false },
+                    })
+            }
             Self::Remote(r) => r
                 .ai_answer(&norte_proto::methods::AiAnswerParams {
                     task_id,
                     ask,
                     answer,
-                    note: None,
+                    note,
                 })
                 .await
                 .map(|_| ()),

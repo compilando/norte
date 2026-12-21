@@ -6196,7 +6196,8 @@ fn handle_ai_answer(
         methods::AiRunAnswer::Once | methods::AiRunAnswer::Always => p.answer,
         _ => methods::AiRunAnswer::No,
     };
-    match shared.engine.ai_answer(p.task_id, p.ask, answer) {
+    // An over-long note is invalid params, and the question stays pending.
+    match shared.engine.ai_answer(p.task_id, p.ask, answer, p.note) {
         Ok(()) => {
             // The clock starts again NOW, not at the run's next event:
             // what follows the answer (a read over SFTP) is bounded too.

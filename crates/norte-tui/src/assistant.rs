@@ -165,7 +165,7 @@ async fn drive(backend: Backend, params: AiRunParams, ch: Channels, stop: Cancel
             Some((ask, answer)) = answers_rx.recv() => {
                 // A card the run already moved past is a normal race: its
                 // refusal says nothing the reader needs.
-                let _ = backend.ai_answer(task.id(), ask, answer).await;
+                let _ = backend.ai_answer(task.id(), ask, answer, None).await;
                 if let Some(left) = paused.take() {
                     deadline.as_mut().reset(tokio::time::Instant::now() + left);
                 }

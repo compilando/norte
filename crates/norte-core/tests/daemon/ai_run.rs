@@ -403,6 +403,33 @@ async fn an_answer_without_an_ask_is_invalid() {
         .expect("the pending one");
 }
 
+/// The reader's note to the model is bounded on the wire: a longer one is
+/// the caller's mistake, and the question stays pending for a good answer.
+#[tokio::test]
+async fn a_note_longer_than_500_is_invalid_params() {
+    let d = spawn_reader(None).await;
+    let mut c = connected_client(&d).await;
+    let (task_id, ask) = until_ask(&mut c).await;
+    let long = methods::AiAnswerParams {
+        note: Some("x".repeat(methods::AI_ANSWER_NOTE_MAX + 1)),
+        ..answer(task_id, ask, methods::AiRunAnswer::No)
+    };
+    let err = c
+        .call::<_, methods::AiAnswerResult>(methods::AI_ANSWER, &long)
+        .await
+        .expect_err("too long");
+    assert_eq!(rpc_code(err).0, codes::INVALID_PARAMS);
+    // Characters, not bytes: 500 of them in a two-byte script is fine.
+    let at_most = methods::AiAnswerParams {
+        note: Some("ñ".repeat(methods::AI_ANSWER_NOTE_MAX)),
+        ..answer(task_id, ask, methods::AiRunAnswer::No)
+    };
+    let _: methods::AiAnswerResult = c
+        .call(methods::AI_ANSWER, &at_most)
+        .await
+        .expect("the pending one");
+}
+
 /// Review Focus 1: the reader thinking over the card is not the provider
 /// stalling. The wait below is longer than the run's deadline on purpose,
 /// and shorter than a question's own ceiling (three deadlines).
