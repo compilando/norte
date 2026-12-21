@@ -1322,7 +1322,7 @@ pub async fn run(
                     None => std::future::pending().await,
                 }
             } => {
-                crate::assistant::harvest(app, &mut work, msg);
+                crate::assistant::harvest(app, &mut work, msg, cfg.shell_profiles.default_profile());
             }
             Some(res) = work.ai_settings.join_next(), if !work.ai_settings.is_empty() => {
                 // Settings → AI (ADR 0194).

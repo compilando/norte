@@ -154,7 +154,7 @@ impl State {
             Background::OrderUndo(generation, n, res) => self.order_undo_landed(generation, n, res),
             Background::OrderMeasured(landed) => self.order_measured(*landed, backend, mailbox),
             Background::AssistantEvents(generation, events) => {
-                self.assistant_events(generation, &events)
+                self.assistant_events(generation, &events, backend, mailbox)
             }
             Background::AssistantEnded(generation, why) => self.assistant_ended(generation, &why),
             Background::AssistantSkills(skills) => {

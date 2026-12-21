@@ -181,6 +181,10 @@ pub struct Engine {
     /// stopped (`task.list`, `task.cancel`): the daemon's registry. `None`
     /// = nobody lists it (embedded); the task still runs.
     task_sink: std::sync::Mutex<Option<TaskSink>>,
+    /// The assistant's commands running now, by task id, so a frontend can
+    /// stop one without a daemon's `task.cancel` ([`Self::stop_ai_command`]).
+    pub(crate) ai_commands:
+        std::sync::Mutex<std::collections::HashMap<TaskId, tokio_util::sync::CancellationToken>>,
     /// Search index (M4, ADR 0034). `None` = no index (`index.*` →
     /// `Unsupported`, fail-closed like AI). Injected with
     /// [`Self::with_index`]; the daemon installs it.
@@ -425,6 +429,7 @@ impl Engine {
             ai_answers: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             ai_run_max_ms: std::sync::atomic::AtomicU64::new(5 * 60 * 1000),
             task_sink: std::sync::Mutex::new(None),
+            ai_commands: std::sync::Mutex::new(std::collections::HashMap::new()),
             index: None,
             spool: RwLock::new(None),
             batch_reports: std::sync::Mutex::new(std::collections::VecDeque::new()),
@@ -1551,6 +1556,23 @@ impl Engine {
     /// Only from poisoning of the internal lock.
     pub fn set_task_sink(&self, sink: TaskSink) {
         *self.task_sink.lock().expect("task_sink lock is sound") = Some(sink);
+    }
+
+    /// Stops the assistant's command `id` (ADR 0201) and lets its run go
+    /// on; `false` when no command with that id is running.
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub fn stop_ai_command(&self, id: TaskId) -> bool {
+        let token = self
+            .ai_commands
+            .lock()
+            .expect("ai_commands lock is sound")
+            .get(&id)
+            .cloned();
+        token
+            .inspect(tokio_util::sync::CancellationToken::cancel)
+            .is_some()
     }
 
     /// Hands `handle` to the sink, if there is one; without it the task

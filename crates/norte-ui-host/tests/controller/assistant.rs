@@ -726,6 +726,7 @@ async fn an_answer_as_the_card_appears_is_refused() {
         .dispatch(UiAction::AssistantAnswer {
             slot_id,
             answer: "once".into(),
+            note: None,
         })
         .await
         .expect("host alive");
@@ -756,6 +757,7 @@ async fn answering_reaches_the_backend_and_clears_the_card() {
     h.dispatch(UiAction::AssistantAnswer {
         slot_id,
         answer: "once".into(),
+        note: None,
     })
     .await
     .expect("host alive");
@@ -792,6 +794,7 @@ async fn drive_run_does_not_count_an_ask_against_its_deadline() {
     h.dispatch(UiAction::AssistantAnswer {
         slot_id,
         answer: "once".into(),
+        note: None,
     })
     .await
     .expect("host alive");
@@ -807,4 +810,163 @@ async fn drive_run_does_not_count_an_ask_against_its_deadline() {
         "{:?}",
         a.turns
     );
+}
+
+// ---------- the assistant runs commands (ADR 0201) ----------
+
+/// A run whose steps are `steps`, held at the gate before its turn.
+fn running(gate: &Arc<backend_fake::Gate>, steps: Vec<AiRunEvent>) -> Arc<Fake> {
+    let mut f = Fake {
+        ai_turn: Some(AiChatTurn::Answer {
+            text: "done".into(),
+        }),
+        ai_steps: steps,
+        gate_chat: Some(Arc::clone(gate)),
+        ..Fake::default()
+    };
+    f.put("mem:///casa", vec![(b"notas.txt".to_vec(), false)]);
+    Arc::new(f)
+}
+
+fn run_step() -> AiRunEvent {
+    AiRunEvent::Step {
+        step: 1,
+        tool: "run".into(),
+        path: Some(dir()),
+    }
+}
+
+fn command_ask() -> AiRunEvent {
+    AiRunEvent::Ask {
+        id: 1,
+        ask: AiRunAsk::Command {
+            line: "img2pdf a.jpg b.jpg -o out.pdf".into(),
+            cwd: dir(),
+            why: "joins them".into(),
+            provider: "work".into(),
+            sandboxed: true,
+            offers_always: true,
+            programs: vec!["img2pdf".into()],
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_command_card_carries_the_whole_line_apart() {
+    let gate = Arc::new(backend_fake::Gate::default());
+    let (h, _snap) = host_tree(running(&gate, vec![run_step(), command_ask()])).await;
+    let mut sub = h.subscribe();
+    let snap = until_card(&h, &mut sub).await;
+    let card = assistant_of(&snap)
+        .and_then(|a| a.ask.as_ref())
+        .expect("a card");
+    assert_eq!(card.command, "img2pdf a.jpg b.jpg -o out.pdf");
+    assert!(
+        !card.lines.iter().any(|l| l.contains("b.jpg")),
+        "the line is not in the prose rows: {:?}",
+        card.lines
+    );
+    assert!(card.always.contains("img2pdf"), "{}", card.always);
+    gate.open();
+}
+
+#[tokio::test]
+async fn assistant_answer_with_a_note() {
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    let gate = Arc::new(backend_fake::Gate::default());
+    let fake = running(&gate, vec![run_step(), command_ask()]);
+    let (h, _snap) = host_tree(Arc::clone(&fake)).await;
+    let mut sub = h.subscribe();
+    let snap = until_card(&h, &mut sub).await;
+    let slot_id = assistant_of(&snap).expect("open").slot_id;
+    h.dispatch(UiAction::AssistantAnswer {
+        slot_id,
+        answer: "no".into(),
+        note: Some("  use pdfunite ".into()),
+    })
+    .await
+    .expect("host alive");
+    wait_snapshot(&h, &mut sub, "the card goes", |s| {
+        assistant_of(s).is_some_and(|a| a.ask.is_none())
+    })
+    .await;
+    settle().await;
+    let calls = fake.ai.calls.lock().expect("lock").clone();
+    assert!(
+        calls.iter().any(|c| c == "ai_answer:900:1:No:use pdfunite"),
+        "{calls:?}"
+    );
+    gate.open();
+}
+
+#[tokio::test]
+async fn stop_command_cancels_its_task() {
+    let gate = Arc::new(backend_fake::Gate::default());
+    let started = AiRunEvent::CommandStarted {
+        step: 1,
+        task: norte_proto::TaskId::new(77),
+        line: "sleep 30".into(),
+        sandboxed: true,
+    };
+    let output = AiRunEvent::Output {
+        step: 1,
+        lines: vec!["tick".into()],
+    };
+    let fake = running(&gate, vec![run_step(), started, output]);
+    let (h, _snap) = host_tree(Arc::clone(&fake)).await;
+    let mut sub = h.subscribe();
+    h.dispatch(ctrl_g()).await.expect("host alive");
+    for c in "@espera".chars() {
+        h.dispatch(press(&c.to_string())).await.expect("host alive");
+    }
+    h.dispatch(press("Enter")).await.expect("host alive");
+    let snap = wait_snapshot(&h, &mut sub, "the command runs", |s| {
+        assistant_of(s).is_some_and(|a| a.running)
+    })
+    .await;
+    let a = assistant_of(&snap).expect("open");
+    assert_eq!(a.tail, ["tick"], "its live output");
+    h.dispatch(UiAction::AssistantStopCommand { slot_id: a.slot_id })
+        .await
+        .expect("host alive");
+    settle().await;
+    let calls = fake.ai.calls.lock().expect("lock").clone();
+    assert!(calls.iter().any(|c| c == "ai_stop_command:77"), "{calls:?}");
+    assert!(
+        !fake
+            .ai
+            .run_cancelled
+            .load(std::sync::atomic::Ordering::SeqCst),
+        "the run goes on"
+    );
+    gate.open();
+}
+
+/// A line that needs a terminal opens a new terminal tab with it typed,
+/// not run — the same as Apply on a command turn.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_handover_opens_a_pasted_terminal() {
+    let gate = Arc::new(backend_fake::Gate::default());
+    let handover = AiRunEvent::Handover {
+        line: "vim notas.txt".into(),
+        shell: "sh".into(),
+        cwd: dir(),
+    };
+    let (h, _snap) = host_tree(running(&gate, vec![run_step(), handover])).await;
+    let mut sub = h.subscribe();
+    h.dispatch(ctrl_g()).await.expect("host alive");
+    for c in "@edita".chars() {
+        h.dispatch(press(&c.to_string())).await.expect("host alive");
+    }
+    h.dispatch(press("Enter")).await.expect("host alive");
+    let label = norte_i18n::t_in(norte_i18n::Lang::Es, "assistant-open-terminal");
+    let t = super::terminals::terminal_until(&mut sub, |t| {
+        t.instances
+            .iter()
+            .any(|i| i.name.as_deref() == Some(label.as_str()))
+    })
+    .await;
+    assert_eq!(t.instances.len(), 1, "one new tab");
+    gate.open();
 }

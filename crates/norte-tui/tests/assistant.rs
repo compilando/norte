@@ -18,6 +18,10 @@ struct Scripted(Mutex<Vec<String>>, bool);
 /// A reply that never comes: the run stays in flight.
 const PENDING: &str = "<pending>";
 
+/// Every request the model got, as text. A static is safe: nextest runs
+/// each test in its own process.
+static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// Set when a [`PENDING`] reply's stream is dropped — the run was
 /// cancelled. A static is safe: nextest runs each test in its own process.
 static PENDING_DROPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -41,7 +45,8 @@ impl AiProvider for Scripted {
     fn is_local(&self) -> bool {
         self.1
     }
-    async fn chat(&self, _req: ChatRequest) -> Result<ChatStream, AiError> {
+    async fn chat(&self, req: ChatRequest) -> Result<ChatStream, AiError> {
+        SEEN.lock().expect("seen").push(format!("{req:?}"));
         let next = self.0.lock().expect("script").remove(0);
         if next == PENDING {
             let guard = OnDrop;
@@ -136,7 +141,7 @@ async fn ask(app: &mut App, backend: &Backend, work: &mut InFlight, text: &str) 
 /// One message of the run's driver, handled as the loop does.
 async fn pump_once(app: &mut App, work: &mut InFlight) {
     let msg = work.assistant.as_mut().expect("a run").next().await;
-    norte_tui::assistant::harvest(app, work, msg);
+    norte_tui::assistant::harvest(app, work, msg, &sh());
 }
 
 /// Pumps until the run's first step has its count.
@@ -839,6 +844,176 @@ async fn the_clock_stops_while_asking() {
     while work.assistant.is_some() {
         pump_once(&mut app, &mut work).await;
     }
+    assert!(
+        matches!(app.assistant.turns().last(), Some(Turn::Answer(s)) if s == "one pdf"),
+        "{:?}",
+        app.assistant.turns()
+    );
+}
+
+// ---------- the assistant runs commands (ADR 0201) ----------
+
+fn run_call(line: &str, interactive: bool) -> String {
+    serde_json::json!({
+        "kind": "tool", "text": "", "note": "", "tool": "run", "path": "", "n": 0,
+        "line": line, "why": "because", "interactive": interactive, "timeout_s": 0,
+    })
+    .to_string()
+}
+
+/// [`rig`] whose active pane is a real local folder, where `run` may run;
+/// the model is local, so only the command asks.
+fn rig_local(script: &[&str]) -> (App, Backend, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("tmp");
+    let engine = norte_core::Engine::new();
+    engine.register_provider(Arc::new(norte_vfs_local::LocalProvider::rooted("/")));
+    engine.set_ai_provider(Arc::new(Scripted(
+        Mutex::new(script.iter().map(|s| (*s).to_owned()).collect()),
+        true,
+    )));
+    engine.set_ai_config(norte_core::ai::AiConfig {
+        enabled: true,
+        ..norte_core::ai::AiConfig::default()
+    });
+    let here = norte_core::policy::local_root_vpath(dir.path()).expect("absolute");
+    let mut app = App::new(
+        Pane::new(here, Vec::new()),
+        Pane::new(vp("mem:///o"), Vec::new()),
+    );
+    app.set_focus(0);
+    (app, Backend::Embedded(Arc::new(engine)), dir)
+}
+
+/// Sends `text` and pumps until a command card shows.
+async fn until_command_card(app: &mut App, backend: &Backend, work: &mut InFlight, text: &str) {
+    app.open_assistant();
+    app.assistant.push_str(text);
+    norte_tui::assistant::submit(app, backend, work);
+    while !matches!(
+        app.assistant.asking(),
+        Some(norte_frontend::assistant::Asking::Command { .. })
+    ) {
+        pump_once(app, work).await;
+    }
+}
+
+async fn to_the_end(app: &mut App, work: &mut InFlight) {
+    while work.assistant.is_some() {
+        pump_once(app, work).await;
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_card_answers_once_with_1() {
+    use crossterm::event::KeyCode;
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    let (mut app, backend, dir) = rig_local(&[&run_call("touch made", false), ANSWER]);
+    let mut work = InFlight::default();
+    until_command_card(&mut app, &backend, &mut work, "make it").await;
+    let screen = painted(&app, 200, 40);
+    assert!(screen.contains("touch made"), "the whole line: {screen}");
+    press(&mut app, &backend, &mut work, KeyCode::Char('1')).await;
+    assert!(app.assistant.asking().is_none(), "the card is answered");
+    to_the_end(&mut app, &mut work).await;
+    assert!(dir.path().join("made").exists(), "it ran");
+    assert!(
+        matches!(app.assistant.turns().last(), Some(Turn::Answer(s)) if s == "one pdf"),
+        "{:?}",
+        app.assistant.turns()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn three_then_text_then_enter_sends_no_with_the_note() {
+    use crossterm::event::KeyCode;
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    let (mut app, backend, dir) = rig_local(&[&run_call("touch made", false), ANSWER]);
+    let mut work = InFlight::default();
+    until_command_card(&mut app, &backend, &mut work, "make it").await;
+    press(&mut app, &backend, &mut work, KeyCode::Char('3')).await;
+    assert!(app.assistant.noting(), "3 opens the note");
+    for c in "use mkdir".chars() {
+        press(&mut app, &backend, &mut work, KeyCode::Char(c)).await;
+    }
+    // A digit in the note is typed, not an answer.
+    press(&mut app, &backend, &mut work, KeyCode::Char('1')).await;
+    assert!(app.assistant.asking().is_some(), "still the note");
+    press(&mut app, &backend, &mut work, KeyCode::Enter).await;
+    assert!(app.assistant.asking().is_none(), "Enter sends it");
+    to_the_end(&mut app, &mut work).await;
+    assert!(!dir.path().join("made").exists(), "declined");
+    let seen = SEEN.lock().expect("seen").join("\n");
+    assert!(seen.contains("use mkdir1"), "the note reached the model");
+}
+
+/// Esc while a command runs stops the command; the run goes on and ends
+/// with its answer.
+#[cfg(unix)]
+#[tokio::test]
+async fn esc_during_a_command_stops_the_command_not_the_run() {
+    use crossterm::event::KeyCode;
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    // `sleep` over the panes is metadata: it runs without a card.
+    let (mut app, backend, _dir) = rig_local(&[&run_call("sleep 30", false), ANSWER]);
+    let mut work = InFlight::default();
+    app.open_assistant();
+    app.assistant.push_str("wait");
+    norte_tui::assistant::submit(&mut app, &backend, &mut work);
+    while app.assistant.running_command().is_none() {
+        pump_once(&mut app, &mut work).await;
+    }
+    press(&mut app, &backend, &mut work, KeyCode::Esc).await;
+    assert!(work.assistant.is_some(), "the run goes on");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        to_the_end(&mut app, &mut work),
+    )
+    .await
+    .expect("the command stopped");
+    let turns = app.assistant.turns();
+    assert!(
+        matches!(turns.last(), Some(Turn::Answer(s)) if s == "one pdf"),
+        "{turns:?}"
+    );
+    assert!(
+        turns.iter().any(|t| matches!(t, Turn::Steps { rows, .. }
+            if rows.iter().any(|r| r.killed == Some(norte_proto::methods::AiCommandKill::Cancel)))),
+        "{turns:?}"
+    );
+}
+
+/// A line that needs a terminal is handed over: a new terminal tab with the
+/// line typed and not run.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_handover_opens_a_terminal_tab_with_the_line_typed() {
+    let (mut app, backend, _dir) = rig_local(&[&run_call("vim notes.txt", true), ANSWER]);
+    let mut work = InFlight::default();
+    app.open_assistant();
+    app.assistant.push_str("edit it");
+    norte_tui::assistant::submit(&mut app, &backend, &mut work);
+    to_the_end(&mut app, &mut work).await;
+    let id = app.terminals.active_id().expect("a terminal tab");
+    assert_eq!(app.terminals.pending_paste(id), Some("vim notes.txt"));
+    assert_eq!(app.terminals.len(), 1, "once");
+}
+
+/// A command running is not the model stalling: the panel's own deadline
+/// stops while it runs. The command is longer than the deadline on purpose.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_clock_stops_while_a_command_runs() {
+    norte_tui::assistant::set_run_max(std::time::Duration::from_millis(300));
+    let (mut app, backend, _dir) = rig_local(&[&run_call("sleep 1", false), ANSWER]);
+    let mut work = InFlight::default();
+    app.open_assistant();
+    app.assistant.push_str("wait");
+    norte_tui::assistant::submit(&mut app, &backend, &mut work);
+    to_the_end(&mut app, &mut work).await;
     assert!(
         matches!(app.assistant.turns().last(), Some(Turn::Answer(s)) if s == "one pdf"),
         "{:?}",

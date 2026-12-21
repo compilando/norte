@@ -670,7 +670,12 @@ use serde::{Deserialize, Serialize};
 /// - **129**: the action `terminal_paste { text }` — the reader's paste
 ///   into the shell in front — and `copy_text { text }`, a selection to the
 ///   clipboard through the host.
-pub const BRIDGE_VERSION: u32 = 129;
+/// - **130**: the assistant runs commands (ADR 0201):
+///   `AssistantAskView.command` and `.always`, `AssistantSlotView.running`
+///   and `.tail`, `assistant_answer`'s `note`, and the action
+///   `assistant_stop_command { slot_id }`. A line handed over opens a
+///   terminal tab with it typed, as Apply on a command turn does.
+pub const BRIDGE_VERSION: u32 = 130;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

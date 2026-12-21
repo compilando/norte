@@ -1545,12 +1545,23 @@ impl HostBackend for Fake {
         task: norte_proto::TaskId,
         ask: u32,
         answer: norte_proto::methods::AiRunAnswer,
+        note: Option<String>,
     ) -> BoxFuture<'static, Result<(), Error>> {
+        let note = note.map(|n| format!(":{n}")).unwrap_or_default();
         self.ai
             .calls
             .lock()
             .expect("lock")
-            .push(format!("ai_answer:{}:{ask}:{answer:?}", task.get()));
+            .push(format!("ai_answer:{}:{ask}:{answer:?}{note}", task.get()));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn ai_stop_command(&self, task: norte_proto::TaskId) -> BoxFuture<'static, Result<(), Error>> {
+        self.ai
+            .calls
+            .lock()
+            .expect("lock")
+            .push(format!("ai_stop_command:{}", task.get()));
         Box::pin(async { Ok(()) })
     }
 

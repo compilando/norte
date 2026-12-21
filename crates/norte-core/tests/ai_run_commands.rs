@@ -452,6 +452,41 @@ async fn stopping_the_command_lets_the_run_go_on() {
     );
 }
 
+/// Without a daemon nobody lists the command: the engine stops it by id
+/// itself, for an embedded panel's Esc.
+#[tokio::test]
+async fn the_engine_stops_a_command_by_its_id() {
+    let c = cmd(&[&run_call("sleep 30"), ANSWER], enabled(), false).await;
+    let engine = Arc::clone(&c.r.engine);
+    let (handle, mut rx, _answers) = engine
+        .ai_run_as(
+            params(&c.here),
+            builtins(),
+            AiRunLimits::default(),
+            Actor::User,
+        )
+        .expect("starts");
+    let mut events = Vec::new();
+    let mut started = None;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(batch) = rx.recv().await {
+            for e in batch.events {
+                if let AiRunEvent::CommandStarted { task, .. } = &e {
+                    assert!(c.r.engine.stop_ai_command(*task), "known while it runs");
+                    started = Some(*task);
+                }
+                events.push(e);
+            }
+        }
+    })
+    .await
+    .expect("the run goes on");
+    assert_eq!(handle.join().await, TaskState::Completed);
+    assert_eq!(done(&events), Some((None, Some(AiCommandKill::Cancel))));
+    let task = started.expect("a command ran");
+    assert!(!c.r.engine.stop_ai_command(task), "forgotten once it ends");
+}
+
 /// `task.cancel` on the command's id, as the daemon does it.
 fn stop(adopted: &Mutex<Vec<TaskHandle>>, task: TaskId) {
     adopted

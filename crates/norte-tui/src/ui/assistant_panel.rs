@@ -356,9 +356,16 @@ fn conversation(
 fn after_the_turns(app: &App, width: usize, with_keyboard: bool, lines: &mut Vec<Line<'static>>) {
     let (a, info) = (&app.assistant, app.theme.role(Role::Info));
     if a.pending() {
+        let muted = app.theme.role(Role::Muted);
         for row in a.live_steps() {
             for l in wrapped(&step_text(row), width) {
                 lines.push(Line::styled(format!("· {l}"), info));
+            }
+            // A command running (ADR 0201): its last lines, as it prints them.
+            for out in &row.tail {
+                for l in wrapped(out, width.saturating_sub(2)) {
+                    lines.push(Line::styled(format!("  │ {l}"), muted));
+                }
             }
         }
         // The run's question, above the spinner: paths in it are the
@@ -372,6 +379,12 @@ fn after_the_turns(app: &App, width: usize, with_keyboard: bool, lines: &mut Vec
                 for (r, l) in wrapped(text, width).into_iter().enumerate() {
                     let mark = if k == 0 && r == 0 { "? " } else { "  " };
                     lines.push(Line::styled(format!("{mark}{l}"), warn));
+                }
+            }
+            // `3` on a command card: the input below is the note.
+            if a.noting() {
+                for l in wrapped(&t("assistant-note-prompt"), width) {
+                    lines.push(Line::styled(format!("  {l}"), info));
                 }
             }
             return;

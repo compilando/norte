@@ -829,6 +829,16 @@ pub enum UiAction {
         slot_id: u32,
         /// `once`, `always` or `no`.
         answer: String,
+        /// With `no` to a command (bridge 130, ADR 0201): what the reader
+        /// tells the model instead. Blank is a plain no; ignored otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// Stop the command the run is running (bridge 130, ADR 0201); the run
+    /// goes on and tells the model. Nothing running is stale.
+    AssistantStopCommand {
+        /// The panel's slot.
+        slot_id: u32,
     },
     /// Fold or unfold the steps of turn `turn` (bridge 127, ADR 0199). A
     /// turn that is no `steps` is stale.

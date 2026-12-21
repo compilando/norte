@@ -237,6 +237,7 @@ fn action_tag(a: &UiAction) -> &'static str {
         UiAction::AssistantCancel { .. } => "assistant_cancel",
         UiAction::AssistantUnfold { .. } => "assistant_unfold",
         UiAction::AssistantAnswer { .. } => "assistant_answer",
+        UiAction::AssistantStopCommand { .. } => "assistant_stop_command",
         UiAction::SearchPanelReroot { .. } => "search_panel_reroot",
         UiAction::SearchPanelFilters { .. } => "search_panel_filters",
         UiAction::SearchPanelActivate { .. } => "search_panel_activate",
@@ -656,8 +657,13 @@ fn overlay_actions() -> Vec<(&'static str, UiAction)> {
             "assistant_answer",
             UiAction::AssistantAnswer {
                 slot_id: 16,
-                answer: "once".to_owned(),
+                answer: "no".to_owned(),
+                note: Some("use pdfunite".to_owned()),
             },
+        ),
+        (
+            "assistant_stop_command",
+            UiAction::AssistantStopCommand { slot_id: 16 },
         ),
         (
             "search_panel_reroot",

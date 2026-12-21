@@ -63,6 +63,8 @@ pub use journal::{
     Actor, ChainStatus, CompactionBase, JOURNAL_FORMAT, Journal, JournalEntry, JournalFormat,
     NewEntry, Reversal, SqliteJournal,
 };
+/// The run clock the daemon keeps, for an embedded panel to keep the same.
+pub use norte_client::ai_clock;
 pub use norte_index::Index;
 /// Is this a valid plugin id? Re-exported from `norte-plugin-host` so a
 /// frontend can REJECT at its entry point an id that arrived over the wire,

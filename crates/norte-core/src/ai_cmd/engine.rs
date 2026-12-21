@@ -167,6 +167,7 @@ impl crate::Engine {
             }),
         );
         let id = handle.id();
+        let _listed = Listed::new(self, id, handle.cancel_token());
         // Whichever way this returns — the run cancelled, its owner gone —
         // the command goes with it.
         let _stop = handle.cancel_token().drop_guard();
@@ -242,6 +243,37 @@ impl crate::Engine {
             .await
         {
             tracing::warn!(error = %e, "ai command: not journaled");
+        }
+    }
+}
+
+/// A command in [`crate::Engine::stop_ai_command`]'s reach while it runs.
+struct Listed<'a> {
+    engine: &'a crate::Engine,
+    id: norte_proto::TaskId,
+}
+
+impl<'a> Listed<'a> {
+    fn new(
+        engine: &'a crate::Engine,
+        id: norte_proto::TaskId,
+        token: tokio_util::sync::CancellationToken,
+    ) -> Self {
+        engine
+            .ai_commands
+            .lock()
+            .expect("ai_commands lock is sound")
+            .insert(id, token);
+        Self { engine, id }
+    }
+}
+
+impl Drop for Listed<'_> {
+    fn drop(&mut self) {
+        // A poisoned lock leaves a stale token behind: cancelling an ended
+        // task is a no-op.
+        if let Ok(mut map) = self.engine.ai_commands.lock() {
+            map.remove(&self.id);
         }
     }
 }

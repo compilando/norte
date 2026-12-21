@@ -257,6 +257,25 @@ impl Backend {
         }
     }
 
+    /// Stops the assistant's command `task_id` (ADR 0201); its run goes on
+    /// and tells the model it was stopped.
+    ///
+    /// # Errors
+    /// `NotFound` when no such command is running (it may just have ended:
+    /// a frontend ignores it); the daemon's `task.cancel` errors.
+    pub async fn ai_stop_command(&self, task_id: norte_proto::TaskId) -> Result<(), Error> {
+        match self {
+            Self::Embedded(engine) => {
+                if engine.stop_ai_command(task_id) {
+                    Ok(())
+                } else {
+                    Err(Error::NotFound)
+                }
+            }
+            Self::Remote(r) => r.task_cancel(task_id).await,
+        }
+    }
+
     /// The standing "always" grants that still apply (ADR 0200).
     ///
     /// # Errors

@@ -31,10 +31,12 @@ const TAIL_EVERY: Duration = Duration::from_millis(250);
 /// gone.
 const GRACE: Duration = Duration::from_secs(2);
 const CHUNK: usize = 8 * 1024;
-/// The longest a command can take, kill and drain included: what a run's
-/// clock waits for one before it gives up on the run.
-pub(crate) const COMMAND_CEILING: Duration =
-    Duration::from_secs(TIMEOUT_MAX_S + 2 * GRACE.as_secs() + 5);
+// A run's clock waits for one command up to the SDK's ceiling (the daemon
+// and the panels share `norte_client::ai_clock`): it must cover the
+// longest a command can take, kill and drain included.
+const _: () = assert!(
+    norte_client::ai_clock::AI_COMMAND_CEILING.as_secs() >= TIMEOUT_MAX_S + 2 * GRACE.as_secs()
+);
 
 /// `bwrap`'s view of the machine (ADR 0201 §4.6): `/` read-only, a private
 /// `/tmp`, the working folder read-write, and what follows.

@@ -6224,43 +6224,6 @@ fn handle_ai_answer(
     }
 }
 
-/// What a batch of `ai.events` does to the run's clock. A question stops
-/// it under `ask_max`; a command running (ADR 0201) is not the provider
-/// stalling either, and stops it under the command's own ceiling; the
-/// command over restarts it with what was `paused`. The answer to a
-/// question restarts it elsewhere (`ai.answer`).
-fn run_clock(
-    events: &[methods::AiRunEvent],
-    ask_max: Duration,
-    paused: &mut Option<Duration>,
-    deadline: std::pin::Pin<&mut tokio::time::Sleep>,
-) {
-    let now = tokio::time::Instant::now();
-    for e in events {
-        match (e, *paused) {
-            (
-                methods::AiRunEvent::Ask { .. } | methods::AiRunEvent::CommandStarted { .. },
-                None,
-            ) => {
-                let ceiling = if matches!(e, methods::AiRunEvent::Ask { .. }) {
-                    ask_max
-                } else {
-                    crate::ai_cmd::exec::COMMAND_CEILING
-                };
-                *paused = Some(deadline.deadline().saturating_duration_since(now));
-                deadline.reset(now + ceiling);
-                return;
-            }
-            (methods::AiRunEvent::CommandDone { .. }, Some(left)) => {
-                *paused = None;
-                deadline.reset(now + left);
-                return;
-            }
-            _ => {}
-        }
-    }
-}
-
 /// `ai.run` (1.1.0, ADR 0199): the assistant as a task, its `ai.events`
 /// to the owner only. Human-only BEFORE parsing, as `ai.chat`.
 async fn handle_ai_run(
@@ -6353,7 +6316,12 @@ async fn handle_ai_run(
                 e = rx.recv() => e,
             };
             let Some(events) = events else { break };
-            run_clock(&events.events, ask_max, &mut paused, deadline.as_mut());
+            norte_client::ai_clock::run_clock(
+                &events.events,
+                ask_max,
+                &mut paused,
+                deadline.as_mut(),
+            );
             let notif = Notification {
                 jsonrpc: norte_proto::wire::JsonRpcVersion,
                 method: methods::AI_EVENTS.into(),

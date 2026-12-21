@@ -444,3 +444,98 @@ describe("the assistant's question", () => {
     expect(sent).toEqual([]);
   });
 });
+
+// ADR 0201: the run asks to run a command; it is read whole, a "no" can
+// say why, and while it runs Esc stops it and not the run.
+describe("the assistant's command card", () => {
+  const line = "img2pdf a.jpg b.jpg -o out.pdf && echo " + "x".repeat(300);
+  const command = {
+    lines: ["▸ run in /casa   sandbox · output goes to work", "Why: join them"],
+    offers_always: true,
+    command: line,
+    always: "always img2pdf echo here",
+  };
+  const asking = (): AssistantSlotView =>
+    view({ turns: [reader], pending: true, ask: command });
+
+  it("shows the whole line as code and names the programs on always", () => {
+    const { dom, screen } = rig();
+    paintAssistant.call(screen, dom, asking());
+    const code = dom.scroller.querySelector(".assistant-ask code") as HTMLElement;
+    expect(code.textContent).toBe(line);
+    const buttons = [...dom.scroller.querySelectorAll(".assistant-ask button")];
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "1 assistant-ask-once",
+      "2 always img2pdf echo here",
+      "3 assistant-ask-no-note",
+    ]);
+  });
+
+  it("3 asks why, and Enter sends no with the note", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(screen, dom, asking());
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    key(field, "3");
+    expect(sent).toEqual([]);
+    expect(field.readOnly).toBe(false);
+    expect(field.placeholder).toBe("assistant-note-prompt");
+    // Digits are the note now, not answers.
+    const one = new KeyboardEvent("keydown", {
+      key: "1",
+      bubbles: true,
+      cancelable: true,
+    });
+    field.dispatchEvent(one);
+    expect(one.defaultPrevented).toBe(false);
+    field.value = "use pdfunite";
+    key(field, "Enter");
+    expect(sent).toEqual([
+      { action: "assistant_answer", slot_id: 7, answer: "no", note: "use pdfunite" },
+    ]);
+    expect(field.value).toBe("");
+  });
+
+  it("Esc while noting is a plain no", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(screen, dom, asking());
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    key(field, "3");
+    field.value = "half typed";
+    key(field, "Escape");
+    expect(sent).toEqual([{ action: "assistant_answer", slot_id: 7, answer: "no" }]);
+  });
+
+  it("the no button asks why too", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(screen, dom, asking());
+    const no = dom.scroller.querySelector(
+      '.assistant-ask button[data-answer="no"]',
+    ) as HTMLButtonElement;
+    no.click();
+    expect(sent).toEqual([]);
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    expect(field.placeholder).toBe("assistant-note-prompt");
+  });
+
+  it("while a command runs: its tail, Stop, and Esc stop it", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader], pending: true, running: true, tail: ["page 1", "page 2"] }),
+    );
+    const tail = [...dom.scroller.querySelectorAll(".assistant-tail-line")];
+    expect(tail.map((l) => l.textContent)).toEqual(["page 1", "page 2"]);
+    const stop = dom.scroller.querySelector(
+      ".assistant-stop-command",
+    ) as HTMLButtonElement;
+    expect(stop.textContent).toBe("assistant-stop-command");
+    stop.click();
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    key(field, "Escape");
+    expect(sent).toEqual([
+      { action: "assistant_stop_command", slot_id: 7 },
+      { action: "assistant_stop_command", slot_id: 7 },
+    ]);
+  });
+});

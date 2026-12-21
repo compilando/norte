@@ -2803,7 +2803,7 @@ struct State {
     assistant_stop: Option<tokio::sync::oneshot::Sender<()>>,
     /// The run in flight's answer line (ADR 0200): its driver owns the
     /// task and calls `ai.answer`.
-    assistant_answers: Option<mpsc::UnboundedSender<(u32, norte_proto::methods::AiRunAnswer)>>,
+    assistant_answers: Option<mpsc::UnboundedSender<assistant::Answer>>,
     /// The active slot's marks when the box went into `:` mode: Esc puts
     /// them back after a live `sel` preview. `None` = not previewing.
     order_marks_before: Option<Vec<norte_proto::VPath>>,
@@ -4538,6 +4538,7 @@ impl State {
             | UiAction::AssistantCopy { .. }
             | UiAction::AssistantCancel { .. }
             | UiAction::AssistantAnswer { .. }
+            | UiAction::AssistantStopCommand { .. }
             | UiAction::AssistantUnfold { .. } => self.assistant_action(action, backend, mailbox),
             UiAction::SearchPanelEdit { .. }
             | UiAction::SearchPanelGo { .. }

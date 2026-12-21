@@ -1328,6 +1328,21 @@ impl RemoteBackend {
             .await
     }
 
+    /// `task.cancel` on task `id`, awaited: stopping a task this connection
+    /// did not start, such as an assistant's command (ADR 0201), whose id
+    /// arrives in the run's events.
+    ///
+    /// # Errors
+    /// `NotFound` for no such task of this connection.
+    pub async fn task_cancel(&self, id: norte_proto::TaskId) -> Result<(), Error> {
+        self.call_no_method_is_unsupported::<_, TaskCancelResult>(
+            methods::TASK_CANCEL,
+            &TaskCancelParams { task_id: id },
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `ai.consents` (1.1.0, ADR 0200): the standing "always" grants.
     ///
     /// # Errors
