@@ -5,7 +5,9 @@
 //! cancel.
 
 use std::collections::VecDeque;
-use std::ffi::{OsStr, OsString};
+#[cfg(windows)]
+use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -29,40 +31,57 @@ const TAIL_EVERY: Duration = Duration::from_millis(250);
 /// gone.
 const GRACE: Duration = Duration::from_secs(2);
 const CHUNK: usize = 8 * 1024;
+/// The longest a command can take, kill and drain included: what a run's
+/// clock waits for one before it gives up on the run.
+pub(crate) const COMMAND_CEILING: Duration =
+    Duration::from_secs(TIMEOUT_MAX_S + 2 * GRACE.as_secs() + 5);
 
-/// `bwrap`'s view of the machine (ADR 0201 §4.6).
-#[derive(Debug, Clone)]
+/// `bwrap`'s view of the machine (ADR 0201 §4.6): `/` read-only, a private
+/// `/tmp`, the working folder read-write, and what follows.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Sandbox {
     pub bwrap: PathBuf,
-    /// Bound read-write besides the working folder (`$TMPDIR`).
-    pub writable: Vec<PathBuf>,
-    /// Covered by an empty tmpfs: vetoed folders and norte's own config and
-    /// state. Each must exist and be a folder, or `bwrap` refuses to start.
+    /// Read-only again inside the working folder: the home's dotfiles when
+    /// the folder is the home or above it, so no command plants a program
+    /// on `PATH` or a line in a shell's startup file for the next one.
+    pub readonly: Vec<PathBuf>,
+    /// Folders under an empty tmpfs: vetoed ones, norte's config and state,
+    /// and the sockets a command could reach the reader's session through
+    /// (`$XDG_RUNTIME_DIR`: norte's daemon, D-Bus, the keyring, gpg). Each
+    /// must exist and be a folder, or `bwrap` refuses to start.
     pub hidden: Vec<PathBuf>,
+    /// Vetoed files, read as empty (`/dev/null` bound over them).
+    pub hidden_files: Vec<PathBuf>,
 }
 
-/// `bwrap` on `PATH`, when it is there. Blocking: call it through
-/// `spawn_blocking`.
+/// `bwrap` at a fixed path owned by root and writable by nobody else: one
+/// on `PATH` could be a program an earlier command planted. Blocking: call
+/// it through `spawn_blocking`.
 pub(crate) fn find_bwrap() -> Option<PathBuf> {
-    if !cfg!(target_os = "linux") {
-        return None;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|p| {
+                std::fs::metadata(p).is_ok_and(|m| {
+                    m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0 && m.mode() & 0o111 != 0
+                })
+            })
     }
-    find_on_path(OsStr::new("bwrap"))
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
+#[cfg(windows)]
 fn find_on_path(name: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join(name))
         .find(|p| is_executable(p))
 }
 
-#[cfg(unix)]
-fn is_executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn is_executable(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file())
 }
@@ -74,19 +93,39 @@ pub(crate) fn argv(line: &str, cwd: &Path, sandbox: Option<&Sandbox>) -> (OsStri
     let Some(sb) = sandbox else {
         return (shell, shell_args);
     };
-    let mut a: Vec<OsString> = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
-        .map(OsString::from)
-        .into();
-    for dir in std::iter::once(cwd).chain(sb.writable.iter().map(PathBuf::as_path)) {
-        a.extend(["--bind".into(), dir.into(), dir.into()]);
+    // Order matters: each mount covers what came before it. A private `/tmp`
+    // first (the real one holds other programs' sockets), then the working
+    // folder, which may be under it, then what is taken back from it.
+    let mut a: Vec<OsString> = [
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        "--setenv",
+        "TMPDIR",
+        "/tmp",
+    ]
+    .map(OsString::from)
+    .into();
+    a.extend(["--bind".into(), cwd.into(), cwd.into()]);
+    for p in &sb.readonly {
+        a.extend(["--ro-bind".into(), p.into(), p.into()]);
     }
-    // After the binds: a vetoed folder under the working one stays hidden.
     for dir in &sb.hidden {
         a.extend(["--tmpfs".into(), dir.into()]);
+    }
+    for file in &sb.hidden_files {
+        a.extend(["--ro-bind".into(), "/dev/null".into(), file.into()]);
     }
     a.extend(
         [
             "--unshare-pid",
+            "--unshare-ipc",
             "--die-with-parent",
             "--new-session",
             "--chdir",
@@ -100,9 +139,10 @@ pub(crate) fn argv(line: &str, cwd: &Path, sandbox: Option<&Sandbox>) -> (OsStri
     (sb.bwrap.clone().into_os_string(), a)
 }
 
+/// `/bin/sh` by its path: a `sh` on `PATH` could be one a command planted.
 #[cfg(unix)]
 fn shell() -> (OsString, Vec<OsString>) {
-    ("sh".into(), vec!["-c".into()])
+    ("/bin/sh".into(), vec!["-c".into()])
 }
 
 #[cfg(windows)]
@@ -122,32 +162,73 @@ fn shell() -> (OsString, Vec<OsString>) {
     )
 }
 
-/// This process's environment minus what may hold a secret or steer norte
-/// (ADR 0201): names with KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL
-/// or AUTH in them, any case, and `NORTE_*`.
+/// The variables a command gets (ADR 0201): an allowlist, because a
+/// denylist of secret-looking names always misses one (`GITHUB_PAT`,
+/// `MYSQL_PWD`, `BW_SESSION`, a password inside `DATABASE_URL`), and the
+/// session's sockets (`DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`,
+/// `DISPLAY`) are ways out of the sandbox.
+const KEEP: &[&str] = &[
+    "HOME",
+    "LANG",
+    "LANGUAGE",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "TERM",
+    "TMPDIR",
+    "TZ",
+    "USER",
+    // Windows: what programs need to start at all.
+    "APPDATA",
+    "COMSPEC",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PSMODULEPATH",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "USERNAME",
+    "USERPROFILE",
+    "WINDIR",
+];
+
+/// This process's environment, kept to [`KEEP`] and `LC_*`.
 pub(crate) fn scrubbed_env() -> Vec<(OsString, OsString)> {
     scrubbed(std::env::vars_os())
 }
 
-/// [`scrubbed_env`] over any set of variables.
+/// [`scrubbed_env`] over any set of variables. A kept value with a
+/// password in a URL (`http://u:p@proxy`) goes too.
 pub(crate) fn scrubbed(
     vars: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
-    const SECRET: [&str; 7] = [
-        "KEY",
-        "TOKEN",
-        "SECRET",
-        "PASSWORD",
-        "PASSWD",
-        "CREDENTIAL",
-        "AUTH",
-    ];
     vars.into_iter()
-        .filter(|(name, _)| {
+        .filter(|(name, value)| {
             let upper = name.to_string_lossy().to_uppercase();
-            !upper.starts_with("NORTE_") && !SECRET.iter().any(|s| upper.contains(s))
+            (KEEP.contains(&upper.as_str()) || upper.starts_with("LC_"))
+                && !has_url_password(&value.to_string_lossy())
         })
         .collect()
+}
+
+/// `scheme://user:password@host` somewhere in `value`.
+fn has_url_password(value: &str) -> bool {
+    value.match_indices("://").any(|(at, _)| {
+        let rest = &value[at + 3..];
+        let authority = rest.split(['/', ' ']).next().unwrap_or_default();
+        authority
+            .rsplit_once('@')
+            .is_some_and(|(userinfo, _)| userinfo.contains(':'))
+    })
 }
 
 /// How a command ended, and what it printed.
@@ -421,18 +502,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scrubbed_env_drops_secrets_and_norte() {
+    fn scrubbed_env_keeps_only_the_allowlist() {
         let vars = [
-            "MY_API_KEY",
-            "GH_TOKEN",
-            "NORTE_X",
-            "PATH",
-            "db_password",
-            "SSH_AUTH_SOCK",
+            ("MY_API_KEY", "v"),
+            ("GITHUB_PAT", "v"),
+            ("MYSQL_PWD", "v"),
+            ("BW_SESSION", "v"),
+            ("NORTE_X", "v"),
+            ("PATH", "/usr/bin"),
+            ("LANG", "C"),
+            ("LC_ALL", "C"),
+            ("DATABASE_URL", "postgres://u:p@db/x"),
+            ("SSH_AUTH_SOCK", "/run/a"),
+            ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/bus"),
+            ("DISPLAY", ":0"),
+            // Kept by name, dropped for its value.
+            ("TZ", "http://u:secret@x/"),
         ]
-        .map(|n| (OsString::from(n), OsString::from("v")));
+        .map(|(n, v)| (OsString::from(n), OsString::from(v)));
         let kept: Vec<_> = scrubbed(vars).into_iter().map(|(n, _)| n).collect();
-        assert_eq!(kept, [OsString::from("PATH")]);
+        assert_eq!(kept, ["PATH", "LANG", "LC_ALL"].map(OsString::from));
+        assert!(!has_url_password("https://example.org/a:b@c"));
+        assert!(has_url_password("x https://u:p@h"));
     }
 
     #[test]
@@ -481,7 +572,7 @@ mod tests {
     #[test]
     fn argv_without_sandbox_is_sh_c() {
         let (p, a) = argv("ls -l", Path::new("/w"), None);
-        assert_eq!(p, "sh");
+        assert_eq!(p, "/bin/sh");
         assert_eq!(a, ["-c", "ls -l"].map(OsString::from));
     }
 
@@ -490,8 +581,9 @@ mod tests {
     fn argv_with_sandbox_binds_cwd_and_tmp_and_hides_denied() {
         let sb = Sandbox {
             bwrap: "/usr/bin/bwrap".into(),
-            writable: vec!["/tmp".into()],
+            readonly: vec!["/w/.local".into()],
             hidden: vec!["/w/secret".into(), "/home/u/.config/norte".into()],
+            hidden_files: vec!["/w/.netrc".into()],
         };
         let (p, a) = argv("ls", Path::new("/w"), Some(&sb));
         assert_eq!(p, "/usr/bin/bwrap");
@@ -503,23 +595,32 @@ mod tests {
             "/dev",
             "--proc",
             "/proc",
+            "--tmpfs",
+            "/tmp",
+            "--setenv",
+            "TMPDIR",
+            "/tmp",
             "--bind",
             "/w",
             "/w",
-            "--bind",
-            "/tmp",
-            "/tmp",
+            "--ro-bind",
+            "/w/.local",
+            "/w/.local",
             "--tmpfs",
             "/w/secret",
             "--tmpfs",
             "/home/u/.config/norte",
+            "--ro-bind",
+            "/dev/null",
+            "/w/.netrc",
             "--unshare-pid",
+            "--unshare-ipc",
             "--die-with-parent",
             "--new-session",
             "--chdir",
             "/w",
             "--",
-            "sh",
+            "/bin/sh",
             "-c",
             "ls",
         ]
@@ -643,7 +744,9 @@ mod tests {
             eprintln!("no bwrap: skipped");
             return;
         };
-        let root = tempfile::tempdir().expect("tmp");
+        // Not under `/tmp`: the sandbox's own `/tmp` would hide it all and
+        // the test would pass measuring nothing.
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("tmp");
         let (work, denied, outside) = (
             root.path().join("work"),
             root.path().join("denied"),
@@ -653,14 +756,19 @@ mod tests {
             std::fs::create_dir(d).expect("mkdir");
         }
         std::fs::write(denied.join("secret.txt"), b"s").expect("write");
+        let netrc = outside.join("netrc");
+        std::fs::write(&netrc, b"password hunter2").expect("write");
+        let in_tmp = tempfile::NamedTempFile::new_in("/tmp").expect("tmp file");
         let sb = Sandbox {
             bwrap,
-            writable: Vec::new(),
             hidden: vec![denied.clone()],
+            hidden_files: vec![netrc.clone()],
+            ..Sandbox::default()
         };
         let line = format!(
-            "ls -A '{}'; touch '{}'",
+            "ls -A '{}'; cat '{}'; ls /tmp; touch '{}'",
             denied.display(),
+            netrc.display(),
             outside.join("x").display()
         );
         let (tx, _rx) = mpsc::channel(4);
@@ -676,6 +784,9 @@ mod tests {
         .expect("runs");
         let out = String::from_utf8_lossy(&ran.output);
         assert!(!out.contains("secret.txt"), "{out}");
+        assert!(!out.contains("hunter2"), "a vetoed file reads empty: {out}");
+        let tmp_name = in_tmp.path().file_name().expect("name").to_string_lossy();
+        assert!(!out.contains(&*tmp_name), "the real /tmp: {out}");
         assert_ne!(ran.exit, Some(0), "{out}");
         assert!(!outside.join("x").exists());
         // The working folder is writable.

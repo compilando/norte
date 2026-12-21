@@ -95,6 +95,27 @@ impl Lexer {
     }
 }
 
+/// After `>&` or `<&`: a descriptor (`1`, `-`, `2-`) that ends the word,
+/// consumed. Anything else (`run.sh`, `1x`, a quote) names a file, and the
+/// caller reads it as the target.
+fn descriptor_follows(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> bool {
+    if !chars
+        .peek()
+        .is_some_and(|c| c.is_ascii_digit() || *c == '-')
+    {
+        return false;
+    }
+    while chars
+        .peek()
+        .is_some_and(|c| c.is_ascii_digit() || *c == '-')
+    {
+        chars.next();
+    }
+    chars
+        .peek()
+        .is_none_or(|c| c.is_whitespace() || ";|&<>".contains(*c))
+}
+
 /// The commands `line` runs, in order.
 ///
 /// # Errors
@@ -157,15 +178,10 @@ pub(crate) fn split(line: &str) -> Result<Vec<Part>, Unparsed> {
                 }
                 lx.drop_descriptor();
                 if chars.peek() == Some(&'&') {
-                    // `<&3`: a descriptor, no file.
                     chars.next();
-                    while chars
-                        .peek()
-                        .is_some_and(|c| c.is_ascii_digit() || *c == '-')
-                    {
-                        chars.next();
-                    }
-                } else {
+                }
+                // `<&3`: a descriptor, no file; `<&word` is a file.
+                if !descriptor_follows(&mut chars) {
                     lx.next = Next::InTarget;
                 }
             }
@@ -177,16 +193,13 @@ pub(crate) fn split(line: &str) -> Result<Vec<Part>, Unparsed> {
                 if matches!(chars.peek(), Some('>' | '|')) {
                     chars.next();
                 }
-                if chars.peek() == Some(&'&') {
-                    // `2>&1`, `>&2`: a descriptor, no file.
+                let dup = chars.peek() == Some(&'&');
+                if dup {
                     chars.next();
-                    while chars
-                        .peek()
-                        .is_some_and(|c| c.is_ascii_digit() || *c == '-')
-                    {
-                        chars.next();
-                    }
-                } else {
+                }
+                // `2>&1`, `>&2`: a descriptor, no file. `>&run.sh` is bash's
+                // `&>run.sh`: a file, truncated.
+                if !(dup && descriptor_follows(&mut chars)) {
                     lx.next = Next::OutTarget;
                 }
             }
@@ -313,6 +326,14 @@ mod tests {
         assert_eq!(r("ls 2>/dev/null > f"), Some(Redirect::File));
         assert_eq!(r("echo '>' x"), None);
         assert_eq!(split("ls 2>/dev/null").expect("parses")[0].words, ["ls"]);
+        // bash reads `>&word` as `&>word` when the word is not a number.
+        assert_eq!(r("echo x >&run.sh"), Some(Redirect::File));
+        assert_eq!(r("echo x >&1run.sh"), Some(Redirect::File));
+        assert_eq!(r("echo x >& run.sh"), Some(Redirect::File));
+        assert_eq!(r("echo x >&2"), None);
+        assert_eq!(r("echo x 2>&1-"), None);
+        assert_eq!(r("wc <&f"), Some(Redirect::In));
+        assert_eq!(r("wc <&3"), None);
     }
 
     #[test]

@@ -271,6 +271,10 @@ async fn spawn_reader_with(run_max: Option<Duration>, script: &[&str]) -> TestDa
     let engine = Arc::new(Engine::new());
     let mem = Arc::new(MemProvider::new());
     engine.register_provider(Arc::clone(&mem) as Arc<dyn Provider>);
+    // For `run`, which works only in a local folder.
+    engine.register_provider(
+        Arc::new(norte_vfs_local::LocalProvider::rooted("/")) as Arc<dyn Provider>
+    );
     engine.set_ai_provider(Arc::new(Scripted(std::sync::Mutex::new(
         script.iter().map(|s| (*s).to_owned()).collect(),
     ))));
@@ -558,4 +562,104 @@ async fn an_agent_may_not_see_or_change_consents() {
         .await
         .expect_err("denied");
     assert!(matches!(err, ClientError::Rpc(_)));
+}
+
+// ---------- run (ADR 0201) ----------
+
+/// A `run` call for `line`, as the model writes it.
+fn run_call(line: &str) -> String {
+    serde_json::json!({
+        "kind": "tool", "text": "", "note": "", "tool": "run", "path": "", "n": 0,
+        "line": line, "why": "test", "interactive": false, "timeout_s": 0,
+    })
+    .to_string()
+}
+
+/// [`spawn_reader_with`] plus the local disk, and a run over a fresh
+/// folder on it.
+async fn spawn_runner(
+    run_max: Option<Duration>,
+    script: &[&str],
+) -> (TestDaemon, methods::AiRunParams, tempfile::TempDir) {
+    let d = spawn_reader_with(run_max, script).await;
+    let folder = tempfile::tempdir().expect("tempdir");
+    let here = norte_core::policy::local_root_vpath(folder.path()).expect("absolute");
+    (d, methods::AiRunParams { here, ..run(None) }, folder)
+}
+
+/// A command may outlast the run's deadline: it has its own timeout, and
+/// the clock waits for it as it waits for the reader.
+#[tokio::test]
+async fn a_running_command_does_not_spend_the_deadline() {
+    let line = run_call("sleep 1");
+    let (d, params, _folder) =
+        spawn_runner(Some(Duration::from_millis(300)), &[&line, ANSWER]).await;
+    let mut c = connected_client(&d).await;
+    let task: FsTaskResult = c.call(methods::AI_RUN, &params).await.expect("ai.run");
+    let (events, terminal) = drain_run(&mut c, task.task_id.get()).await;
+    assert_eq!(terminal.state, TaskState::Completed, "{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, methods::AiRunEvent::CommandDone { exit: Some(0), .. })),
+        "{events:?}"
+    );
+}
+
+/// The command is a task like any other: `task.list` shows it, and
+/// `task.cancel` on it stops the command and not the run.
+#[tokio::test]
+async fn the_command_is_listed_and_cancelled_as_a_task() {
+    let line = run_call("sleep 30");
+    let (d, params, _folder) = spawn_runner(None, &[&line, ANSWER]).await;
+    let mut c = connected_client(&d).await;
+    let other = connected_client(&d).await;
+    let task: FsTaskResult = c.call(methods::AI_RUN, &params).await.expect("ai.run");
+    let command = loop {
+        let n = tokio::time::timeout(Duration::from_secs(5), c.notification())
+            .await
+            .expect("the command starts")
+            .expect("alive");
+        if n.method != methods::AI_EVENTS {
+            continue;
+        }
+        let batch: methods::AiRunEvents =
+            serde_json::from_value(n.params.expect("params")).expect("events");
+        if let Some(t) = batch.events.iter().find_map(|e| match e {
+            methods::AiRunEvent::CommandStarted { task, .. } => Some(*task),
+            _ => None,
+        }) {
+            break t;
+        }
+    };
+    let list: methods::TaskListResult = other
+        .call(methods::TASK_LIST, &methods::TaskListParams {})
+        .await
+        .expect("task.list");
+    assert!(
+        list.tasks
+            .iter()
+            .any(|t| t.task_id == command && t.kind == norte_proto::TaskKind::AiCommand),
+        "{:?}",
+        list.tasks
+    );
+    let _: methods::TaskCancelResult = other
+        .call(
+            methods::TASK_CANCEL,
+            &methods::TaskCancelParams { task_id: command },
+        )
+        .await
+        .expect("task.cancel");
+    let (events, terminal) = drain_run(&mut c, task.task_id.get()).await;
+    assert_eq!(terminal.state, TaskState::Completed, "{events:?}");
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            methods::AiRunEvent::CommandDone {
+                killed: Some(methods::AiCommandKill::Cancel),
+                ..
+            }
+        )),
+        "{events:?}"
+    );
 }

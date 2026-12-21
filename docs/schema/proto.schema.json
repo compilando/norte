@@ -1230,6 +1230,10 @@
               "const": "command_started",
               "type": "string"
             },
+            "line": {
+              "description": "The shell line, verbatim: a command that needed no card (it\nonly lists names and sizes, or a grant covers it) is still one\nthe reader can read, in the step's row.",
+              "type": "string"
+            },
             "sandboxed": {
               "description": "It runs in a sandbox that writes only in its folder and the temp\ndir; `false` = not isolated.",
               "type": "boolean"
@@ -1249,6 +1253,7 @@
             "kind",
             "step",
             "task",
+            "line",
             "sandboxed"
           ],
           "type": "object"

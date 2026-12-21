@@ -474,6 +474,21 @@ async fn the_selected_order_is_scrolled_into_view() {
 
 const COMMAND: &str = r#"{"kind":"command","text":"echo hi","note":"Says hi."}"#;
 
+/// [`rig`] with commands off: the `command` turn (ADR 0198) is the
+/// contract only when the `run` tool is not offered (ADR 0201).
+fn rig_commands_off(script: &[&str]) -> (App, Backend) {
+    let (app, backend) = rig(script, true);
+    let Backend::Embedded(engine) = &backend else {
+        unreachable!("embedded")
+    };
+    engine.set_ai_config(norte_core::ai::AiConfig {
+        enabled: true,
+        commands: norte_config::schema::AiCommandsMode::Off,
+        ..norte_core::ai::AiConfig::default()
+    });
+    (app, backend)
+}
+
 fn sh() -> norte_frontend::shell_profiles::ShellProfile {
     norte_frontend::shell_profiles::ShellProfile {
         name: "sh".to_owned(),
@@ -487,7 +502,7 @@ fn sh() -> norte_frontend::shell_profiles::ShellProfile {
 /// A command turn shows its line, the shell it was written for, and why.
 #[tokio::test]
 async fn a_command_turn_shows_its_line_shell_and_why() {
-    let (mut app, backend) = rig(&[COMMAND], true);
+    let (mut app, backend) = rig_commands_off(&[COMMAND]);
     let mut work = InFlight::default();
     ask(&mut app, &backend, &mut work, "say hi").await;
     app.open_assistant();
@@ -506,7 +521,7 @@ async fn a_command_with_a_letter_outside_ascii_says_so() {
     // Up to the colon: the rest wraps onto the next row.
     let full = norte_i18n::t("assistant-command-non-ascii");
     let warning = full.split(':').next().unwrap_or_default().to_owned();
-    let (mut app, backend) = rig(&[LOOKALIKE], true);
+    let (mut app, backend) = rig_commands_off(&[LOOKALIKE]);
     let mut work = InFlight::default();
     ask(&mut app, &backend, &mut work, "fetch it").await;
     app.open_assistant();
@@ -514,7 +529,7 @@ async fn a_command_with_a_letter_outside_ascii_says_so() {
     // first line.
     let screen = painted(&app, 160, 16);
     assert!(screen.contains(&warning), "{screen}");
-    let (mut app, backend) = rig(&[COMMAND], true);
+    let (mut app, backend) = rig_commands_off(&[COMMAND]);
     ask(&mut app, &backend, &mut work, "say hi").await;
     app.open_assistant();
     let screen = painted(&app, 160, 16);
@@ -561,7 +576,7 @@ const LOOKALIKE: &str =
 #[cfg(unix)]
 #[tokio::test]
 async fn apply_on_a_command_opens_a_new_terminal_tab_with_the_line_queued() {
-    let (mut app, backend) = rig(&[COMMAND], true);
+    let (mut app, backend) = rig_commands_off(&[COMMAND]);
     let mut work = InFlight::default();
     ask(&mut app, &backend, &mut work, "say hi").await;
     app.open_assistant();

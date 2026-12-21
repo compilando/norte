@@ -32,17 +32,70 @@ pub(crate) const SUBCOMMAND: &[&str] = &[
     "yum",
 ];
 
-/// Words that run what follows them: skipped to find the program.
+/// Words that run what follows them: skipped to find the program. Given an
+/// option (`env -S`, `exec -a`, `time -o`) or a `VAR=value`, they may run
+/// something else or write a file, and the command is dangerous.
 pub(crate) const WRAPPERS: &[&str] = &[
     "builtin", "command", "env", "exec", "nice", "nohup", "stdbuf", "time", "timeout",
 ];
 
 /// Asks every time, never "always": deletes, overwrites, escalates, kills,
-/// formats, or runs code from somewhere the card does not show.
+/// formats, or runs code from somewhere the card does not show — including
+/// a program that runs another one named in its arguments, which a grant
+/// for it would cover too.
 pub(crate) const DANGEROUS: &[&str] = &[
-    ".", "chgrp", "chown", "crontab", "dd", "doas", "eval", "fdisk", "halt", "kill", "killall",
-    "mkswap", "mount", "parted", "pkexec", "pkill", "poweroff", "reboot", "rm", "rmdir", "shred",
-    "shutdown", "source", "su", "sudo", "tee", "truncate", "umount", "unlink", "wipefs", "xargs",
+    ".",
+    "busybox",
+    "chgrp",
+    "chown",
+    "chroot",
+    "chrt",
+    "crontab",
+    "dbus-run-session",
+    "dd",
+    "doas",
+    "eval",
+    "fdisk",
+    "firejail",
+    "flock",
+    "gdb",
+    "halt",
+    "ionice",
+    "kill",
+    "killall",
+    "ltrace",
+    "mkswap",
+    "mount",
+    "nsenter",
+    "parallel",
+    "parted",
+    "pkexec",
+    "pkill",
+    "poweroff",
+    "reboot",
+    "rm",
+    "rmdir",
+    "runuser",
+    "script",
+    "setsid",
+    "sg",
+    "shred",
+    "shutdown",
+    "source",
+    "ssh",
+    "strace",
+    "su",
+    "sudo",
+    "systemd-run",
+    "taskset",
+    "tee",
+    "truncate",
+    "umount",
+    "unlink",
+    "unshare",
+    "wipefs",
+    "xargs",
+    "xvfb-run",
 ];
 
 /// Prefixes of programs that are all dangerous (`mkfs.ext4`).
@@ -77,7 +130,8 @@ pub(crate) const KEYWORDS: &[&str] = &[
 ];
 
 /// Prints names, sizes, dates, digests or system state, never a file's
-/// content: runs without asking when its paths stay in the panes.
+/// content: runs without asking when its paths stay in the panes and every
+/// option is one [`METADATA_FLAGS`] allows it.
 pub(crate) const METADATA: &[&str] = &[
     "b2sum",
     "basename",
@@ -92,7 +146,6 @@ pub(crate) const METADATA: &[&str] = &[
     "find",
     "findmnt",
     "free",
-    "git branch",
     "git status",
     "groups",
     "hostname",
@@ -110,7 +163,6 @@ pub(crate) const METADATA: &[&str] = &[
     "sha512sum",
     "sleep",
     "stat",
-    "test",
     "tree",
     "true",
     "uname",
@@ -119,6 +171,176 @@ pub(crate) const METADATA: &[&str] = &[
     "which",
     "whereis",
     "whoami",
+];
+
+/// The options a metadata program may take and still run without asking:
+/// (program, short flags, short flags whose value is a number, long flags —
+/// one ending in `=` takes a number). An ALLOWLIST: an option that reads a
+/// list of files (`--files0-from`), writes one (`tree -o`) or sets the
+/// clock (`date -s`) is simply not in it. A program missing here takes no
+/// option. `find` has its own table.
+pub(crate) const METADATA_FLAGS: &[(&str, &str, &str, &[&str])] = &[
+    ("b2sum", "bt", "", &["--tag"]),
+    ("basename", "az", "", &[]),
+    ("date", "uR", "", &["--utc"]),
+    (
+        "df",
+        "hHTilkaP",
+        "",
+        &[
+            "--human-readable",
+            "--si",
+            "--print-type",
+            "--inodes",
+            "--local",
+            "--all",
+        ],
+    ),
+    ("dirname", "z", "", &[]),
+    (
+        "du",
+        "ahcsSxkmb",
+        "d",
+        &[
+            "--all",
+            "--human-readable",
+            "--summarize",
+            "--total",
+            "--si",
+            "--one-file-system",
+            "--apparent-size",
+            "--bytes",
+            "--max-depth=",
+        ],
+    ),
+    ("echo", "neE", "", &[]),
+    ("file", "biL", "", &["--brief", "--mime", "--mime-type"]),
+    ("findmnt", "lnrDA", "", &["--list", "--real", "--df"]),
+    ("free", "hmgkbtw", "", &["--human", "--total", "--wide"]),
+    (
+        "git status",
+        "sb",
+        "",
+        &["--short", "--branch", "--porcelain"],
+    ),
+    ("id", "ugnrG", "", &[]),
+    (
+        "ls",
+        "aAlhrRtSs1dFignoGUuvXcp",
+        "",
+        &[
+            "--all",
+            "--almost-all",
+            "--human-readable",
+            "--recursive",
+            "--reverse",
+            "--size",
+            "--directory",
+            "--classify",
+            "--inode",
+            "--numeric-uid-gid",
+            "--si",
+            "--full-time",
+            "--group-directories-first",
+        ],
+    ),
+    (
+        "lsblk",
+        "afplbnd",
+        "",
+        &["--all", "--fs", "--paths", "--list", "--bytes", "--nodeps"],
+    ),
+    ("md5sum", "bt", "", &["--tag"]),
+    ("pwd", "LP", "", &[]),
+    ("readlink", "femsn", "", &["--canonicalize"]),
+    ("realpath", "emsLP", "", &[]),
+    ("sha1sum", "bt", "", &["--tag"]),
+    ("sha256sum", "bt", "", &["--tag"]),
+    ("sha512sum", "bt", "", &["--tag"]),
+    (
+        "stat",
+        "Lft",
+        "",
+        &["--dereference", "--file-system", "--terse"],
+    ),
+    (
+        "tree",
+        "adfhsDpugFC",
+        "L",
+        &["--du", "--dirsfirst", "--noreport"],
+    ),
+    ("uname", "asnrvmpio", "", &["--all"]),
+    ("uptime", "ps", "", &["--pretty", "--since"]),
+    (
+        "wc",
+        "lwcmL",
+        "",
+        &[
+            "--lines",
+            "--words",
+            "--bytes",
+            "--chars",
+            "--max-line-length",
+        ],
+    ),
+    ("which", "a", "", &[]),
+    ("whereis", "bmsu", "", &[]),
+];
+
+/// Metadata programs that take no operand: `hostname x` sets the name.
+pub(crate) const NO_OPERANDS: &[&str] = &["hostname", "nproc", "pwd", "uptime", "whoami"];
+
+/// `find`'s expression, as far as it may go without asking: primaries
+/// followed by one value (none is a path, but `-newer`'s, checked as one)…
+pub(crate) const FIND_VALUED: &[&str] = &[
+    "-amin",
+    "-atime",
+    "-cmin",
+    "-ctime",
+    "-group",
+    "-iname",
+    "-ipath",
+    "-iregex",
+    "-links",
+    "-maxdepth",
+    "-mindepth",
+    "-mmin",
+    "-mtime",
+    "-name",
+    "-newer",
+    "-path",
+    "-perm",
+    "-printf",
+    "-regex",
+    "-size",
+    "-type",
+    "-user",
+];
+
+/// …and the ones that stand alone. No `-L` (it follows links out of the
+/// panes), and nothing that runs, deletes or writes.
+pub(crate) const FIND_BARE: &[&str] = &[
+    "!",
+    "(",
+    ")",
+    "-a",
+    "-and",
+    "-depth",
+    "-empty",
+    "-executable",
+    "-false",
+    "-ls",
+    "-mount",
+    "-not",
+    "-o",
+    "-or",
+    "-print",
+    "-print0",
+    "-prune",
+    "-readable",
+    "-true",
+    "-writable",
+    "-xdev",
 ];
 
 /// Prints file content, or runs code that may: asks every time, never

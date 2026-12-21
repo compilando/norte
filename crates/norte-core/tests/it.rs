@@ -19,6 +19,8 @@ mod ai_read;
 mod ai_rename;
 #[path = "ai_run.rs"]
 mod ai_run;
+#[path = "ai_run_commands.rs"]
+mod ai_run_commands;
 #[path = "ai_text.rs"]
 mod ai_text;
 #[path = "backend_embedded.rs"]

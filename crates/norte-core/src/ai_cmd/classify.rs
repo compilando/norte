@@ -42,6 +42,10 @@ pub(crate) struct Where<'a> {
     pub roots: &'a [&'a VPath],
     /// The vetoed folders.
     pub denied: &'a [VPath],
+    /// A sandbox will hide the vetoed folders. Without one, a vetoed folder
+    /// under a pane is one recursive listing away, and nothing there runs
+    /// without asking.
+    pub sealed: bool,
 }
 
 /// Every command of `line`; a line the lexer cannot follow is one
@@ -59,34 +63,44 @@ pub(crate) fn judge_line(line: &str, at: &Where<'_>) -> Vec<Judged> {
 
 /// One command.
 pub(crate) fn judge(part: &Part, at: &Where<'_>) -> Judged {
-    let (program, args) = program(&part.words);
+    let prog = program(&part.words);
+    let args = prog.args;
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let first = program.split(' ').next().unwrap_or_default();
+    let first = prog.name.split(' ').next().unwrap_or_default();
     let interactive = !part.piped_in
         && (lists::INTERACTIVE.contains(&first)
             || (lists::INTERACTIVE_BARE.contains(&first) && args.is_empty())
             || (first == "sudo" && !has("-n") && !has("--non-interactive"))
             || first == "su"
             || (first == "ssh" && ssh_has_no_command(args)));
-    let class = class(&program, args, part, at);
+    let class = class(&prog, part, at);
     Judged {
         class,
-        program,
+        program: prog.name,
         interactive,
     }
 }
 
-fn class(program: &str, args: &[String], part: &Part, at: &Where<'_>) -> Class {
+fn class(prog: &Program<'_>, part: &Part, at: &Where<'_>) -> Class {
+    let (program, args) = (prog.name.as_str(), prog.args);
     let first = program.split(' ').next().unwrap_or_default();
     let dangerous_flag = lists::DANGEROUS_FLAGS.iter().any(|(p, flags)| {
-        *p == program && (flags.is_empty() || args.iter().any(|a| flags.contains(&a.as_str())))
+        *p == program && (flags.is_empty() || flags.iter().any(|f| has_flag(args, f)))
     });
-    let clobbers =
-        lists::CLOBBERS.contains(&first) && !args.iter().any(|a| a == "-n" || a == "--no-clobber");
+    // The last of `-n`/`-f` wins; any `-f` is taken as winning.
+    let clobbers = lists::CLOBBERS.contains(&first)
+        && (!(has_flag(args, "-n") || has_flag(args, "--no-clobber"))
+            || has_flag(args, "-f")
+            || has_flag(args, "--force"));
+    // `git push origin +main` forces without a flag.
+    let forced_push = program == "git push" && args.iter().any(|a| a.starts_with('+'));
     // A shell or interpreter with no script runs what the pipe feeds it.
     let runs_its_input =
         part.piped_in && lists::SHELLS.contains(&first) && args.iter().all(|a| a.starts_with('-'));
     if program.is_empty()
+        || prog.steered
+        // A path (`/bin/rm`, `./x`): what it runs is no name the lists know.
+        || first.contains('/')
         || lists::KEYWORDS.contains(&first)
         || part.redirect == Some(Redirect::File)
         || lists::DANGEROUS.contains(&first)
@@ -95,6 +109,7 @@ fn class(program: &str, args: &[String], part: &Part, at: &Where<'_>) -> Class {
             .any(|p| first == *p || first.starts_with(&format!("{p}.")))
         || dangerous_flag
         || clobbers
+        || forced_push
         || runs_its_input
     {
         return Class::Dangerous;
@@ -104,30 +119,154 @@ fn class(program: &str, args: &[String], part: &Part, at: &Where<'_>) -> Class {
     }
     let metadata = lists::METADATA.contains(&program)
         || (lists::METADATA.contains(&first) && !lists::SUBCOMMAND.contains(&first));
+    // Windows: this lexer is POSIX's and PowerShell is not; nothing there
+    // runs without asking.
     if metadata
+        && !cfg!(windows)
         && part.redirect != Some(Redirect::In)
-        && args
-            .iter()
-            .filter(|a| !a.starts_with('-'))
-            .all(|a| stays_inside(a, at))
+        && (at.sealed || !veto_in_the_panes(at))
+        && metadata_args_ok(program, args, at)
     {
         return Class::Metadata;
     }
     Class::Other
 }
 
-/// The program (one word, or two for a subcommand program) and its
-/// arguments, past `VAR=value` words and wrappers.
-fn program(words: &[String]) -> (String, &[String]) {
+/// A vetoed folder lies inside a pane.
+fn veto_in_the_panes(at: &Where<'_>) -> bool {
+    at.denied
+        .iter()
+        .any(|d| at.roots.iter().any(|r| crate::policy::is_under(r, d)))
+}
+
+/// `flag` among `args`: exactly, as `--flag=value`, or — a one-letter flag
+/// — inside a cluster (`-fR` has `-R`, `-pi` has `-i`).
+fn has_flag(args: &[String], flag: &str) -> bool {
+    let letter = flag
+        .strip_prefix('-')
+        .filter(|l| l.len() == 1)
+        .and_then(|l| l.chars().next());
+    args.iter().any(|a| {
+        a == flag
+            || (flag.starts_with("--") && a.starts_with(&format!("{flag}=")))
+            || letter.is_some_and(|l| {
+                a.strip_prefix('-')
+                    .filter(|c| !c.starts_with('-'))
+                    .is_some_and(|c| c.contains(l))
+            })
+    })
+}
+
+/// Every option of a metadata program is one [`lists::METADATA_FLAGS`]
+/// allows it, and every operand a path that stays inside.
+fn metadata_args_ok(program: &str, args: &[String], at: &Where<'_>) -> bool {
+    if program == "find" {
+        return find_args_ok(args, at);
+    }
+    let (short, numeric, long): (&str, &str, &[&str]) = lists::METADATA_FLAGS
+        .iter()
+        .find(|(p, ..)| *p == program)
+        .map_or(("", "", &[]), |(_, s, n, l)| (*s, *n, *l));
+    let operands = !lists::NO_OPERANDS.contains(&program);
+    let mut i = 0;
+    let mut options = true;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if options && a == "--" {
+            options = false;
+        } else if options && a.starts_with("--") {
+            let ok = long.contains(&a)
+                || a.split_once('=')
+                    .is_some_and(|(k, v)| long.contains(&format!("{k}=").as_str()) && is_number(v));
+            if !ok {
+                return false;
+            }
+        } else if options && a.len() > 1 && a.starts_with('-') {
+            for (k, c) in a[1..].char_indices() {
+                if numeric.contains(c) {
+                    let rest = &a[1 + k + c.len_utf8()..];
+                    let value = if rest.is_empty() {
+                        i += 1;
+                        args.get(i).map_or("", String::as_str)
+                    } else {
+                        rest
+                    };
+                    if !is_number(value) {
+                        return false;
+                    }
+                    break;
+                }
+                if !short.contains(c) {
+                    return false;
+                }
+            }
+        } else if !operands || !stays_inside(a, at) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `find`: starting points inside the panes, then an expression made only
+/// of [`lists::FIND_VALUED`] and [`lists::FIND_BARE`].
+fn find_args_ok(args: &[String], at: &Where<'_>) -> bool {
+    let mut i = 0;
+    let mut expression = false;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if lists::FIND_VALUED.contains(&a) {
+            let Some(value) = args.get(i + 1) else {
+                return false;
+            };
+            if a == "-newer" && !stays_inside(value, at) {
+                return false;
+            }
+            expression = true;
+            i += 2;
+            continue;
+        }
+        if lists::FIND_BARE.contains(&a) {
+            expression = true;
+        } else if a.starts_with('-') || expression || !stays_inside(a, at) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn is_number(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// What a command runs, as the lists see it.
+struct Program<'w> {
+    /// One word, or two for a subcommand program.
+    name: String,
+    args: &'w [String],
+    /// Something before it may change what runs or where it writes: a
+    /// `VAR=value`, a wrapper's option (`env -S`, `exec -a`), `nohup`, an
+    /// option before a subcommand (`git -c`).
+    steered: bool,
+}
+
+/// The program and its arguments, past `VAR=value` words and wrappers.
+fn program(words: &[String]) -> Program<'_> {
+    let mut steered = false;
     let mut i = 0;
     while i < words.len() {
         let w = words[i].as_str();
         if is_assignment(w) {
+            steered = true;
             i += 1;
         } else if lists::WRAPPERS.contains(&w) {
+            // `nohup` writes `nohup.out`.
+            steered |= w == "nohup";
             i += 1;
             // The wrapper's own options and, for `timeout`, its duration.
             while i < words.len() && (words[i].starts_with('-') || is_assignment(&words[i])) {
+                steered = true;
                 // `nice -n 5`, `env -u NAME`: an option with a value.
                 let takes_value = matches!(words[i].as_str(), "-n" | "-u" | "-s" | "-k");
                 i += if takes_value { 2 } else { 1 };
@@ -140,13 +279,18 @@ fn program(words: &[String]) -> (String, &[String]) {
         }
     }
     let Some(first) = words.get(i) else {
-        return (String::new(), &[]);
+        return Program {
+            name: String::new(),
+            args: &[],
+            steered,
+        };
     };
     if lists::SUBCOMMAND.contains(&first.as_str()) {
         // `git -C repo push`: the subcommand is the first non-option after
         // the program; an option's value may sit between them.
         let mut j = i + 1;
         while j < words.len() && words[j].starts_with('-') {
+            steered = true;
             j += if matches!(words[j].as_str(), "-C" | "-c") {
                 2
             } else {
@@ -154,10 +298,18 @@ fn program(words: &[String]) -> (String, &[String]) {
             };
         }
         if let Some(sub) = words.get(j) {
-            return (format!("{first} {sub}"), &words[j + 1..]);
+            return Program {
+                name: format!("{first} {sub}"),
+                args: &words[j + 1..],
+                steered,
+            };
         }
     }
-    (first.clone(), &words[i + 1..])
+    Program {
+        name: first.clone(),
+        args: &words[i + 1..],
+        steered,
+    }
 }
 
 fn is_assignment(w: &str) -> bool {
@@ -190,6 +342,14 @@ fn ssh_has_no_command(args: &[String]) -> bool {
 /// folder. A glob counts from the folder before it; what cannot be
 /// resolved (`$VAR`, `scheme://`) is not inside.
 fn stays_inside(arg: &str, at: &Where<'_>) -> bool {
+    // `{secre,}t` is two paths to bash and none to this check (`${HOME}`
+    // is not a brace expansion).
+    if arg
+        .match_indices('{')
+        .any(|(i, _)| i == 0 || arg.as_bytes()[i - 1] != b'$')
+    {
+        return false;
+    }
     let Some(written) = expand_home(arg, at.home) else {
         return false;
     };
@@ -262,6 +422,7 @@ mod tests {
                 home: Some(&f.home),
                 roots: &roots,
                 denied: &f.denied,
+                sealed: true,
             },
         )
     }
@@ -332,7 +493,58 @@ mod tests {
             assert_eq!(one(&format!("{p} x")).class, Class::Dangerous, "{p}");
         }
         for p in lists::METADATA {
-            assert_eq!(one(&format!("{p} .")).class, Class::Metadata, "{p}");
+            let l = if lists::NO_OPERANDS.contains(p) {
+                (*p).to_owned()
+            } else {
+                format!("{p} .")
+            };
+            assert_eq!(one(&l).class, Class::Metadata, "{l}");
+        }
+        for p in lists::NO_OPERANDS {
+            assert_eq!(one(&format!("{p} x")).class, Class::Other, "{p} x");
+        }
+    }
+
+    #[test]
+    fn one_row_per_allowed_option() {
+        for (p, short, numeric, long) in lists::METADATA_FLAGS {
+            assert!(lists::METADATA.contains(p), "{p}");
+            for c in short.chars() {
+                assert_eq!(one(&format!("{p} -{c}")).class, Class::Metadata, "{p} -{c}");
+            }
+            for c in numeric.chars() {
+                assert_eq!(
+                    one(&format!("{p} -{c} 1")).class,
+                    Class::Metadata,
+                    "{p} -{c}"
+                );
+                assert_eq!(
+                    one(&format!("{p} -{c} x")).class,
+                    Class::Other,
+                    "{p} -{c} x"
+                );
+            }
+            for l in *long {
+                let l = if l.ends_with('=') {
+                    format!("{l}1")
+                } else {
+                    (*l).to_owned()
+                };
+                assert_eq!(one(&format!("{p} {l}")).class, Class::Metadata, "{p} {l}");
+            }
+            assert_eq!(
+                one(&format!("{p} --nope")).class,
+                Class::Other,
+                "{p} --nope"
+            );
+        }
+        for p in lists::FIND_VALUED {
+            if *p != "-newer" {
+                assert_eq!(one(&format!("find . {p} 1")).class, Class::Metadata, "{p}");
+            }
+        }
+        for p in lists::FIND_BARE {
+            assert_eq!(one(&format!("find . '{p}'")).class, Class::Metadata, "{p}");
         }
         for p in lists::CONTENT {
             assert_eq!(one(&format!("{p} f")).class, Class::Content, "{p}");
@@ -410,7 +622,7 @@ mod tests {
     fn wrappers_and_assignments_are_skipped() {
         let j = one("LANG=C nice -n 5 du -sh .");
         assert_eq!(j.program, "du");
-        assert_eq!(j.class, Class::Metadata);
+        assert_eq!(j.class, Class::Dangerous, "steered: see the security tests");
         assert_eq!(one("timeout 10 rm x").class, Class::Dangerous);
         assert_eq!(one("env -i FOO=1 rm x").program, "rm");
     }
@@ -449,6 +661,123 @@ mod tests {
             !line(&fx(), "echo x | python3")[1].interactive,
             "fed by a pipe"
         );
+    }
+
+    /// Security review B1: what runs is not always the word the lists see.
+    #[test]
+    fn a_wrapper_option_or_an_assignment_makes_it_dangerous() {
+        for l in [
+            "env -S'rm -rf .' ls",
+            "exec -a ls rm -rf .",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor git status",
+            "LD_PRELOAD=/tmp/x.so ls",
+            "PATH=. ls",
+            "env FOO=1 ls",
+            "nohup ls",
+            "time -o f ls",
+            "git -c core.fsmonitor=x status",
+            "git -C repo status",
+        ] {
+            assert_eq!(one(l).class, Class::Dangerous, "{l:?}");
+        }
+        assert_eq!(one("nice ls").class, Class::Metadata);
+        assert_eq!(one("timeout 5 ls").class, Class::Metadata);
+    }
+
+    #[test]
+    fn git_branch_is_not_metadata() {
+        assert_ne!(one("git branch -D main").class, Class::Metadata);
+        assert_ne!(one("git branch").class, Class::Metadata);
+    }
+
+    /// Security review B3: options are an allowlist, per program.
+    #[test]
+    fn an_option_not_allowed_asks() {
+        for l in [
+            "wc --files0-from=/home/u/.aws/credentials",
+            "du --files0-from=list",
+            "file -f list",
+            "date -f notes.txt",
+            "date -s 2020-01-01",
+            "tree -o notes.txt",
+            "ls --hide=x",
+            "du --max-depth=$HOME",
+            "ls -L .",
+            "find -L .",
+            "find . -fprint f",
+            "find . -newer /etc/shadow",
+            "hostname newname",
+        ] {
+            assert_ne!(one(l).class, Class::Metadata, "{l:?}");
+        }
+        for l in [
+            "ls -la",
+            "ls -lh --group-directories-first .",
+            "du -sh .",
+            "du -h -d 1 .",
+            "du -hd1 .",
+            "du --max-depth=2 .",
+            "tree -L 2",
+            "find . -name '*.pdf' -type f",
+            "find . -maxdepth 1 -newer ./a",
+            "wc -l -- a b",
+            "uname -a",
+            "git status -sb",
+        ] {
+            assert_eq!(one(l).class, Class::Metadata, "{l:?}");
+        }
+    }
+
+    /// Security review M1: a path, combined flags, `+refspec`, launchers.
+    #[test]
+    fn always_cannot_reach_a_deleter() {
+        for l in [
+            "/bin/rm -rf .",
+            "/usr/bin/sudo ls",
+            "./rm x",
+            "chmod -fR 700 .",
+            "ln -sf a b",
+            "sed -ni p f",
+            "mv -n -f a b",
+            "cp -rf a b",
+            "git push origin +main",
+            "setsid rm x",
+            "flock f rm x",
+            "busybox rm x",
+            "systemd-run rm x",
+            "ssh host rm -rf /",
+        ] {
+            assert_eq!(one(l).class, Class::Dangerous, "{l:?}");
+        }
+        assert_eq!(one("mv -n a b").class, Class::Other);
+    }
+
+    /// Security review M4: without a sandbox, a vetoed folder under a pane
+    /// is one recursive listing away; nothing runs without asking.
+    #[test]
+    fn unsealed_with_a_veto_in_the_panes_nothing_is_metadata() {
+        let f = fx();
+        let roots = [&f.root];
+        let at = |sealed| Where {
+            cwd: &f.cwd,
+            home: Some(&f.home),
+            roots: &roots,
+            denied: &f.denied,
+            sealed,
+        };
+        assert_eq!(judge_line("ls -R .", &at(true))[0].class, Class::Metadata);
+        assert_eq!(judge_line("ls -R .", &at(false))[0].class, Class::Other);
+        let elsewhere = [vp("file:///etc")];
+        let at = Where {
+            denied: &elsewhere,
+            ..at(false)
+        };
+        assert_eq!(judge_line("ls -R .", &at)[0].class, Class::Metadata);
+    }
+
+    #[test]
+    fn brace_expansion_is_not_a_path() {
+        assert_eq!(classes("ls /home/u/d/{secre,}t"), [Class::Other]);
     }
 
     #[test]

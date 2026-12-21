@@ -1,6 +1,7 @@
 # 0198 - The assistant proposes system commands; the reader runs them in a new tab
 
-- Status: accepted
+- Status: accepted; partly superseded by ADR 0201 (in `ai.run` the assistant
+  runs the command; the tab stays for interactive ones and for `ai.chat`)
 - Date: 2026-12-20
 - Decision makers: Oscar González ("commands now", first of the workbench
   phases), with the rest chosen by the implementer

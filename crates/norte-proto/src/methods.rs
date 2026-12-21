@@ -4042,6 +4042,10 @@ pub enum AiRunEvent {
         step: u32,
         /// The command's own task ([`crate::TaskKind::AiCommand`]).
         task: TaskId,
+        /// The shell line, verbatim: a command that needed no card (it
+        /// only lists names and sizes, or a grant covers it) is still one
+        /// the reader can read, in the step's row.
+        line: String,
         /// It runs in a sandbox that writes only in its folder and the temp
         /// dir; `false` = not isolated.
         sandboxed: bool,

@@ -193,6 +193,7 @@
     "kind": "command_started",
     "step": 3,
     "task": 42,
+    "line": "du -sh *",
     "sandboxed": true
   },
   "ai_run_event_command_done_exit": {

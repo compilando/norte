@@ -124,6 +124,8 @@ pub(crate) struct Reading {
     asked: bool,
     files: u64,
     bytes: u64,
+    /// Commands' output sent (ADR 0201): in the egress, not in `read`'s caps.
+    command_bytes: u64,
     budget_files: u64,
     budget_bytes: u64,
     /// The (files, bytes) the last egress event said.
@@ -151,6 +153,7 @@ impl Reading {
             asked: false,
             files: 0,
             bytes: 0,
+            command_bytes: 0,
             budget_files: u64::from(limits.read_max_files),
             budget_bytes: limits.read_max_bytes,
             egress_said: (0, 0),
@@ -162,13 +165,34 @@ impl Reading {
         (reading, AiRunAnswers { slot })
     }
 
+    /// The provider's configured name, as a consent names it.
+    pub(crate) fn provider(&self) -> &str {
+        &self.provider
+    }
+
+    /// The marker a run's DATA blocks carry, which no content can imitate.
+    pub(crate) fn nonce(&self) -> &str {
+        &self.nonce
+    }
+
+    /// A command's output is about to reach the model (ADR 0201): it counts
+    /// in "what left", under `how` the reader let it run. It does not count
+    /// against `read`'s caps.
+    pub(crate) fn add_command_bytes(&mut self, bytes: u64, how: AiConsentHow) {
+        self.command_bytes += bytes;
+        if how == AiConsentHow::Once {
+            self.asked = true;
+        }
+    }
+
     /// The egress event — the run's totals so far — when they grew since
     /// the last one; and its log line, with the numbers and no names.
     pub(crate) fn egress(&mut self) -> Option<AiRunEvent> {
-        if self.egress_said == (self.files, self.bytes) {
+        let bytes = self.bytes + self.command_bytes;
+        if self.egress_said == (self.files, bytes) {
             return None;
         }
-        self.egress_said = (self.files, self.bytes);
+        self.egress_said = (self.files, bytes);
         let how = if self.local {
             AiConsentHow::Local
         } else if self.asked {
@@ -179,14 +203,14 @@ impl Reading {
         tracing::info!(
             provider = %self.provider,
             files = self.files,
-            bytes = self.bytes,
+            bytes,
             how = ?how,
             "ai content egress"
         );
         Some(AiRunEvent::Egress {
             provider: self.provider.clone(),
             files: self.files,
-            bytes: self.bytes,
+            bytes,
             how,
         })
     }

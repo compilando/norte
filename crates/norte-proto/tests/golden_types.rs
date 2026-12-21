@@ -1694,6 +1694,7 @@ fn check_methods_ai_commands(fixtures: &BTreeMap<String, Value>) {
         &AiRunEvent::CommandStarted {
             step: 3,
             task: norte_proto::TaskId::new(42),
+            line: "du -sh *".into(),
             sandboxed: true,
         },
     );

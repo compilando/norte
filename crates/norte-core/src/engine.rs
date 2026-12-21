@@ -77,7 +77,7 @@ pub struct Engine {
     /// the warnings are dropped (the connector's `tracing::warn!` persists in
     /// the log).
     connection_observer: RwLock<Option<Arc<dyn crate::connect::ConnectionObserver>>>,
-    sched: Scheduler,
+    pub(crate) sched: Scheduler,
     observer: Arc<dyn MutationObserver>,
     /// Whether someone already took the hook dispatcher (ADR 0100): it belongs to ONE.
     hooks_taken: std::sync::atomic::AtomicBool,
@@ -177,6 +177,10 @@ pub struct Engine {
     /// How long a run may go without the reader being asked anything
     /// (`ai.run`'s deadline, in ms); shortened by tests.
     ai_run_max_ms: std::sync::atomic::AtomicU64,
+    /// Where a task the engine starts on its own goes to be seen and
+    /// stopped (`task.list`, `task.cancel`): the daemon's registry. `None`
+    /// = nobody lists it (embedded); the task still runs.
+    task_sink: std::sync::Mutex<Option<TaskSink>>,
     /// Search index (M4, ADR 0034). `None` = no index (`index.*` →
     /// `Unsupported`, fail-closed like AI). Injected with
     /// [`Self::with_index`]; the daemon installs it.
@@ -349,6 +353,10 @@ impl PolicyChecker {
 
 type AnswerMap = std::sync::Mutex<std::collections::HashMap<TaskId, crate::ai_read::AiRunAnswers>>;
 
+/// Takes a task the engine started on its own, for whoever lists and stops
+/// tasks ([`Engine::set_task_sink`]).
+pub type TaskSink = Arc<dyn Fn(TaskHandle, crate::journal::Actor) + Send + Sync>;
+
 /// A run's answer handle in the engine's map, for as long as this lives.
 struct AnswerRegistration<'a> {
     map: &'a AnswerMap,
@@ -416,6 +424,7 @@ impl Engine {
             )),
             ai_answers: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             ai_run_max_ms: std::sync::atomic::AtomicU64::new(5 * 60 * 1000),
+            task_sink: std::sync::Mutex::new(None),
             index: None,
             spool: RwLock::new(None),
             batch_reports: std::sync::Mutex::new(std::collections::VecDeque::new()),
@@ -691,7 +700,7 @@ impl Engine {
     /// with the observer, with attempts serialized under its lock and the
     /// handle destroyed on release. Since #179 opening is no longer unique;
     /// what stays unique is the OWNER at every instant.
-    async fn journal(&self) -> Option<Arc<crate::journal::SqliteJournal>> {
+    pub(crate) async fn journal(&self) -> Option<Arc<crate::journal::SqliteJournal>> {
         match &self.journal {
             JournalSource::None => None,
             JournalSource::Open(j) => Some(Arc::clone(j)),
@@ -1532,6 +1541,29 @@ impl Engine {
             u64::try_from(d.as_millis()).unwrap_or(u64::MAX),
             std::sync::atomic::Ordering::Relaxed,
         );
+    }
+
+    /// Gives the tasks the engine starts on its own — an assistant's
+    /// command (ADR 0201) — to `sink`, so `task.list` shows them and
+    /// `task.cancel` stops them. The daemon sets it once at start.
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub fn set_task_sink(&self, sink: TaskSink) {
+        *self.task_sink.lock().expect("task_sink lock is sound") = Some(sink);
+    }
+
+    /// Hands `handle` to the sink, if there is one; without it the task
+    /// runs unlisted.
+    pub(crate) fn adopt_task(&self, handle: TaskHandle, actor: crate::journal::Actor) {
+        let sink = self
+            .task_sink
+            .lock()
+            .expect("task_sink lock is sound")
+            .clone();
+        if let Some(sink) = sink {
+            sink(handle, actor);
+        }
     }
 
     /// Sets the `[ai]` config (opt-in/local-only/denied-paths). Without it

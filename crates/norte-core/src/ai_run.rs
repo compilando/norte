@@ -379,6 +379,8 @@ async fn run_loop(
         }
         step += 1;
         let (tool, path) = describe(&call);
+        // A command looks at the folder it runs in.
+        let path = path.or_else(|| matches!(call, ToolCall::Run(_)).then(|| p.here.clone()));
         send(vec![AiRunEvent::Step {
             step,
             tool: tool.to_owned(),
@@ -443,8 +445,20 @@ async fn run_loop(
                     }
                     _ => Outcome::refused("read needs a skill that sends content"),
                 },
-                // Asked, run and journalled by `Engine::ai_command` (next).
-                ToolCall::Run(_) => Outcome::refused("running commands is not available yet"),
+                ToolCall::Run(args) => {
+                    let cc = crate::ai_cmd::engine::CmdCtx {
+                        roots: &roots,
+                        here: &p.here,
+                        config,
+                        consent: &parts.consent,
+                        out: Out {
+                            tx: out.tx,
+                            task_id: out.task_id,
+                        },
+                        step,
+                    };
+                    engine.ai_command(args, &cc, reading, ctx).await?
+                }
                 other => Outcome::text(engine.run_tool(other, &roots, config, &ctx.cancel).await),
             }
         };
