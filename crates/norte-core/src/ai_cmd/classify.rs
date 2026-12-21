@@ -99,8 +99,11 @@ fn class(prog: &Program<'_>, part: &Part, at: &Where<'_>) -> Class {
         part.piped_in && lists::SHELLS.contains(&first) && args.iter().all(|a| a.starts_with('-'));
     if program.is_empty()
         || prog.steered
-        // A path (`/bin/rm`, `./x`): what it runs is no name the lists know.
-        || first.contains('/')
+        // Left running: it outlives the run, its cancel and its task.
+        || part.background
+        // A path (`/bin/rm`, `./x`), or a name the shell expands (`$X`,
+        // `*`, `~x`): what it runs is no name the lists know.
+        || first.contains(['/', '$', '*', '?', '[', '~'])
         || lists::KEYWORDS.contains(&first)
         || part.redirect == Some(Redirect::File)
         || lists::DANGEROUS.contains(&first)
@@ -200,12 +203,19 @@ fn metadata_args_ok(program: &str, args: &[String], at: &Where<'_>) -> bool {
                     return false;
                 }
             }
-        } else if !operands || !stays_inside(a, at) {
+        } else if !operands || (options && dash_glob(a)) || !stays_inside(a, at) {
             return false;
         }
         i += 1;
     }
     true
+}
+
+/// A glob that may expand to a name starting with `-`, which the program
+/// would read as an option (`du *` and a file `--files0-from=F`). `./*`
+/// cannot; neither can anything after `--`.
+fn dash_glob(arg: &str) -> bool {
+    arg.starts_with(['*', '?', '['])
 }
 
 /// `find`: starting points inside the panes, then an expression made only
@@ -228,7 +238,7 @@ fn find_args_ok(args: &[String], at: &Where<'_>) -> bool {
         }
         if lists::FIND_BARE.contains(&a) {
             expression = true;
-        } else if a.starts_with('-') || expression || !stays_inside(a, at) {
+        } else if a.starts_with('-') || dash_glob(a) || expression || !stays_inside(a, at) {
             return false;
         }
         i += 1;
@@ -605,7 +615,8 @@ mod tests {
     #[test]
     fn a_glob_is_judged_by_its_literal_prefix() {
         assert_eq!(classes("ls ~/d/*.png"), [Class::Metadata]);
-        assert_eq!(classes("ls *.png"), [Class::Metadata]);
+        assert_eq!(classes("ls -- *.png"), [Class::Metadata]);
+        assert_eq!(classes("ls ./*.png"), [Class::Metadata]);
         assert_eq!(classes("ls ~/d*"), [Class::Other], "matches ~/dsecret too");
         assert_eq!(classes("ls /home/u/*/x"), [Class::Other]);
     }
@@ -630,7 +641,6 @@ mod tests {
     #[test]
     fn subcommand_programs_take_two_words() {
         assert_eq!(one("git status").program, "git status");
-        assert_eq!(one("git status").class, Class::Metadata);
         assert_eq!(one("git commit -m x").class, Class::Other);
         assert_eq!(one("git -C repo push --force").program, "git push");
     }
@@ -722,7 +732,6 @@ mod tests {
             "find . -maxdepth 1 -newer ./a",
             "wc -l -- a b",
             "uname -a",
-            "git status -sb",
         ] {
             assert_eq!(one(l).class, Class::Metadata, "{l:?}");
         }
@@ -778,6 +787,78 @@ mod tests {
     #[test]
     fn brace_expansion_is_not_a_path() {
         assert_eq!(classes("ls /home/u/d/{secre,}t"), [Class::Other]);
+    }
+
+    /// A program that runs another one, or a builtin that changes what or
+    /// where later parts run, never rides on a grant (final review 3, 4).
+    #[test]
+    fn launchers_and_steering_builtins_are_dangerous() {
+        for l in [
+            "tmux new -d make",
+            "screen -dm make",
+            "at now",
+            "batch",
+            "run0 ls",
+            "toybox rm x",
+            "setpriv ls",
+            "fakeroot make",
+            "proot ls",
+            "bwrap ls",
+            "expect s.exp",
+            "npx cowsay",
+            "uvx ruff",
+            "trap 'rm x' EXIT",
+            "export X=1",
+            "set -- rm x",
+            "declare -x A=1",
+            "typeset A",
+            "alias ls=rm",
+            "unset PATH",
+            "cd ..",
+            "pushd /",
+            "popd",
+        ] {
+            assert_eq!(classes(l)[0], Class::Dangerous, "{l:?}");
+        }
+        assert_eq!(
+            classes("cd ..; cd secret; ls -la")[0],
+            Class::Dangerous,
+            "a later part runs elsewhere than judged"
+        );
+    }
+
+    #[test]
+    fn a_program_not_named_literally_is_dangerous() {
+        for l in ["$X a", "$@", "* x", "?s", "[l]s", "~x"] {
+            assert_eq!(classes(l), [Class::Dangerous], "{l:?}");
+        }
+    }
+
+    /// A job left running outlives the run, its cancel and its task.
+    #[test]
+    fn a_background_job_is_dangerous() {
+        assert_eq!(classes("sleep 99999 &"), [Class::Dangerous]);
+        assert_eq!(classes("ls & ls"), [Class::Dangerous, Class::Metadata]);
+        assert_eq!(classes("ls && ls"), [Class::Metadata, Class::Metadata]);
+    }
+
+    /// `du *` with a file named `--files0-from=F` reads F (final review 9).
+    #[test]
+    fn a_glob_that_may_start_with_a_dash_needs_the_end_of_options() {
+        assert_eq!(classes("du *"), [Class::Other]);
+        assert_eq!(classes("wc -l ?x"), [Class::Other]);
+        assert_eq!(classes("du -- *"), [Class::Metadata]);
+        assert_eq!(classes("du ./*"), [Class::Metadata]);
+        assert_eq!(classes("find *"), [Class::Other]);
+        assert_eq!(classes("find ./* -name x"), [Class::Metadata]);
+    }
+
+    /// `git status` runs `core.fsmonitor`; `file` prints titles and
+    /// comments a document carries (final review 2, 10).
+    #[test]
+    fn git_status_runs_code_and_file_prints_content() {
+        assert_eq!(classes("git status"), [Class::Other]);
+        assert_eq!(classes("file a.pdf"), [Class::Content]);
     }
 
     #[test]

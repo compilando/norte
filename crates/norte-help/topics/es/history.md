@@ -284,8 +284,9 @@ otra forma; Esc es un no a secas. Intro en la tarjeta no responde nada.
 
 Listar y medir dentro de tus paneles (`ls`, `du`, `df`, `stat`…) corre sin
 preguntar, como el mirar del propio asistente. Una línea que borra,
-sobrescribe, redirige a un fichero, mata procesos o usa `sudo`, o una que
-norte no sabe leer entera, pregunta siempre y nunca ofrece «siempre»; igual
+sobrescribe, redirige a un fichero, mata procesos, usa `sudo`, cambia de
+carpeta (`cd`) o deja algo corriendo (`&`), o una que norte no sabe leer
+entera, pregunta siempre y nunca ofrece «siempre»; igual
 una que imprime lo que dicen los ficheros (`cat`, `grep`, un script), porque
 eso es contenido que sale. Ajustes → IA lista los «siempre» que diste, junto a
 los de ficheros; `[ai] commands = "off"` apaga la ejecución del todo.

@@ -272,8 +272,9 @@ no. Enter on the card answers nothing.
 
 Listing and measuring inside your panes (`ls`, `du`, `df`, `stat`…) runs
 without asking, as the assistant's own looking does. A line that deletes,
-overwrites, redirects into a file, kills or uses `sudo`, or one norte cannot
-read through, asks every time and never offers "always"; so does one that
+overwrites, redirects into a file, kills, uses `sudo`, changes folder (`cd`)
+or leaves something running (`&`), or one norte cannot read through, asks
+every time and never offers "always"; so does one that
 prints what files say (`cat`, `grep`, a script), since that is file content
 leaving. Settings → AI lists the "always" you gave, beside the file ones;
 `[ai] commands = "off"` turns running off altogether.

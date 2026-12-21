@@ -153,7 +153,7 @@ async fn drive(backend: Backend, params: AiRunParams, ch: Channels, stop: Cancel
     let run_max = run_max();
     let deadline = tokio::time::sleep(run_max);
     tokio::pin!(deadline);
-    let mut paused: Option<Duration> = None;
+    let mut clock = norte_core::ai_clock::RunClock::default();
     loop {
         tokio::select! {
             biased;
@@ -170,9 +170,7 @@ async fn drive(backend: Backend, params: AiRunParams, ch: Channels, stop: Cancel
                 // A card the run already moved past is a normal race: its
                 // refusal says nothing the reader needs.
                 let _ = backend.ai_answer(task.id(), ask, answer, note).await;
-                if let Some(left) = paused.take() {
-                    deadline.as_mut().reset(tokio::time::Instant::now() + left);
-                }
+                clock.on_answer(deadline.as_mut());
             }
             batch = rx.recv() => {
                 let Some(batch) = batch else { break };
@@ -180,12 +178,7 @@ async fn drive(backend: Backend, params: AiRunParams, ch: Channels, stop: Cancel
                     .events
                     .iter()
                     .any(|e| matches!(e, AiRunEvent::Turn { .. }));
-                norte_core::ai_clock::run_clock(
-                    &batch.events,
-                    run_max.saturating_mul(3),
-                    &mut paused,
-                    deadline.as_mut(),
-                );
+                clock.on_events(&batch.events, run_max.saturating_mul(3), deadline.as_mut());
                 if tx.send(RunMsg::Events(batch.events)).is_err() {
                     task.cancel();
                     return;

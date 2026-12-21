@@ -43,10 +43,11 @@ const _: () = assert!(
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Sandbox {
     pub bwrap: PathBuf,
-    /// Read-only again inside the working folder: the home's dotfiles when
-    /// the folder is the home or above it, so no command plants a program
-    /// on `PATH` or a line in a shell's startup file for the next one.
-    pub readonly: Vec<PathBuf>,
+    /// Mounts over the writable working folder, in order, each covering
+    /// what came before: what [`plan_layers`] takes back from it, so no
+    /// command plants a program on `PATH` or a line in a shell's startup
+    /// file for the next one, outside the sandbox.
+    pub layers: Vec<Layer>,
     /// Folders under an empty tmpfs: vetoed ones, norte's config and state,
     /// and the sockets a command could reach the reader's session through
     /// (`$XDG_RUNTIME_DIR`: norte's daemon, D-Bus, the keyring, gpg). Each
@@ -54,6 +55,50 @@ pub(crate) struct Sandbox {
     pub hidden: Vec<PathBuf>,
     /// Vetoed files, read as empty (`/dev/null` bound over them).
     pub hidden_files: Vec<PathBuf>,
+}
+
+/// One mount over the working folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Layer {
+    ReadOnly(PathBuf),
+    Writable(PathBuf),
+}
+
+/// What the working folder `cwd` gives back read-only, in order:
+///
+/// - the home, when it is under `cwd`, whole — so a dotfile cannot be
+///   CREATED either (`~/.zshenv`) — with its `plain` entries (not dot, not
+///   links, as the caller listed them) writable again;
+/// - `cwd` itself when it is inside a dot folder of the home (`~/.config`:
+///   startup files, autostart, user units), which a grant given at `~`
+///   covers;
+/// - the `PATH` folders under `cwd`, last, over a plain entry they sit in.
+pub(crate) fn plan_layers(
+    cwd: &Path,
+    home: Option<&Path>,
+    path: &[PathBuf],
+    plain: &[PathBuf],
+) -> Vec<Layer> {
+    let mut layers = Vec::new();
+    if let Some(home) = home {
+        if home.starts_with(cwd) {
+            layers.push(Layer::ReadOnly(home.to_path_buf()));
+            layers.extend(plain.iter().cloned().map(Layer::Writable));
+        } else if cwd.strip_prefix(home).is_ok_and(|rest| {
+            rest.components()
+                .next()
+                .is_some_and(|c| c.as_os_str().as_encoded_bytes().starts_with(b"."))
+        }) {
+            return vec![Layer::ReadOnly(cwd.to_path_buf())];
+        }
+    }
+    layers.extend(
+        path.iter()
+            .filter(|p| p.is_absolute() && p.starts_with(cwd))
+            .cloned()
+            .map(Layer::ReadOnly),
+    );
+    layers
 }
 
 /// `bwrap` at a fixed path owned by root and writable by nobody else: one
@@ -115,8 +160,12 @@ pub(crate) fn argv(line: &str, cwd: &Path, sandbox: Option<&Sandbox>) -> (OsStri
     .map(OsString::from)
     .into();
     a.extend(["--bind".into(), cwd.into(), cwd.into()]);
-    for p in &sb.readonly {
-        a.extend(["--ro-bind".into(), p.into(), p.into()]);
+    for layer in &sb.layers {
+        let (how, p) = match layer {
+            Layer::ReadOnly(p) => ("--ro-bind", p),
+            Layer::Writable(p) => ("--bind", p),
+        };
+        a.extend([how.into(), p.into(), p.into()]);
     }
     for dir in &sb.hidden {
         a.extend(["--tmpfs".into(), dir.into()]);
@@ -570,6 +619,63 @@ mod tests {
         );
     }
 
+    fn ro(p: &str) -> Layer {
+        Layer::ReadOnly(p.into())
+    }
+
+    fn rw(p: &str) -> Layer {
+        Layer::Writable(p.into())
+    }
+
+    /// Final review 1: with the pane at `~`, a granted program could CREATE
+    /// `~/.zshenv`, which only existing dotfiles bound read-only did not
+    /// stop. The home goes read-only whole and its plain entries come back.
+    #[test]
+    fn the_home_is_read_only_but_for_its_plain_entries() {
+        let path = ["/home/u/bin".into(), "/usr/bin".into()];
+        let plain = ["/home/u/docs".into(), "/home/u/bin".into()];
+        let home = Path::new("/home/u");
+        assert_eq!(
+            plan_layers(Path::new("/home/u"), Some(home), &path, &plain),
+            [
+                ro("/home/u"),
+                rw("/home/u/docs"),
+                rw("/home/u/bin"),
+                ro("/home/u/bin")
+            ]
+        );
+        assert_eq!(
+            plan_layers(Path::new("/home"), Some(home), &[], &plain),
+            [ro("/home/u"), rw("/home/u/docs"), rw("/home/u/bin")],
+            "above the home too"
+        );
+    }
+
+    /// A grant given at `~` covers `~/.config` too: inside a dot folder of
+    /// the home nothing is writable.
+    #[test]
+    fn inside_a_dot_folder_of_the_home_nothing_is_writable() {
+        let home = Path::new("/home/u");
+        assert_eq!(
+            plan_layers(Path::new("/home/u/.config/fish"), Some(home), &[], &[]),
+            [ro("/home/u/.config/fish")]
+        );
+    }
+
+    #[test]
+    fn a_path_folder_under_the_work_folder_is_read_only() {
+        let path = ["/home/u/p/bin".into(), "/usr/bin".into()];
+        assert_eq!(
+            plan_layers(
+                Path::new("/home/u/p"),
+                Some(Path::new("/home/u")),
+                &path,
+                &[]
+            ),
+            [ro("/home/u/p/bin")]
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn argv_without_sandbox_is_sh_c() {
@@ -583,7 +689,7 @@ mod tests {
     fn argv_with_sandbox_binds_cwd_and_tmp_and_hides_denied() {
         let sb = Sandbox {
             bwrap: "/usr/bin/bwrap".into(),
-            readonly: vec!["/w/.local".into()],
+            layers: vec![ro("/w"), rw("/w/docs"), ro("/w/.local")],
             hidden: vec!["/w/secret".into(), "/home/u/.config/norte".into()],
             hidden_files: vec!["/w/.netrc".into()],
         };
@@ -605,6 +711,12 @@ mod tests {
             "--bind",
             "/w",
             "/w",
+            "--ro-bind",
+            "/w",
+            "/w",
+            "--bind",
+            "/w/docs",
+            "/w/docs",
             "--ro-bind",
             "/w/.local",
             "/w/.local",
@@ -809,5 +921,42 @@ mod tests {
             String::from_utf8_lossy(&ran.output)
         );
         assert!(work.join("made").exists());
+    }
+
+    /// Final review 1, end to end: at the home, no startup file can be
+    /// created, and its plain folders stay writable.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn bwrap_at_the_home_creates_no_startup_file() {
+        let Some(bwrap) = find_bwrap() else {
+            eprintln!("no bwrap: skipped");
+            return;
+        };
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("tmp");
+        let home = root.path().join("home");
+        let docs = home.join("docs");
+        std::fs::create_dir_all(&docs).expect("mkdir");
+        let sb = Sandbox {
+            bwrap,
+            layers: plan_layers(&home, Some(&home), &[], std::slice::from_ref(&docs)),
+            ..Sandbox::default()
+        };
+        let (tx, _rx) = mpsc::channel(4);
+        let ran = run_line(
+            argv("touch .zshenv; touch docs/x", &home, Some(&sb)),
+            &home,
+            scrubbed_env(),
+            Duration::from_secs(20),
+            &CancellationToken::new(),
+            &tx,
+        )
+        .await
+        .expect("runs");
+        assert!(
+            !home.join(".zshenv").exists(),
+            "{:?}",
+            String::from_utf8_lossy(&ran.output)
+        );
+        assert!(docs.join("x").exists());
     }
 }

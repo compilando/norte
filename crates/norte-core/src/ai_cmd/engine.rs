@@ -395,25 +395,30 @@ async fn sandbox_for(
     };
     crate::blocking::spawn_blocking(move || {
         // Inside a writable folder, what a command could change to run
-        // code later: the `PATH` folders, and the home's dotfiles (shell
-        // startup files, `~/.config`, `~/.local/bin`).
-        let mut readonly: Vec<PathBuf> = std::env::var_os("PATH")
-            .map(|p| std::env::split_paths(&p).collect())
+        // code later: the `PATH` folders and the home's dot entries.
+        let path: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).filter(|d| d.is_dir()).collect())
             .unwrap_or_default();
-        if let Some(home) = home.filter(|h| h.starts_with(&cwd))
-            && let Ok(entries) = std::fs::read_dir(&home)
-        {
-            readonly.extend(
+        // The home's plain entries, which come back writable; a link stays
+        // read-only (`bwrap` would follow it out).
+        let plain: Vec<PathBuf> = home
+            .as_ref()
+            .filter(|h| h.starts_with(&cwd))
+            .and_then(|h| std::fs::read_dir(h).ok())
+            .map(|entries| {
                 entries
                     .flatten()
-                    .filter(|e| e.file_name().as_encoded_bytes().starts_with(b"."))
-                    .map(|e| e.path()),
-            );
-        }
-        readonly.retain(|p| p.is_absolute() && p.starts_with(&cwd) && p.exists());
+                    .filter(|e| {
+                        !e.file_name().as_encoded_bytes().starts_with(b".")
+                            && e.file_type().is_ok_and(|t| t.is_dir() || t.is_file())
+                    })
+                    .map(|e| e.path())
+                    .collect()
+            })
+            .unwrap_or_default();
         Sandbox {
             bwrap,
-            readonly,
+            layers: exec::plan_layers(&cwd, home.as_deref(), &path, &plain),
             // `bwrap` wants a folder under a tmpfs and a file under
             // `/dev/null`; what does not exist holds nothing to hide.
             hidden: closed.iter().filter(|p| p.is_dir()).cloned().collect(),

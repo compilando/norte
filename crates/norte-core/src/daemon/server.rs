@@ -6294,7 +6294,7 @@ async fn handle_ai_run(
         let deadline = tokio::time::sleep(run_max);
         tokio::pin!(deadline);
         let mut expired = false;
-        let mut paused: Option<std::time::Duration> = None;
+        let mut clock = norte_client::ai_clock::RunClock::default();
         loop {
             let events = tokio::select! {
                 // The owner left while the model thinks: nobody would read
@@ -6308,20 +6308,14 @@ async fn handle_ai_run(
                     token.cancel();
                     continue;
                 }
-                () = resumed.notified(), if paused.is_some() => {
-                    let left = paused.take().unwrap_or_default();
-                    deadline.as_mut().reset(tokio::time::Instant::now() + left);
+                () = resumed.notified(), if clock.is_paused() => {
+                    clock.on_answer(deadline.as_mut());
                     continue;
                 }
                 e = rx.recv() => e,
             };
             let Some(events) = events else { break };
-            norte_client::ai_clock::run_clock(
-                &events.events,
-                ask_max,
-                &mut paused,
-                deadline.as_mut(),
-            );
+            clock.on_events(&events.events, ask_max, deadline.as_mut());
             let notif = Notification {
                 jsonrpc: norte_proto::wire::JsonRpcVersion,
                 method: methods::AI_EVENTS.into(),

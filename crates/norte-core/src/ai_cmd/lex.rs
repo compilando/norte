@@ -28,6 +28,8 @@ pub(crate) struct Part {
     pub redirect: Option<Redirect>,
     /// It reads the previous command's output (`a | b`).
     pub piped_in: bool,
+    /// It runs in the background (`a &`): the shell does not wait for it.
+    pub background: bool,
 }
 
 impl Part {
@@ -217,7 +219,10 @@ pub(crate) fn split(line: &str) -> Result<Vec<Part>, Unparsed> {
                     }
                     lx.next = Next::OutTarget;
                 }
-                _ => lx.end_part(false)?,
+                _ => {
+                    lx.part.background = true;
+                    lx.end_part(false)?;
+                }
             },
             '|' => match chars.peek() {
                 Some('|') => {

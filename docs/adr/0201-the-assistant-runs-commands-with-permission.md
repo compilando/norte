@@ -42,16 +42,25 @@ a shell splits it, is judged into one class (spec §4.2):
   named by path (`/bin/rm`), one steered by what comes before it (a
   `VAR=value`, a wrapper's option such as `env -S` or `exec -a`, `nohup`,
   `git -c`), a launcher that runs a program named in its arguments
-  (`setsid`, `flock`, `busybox`, `systemd-run`, `ssh host cmd`, …), and a
-  forced `git push +ref`. Flags match inside clusters (`-fR` has `-R`).
+  (`setsid`, `flock`, `busybox`, `systemd-run`, `tmux`, `npx`, `at`,
+  `ssh host cmd`, …), a builtin that changes what or where the next parts
+  run (`cd`, `pushd`, `export`, `set`, `alias`, `trap`, …: a later part
+  would run elsewhere than it was judged), a name the shell expands (`$X`,
+  `*`, `~x`), a job sent to the background with `&` (it would outlive the
+  run, its cancel and its task), and a forced `git push +ref`. Flags match
+  inside clusters (`-fR` has `-R`).
 - **Metadata** (`ls`, `du`, `stat`, …, only over the panes' folders): runs
   without asking; its output is what `list` would have sent anyway. Its
   options are an ALLOWLIST per program (`lists::METADATA_FLAGS`, `find` has
   its own): an option that reads a list of files (`--files0-from`), writes
   one (`tree -o`) or sets something (`date -s`) is not in it, and the line
-  asks. No metadata on Windows (the lexer is POSIX's, not PowerShell's), and
-  none without a sandbox when a closed folder lies inside a pane (`ls -R`
-  would walk into it).
+  asks; so does a glob that may expand to a name starting with `-` (`du *`
+  and a file called `--files0-from=F`) unless `--` comes before it. Not
+  metadata: `file`, which prints the titles and comments a document
+  carries (content), and `git status`, which runs a repository's own
+  `core.fsmonitor` (other). No metadata on Windows (the lexer is POSIX's,
+  not PowerShell's), and none without a sandbox when a closed folder lies
+  inside a pane (`ls -R` would walk into it).
 - **Content** (`cat`, `grep`, interpreters, …): asks every time.
 - **Other**: asks, and offers "always for `<program>` in this folder" — not
   on Windows, for the same reason as above. "Always" for a program that
@@ -76,9 +85,12 @@ then:
 - the reader's session hidden: `$XDG_RUNTIME_DIR`, `/run/user`, `/run/dbus`
   (norte's own daemon socket, D-Bus and through it the keyring, the gpg and
   ssh agents), and its own IPC namespace;
-- read-only again inside a writable folder: the `PATH` folders and, when
-  the folder is the home or above it, the home's dotfiles, so a command
-  cannot plant code that a later one, or the reader's shell, runs.
+- read-only again inside a writable folder, so a command cannot plant code
+  that a later one, or the reader's shell, runs: the `PATH` folders; when
+  the folder is the home or above it, the home itself, with only its plain
+  entries (not dot, not links) writable again, so no startup file can be
+  CREATED (`~/.zshenv`) either; and when the folder is inside a dot folder
+  of the home (`~/.config`, which a grant given at `~` covers), all of it.
 
 What it does not hide: abstract Unix sockets (X11's among them), which need
 a network namespace, and that would take the network the reader may have
@@ -88,7 +100,10 @@ written, absolute or under `~`; `cd ..; cd x` walks past it. The card says
 
 The command is a task of its own (`TaskKind::AiCommand`, the daemon's
 `task.list`/`task.cancel`), stopped with the run; the run's clock stops while
-it runs, bounded by the command's own ten-minute ceiling. Each one is
+it runs, bounded by the command's own ten-minute ceiling. The clock
+(`norte_client::ai_clock::RunClock`, shared by the daemon and both panels)
+knows WHY it stopped: an answer resumes a question only, since the command a
+"yes" let start may already be running when the answer is seen. Each one is
 journaled `Irreversible` with the line and sandbox as its reference BEFORE
 it starts, so a cancelled run or a client gone mid-command still leaves the
 entry. Its output counts in the run's egress unless every part was
