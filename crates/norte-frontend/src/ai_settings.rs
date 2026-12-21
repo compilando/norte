@@ -331,6 +331,8 @@ impl AiSection {
                 skill: c.skill,
                 provider: c.provider,
                 root: c.root,
+                kind: c.kind,
+                program: c.program,
             }),
             None => AiEffect::None,
         }
@@ -969,6 +971,8 @@ mod tests {
             provider: "work".into(),
             root: norte_proto::VPath::parse("file:///casa").expect("vpath"),
             granted_ms: 1,
+            kind: norte_proto::methods::AiConsentKind::Content,
+            program: String::new(),
         };
         s.set_consents(vec![grant.clone()]);
         s.set_status(&status(&["work", "home"]));

@@ -1856,6 +1856,7 @@ impl HostBackend for norte_client::RemoteBackend {
                     task_id: task,
                     ask,
                     answer,
+                    note: None,
                 })
                 .await
                 .map(|_| ())

@@ -2375,6 +2375,7 @@ gui-task-kind-combine = juntar
 gui-task-kind-sync-plan = plan
 gui-task-kind-sync = sincronizar
 gui-task-kind-ai-run = asistente
+gui-task-kind-ai-command = orden del asistente
 # La lanzó OTRO cliente de la misma sesión. Se pinta igual y se cancela igual
 # —es la misma sesión—, pero el tablero lo dice: una operación que uno no ha
 # pedido y no se distingue de las suyas es una sorpresa.

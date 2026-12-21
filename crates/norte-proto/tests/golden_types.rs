@@ -722,6 +722,23 @@ fn golden_task_progress() {
                 },
             ),
             (
+                // 1.1.0: TaskKind::AiCommand, a shell line an assistant
+                // run was allowed to run. No count: a command reports none.
+                "running_ai_command",
+                TaskProgress {
+                    task_id: TaskId::new(42),
+                    kind: TaskKind::AiCommand,
+                    state: TaskState::Running,
+                    bytes_done: 0,
+                    bytes_total: None,
+                    entries_done: 0,
+                    entries_total: None,
+                    current: Some(vpath("file:///casa/docs")),
+                    unreadable: None,
+                    unvisited: None,
+                },
+            ),
+            (
                 // 0.50.0 (#132): TaskKind::Split. Both totals are known
                 // from the start —the file's size and the whole split—, so
                 // it is one of the few honest bars end to end. `current` is
@@ -1296,10 +1313,15 @@ fn golden_methods() {
     // each of its three closed vocabularies. 266 → 286: reading files —
     // every ask, egress and answer value, an ask without `first`,
     // consents, both results, and a later value of each new vocabulary,
-    // alone and nested in an ask.
+    // alone and nested in an ask. 286 → 299: running commands (ADR 0201)
+    // — the command ask, the output, the handover, a command's start and
+    // each way it ends, a no with a note, command grants, a grant with no
+    // kind, and a later value of each new vocabulary. 299 → 303: an ask
+    // offering no "always", a command dead by a signal, and both later
+    // values nested.
     assert_eq!(
         fixtures.len(),
-        286,
+        303,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -1588,11 +1610,176 @@ fn check_methods_ai_documents(fixtures: &BTreeMap<String, Value>) {
                 task_id: norte_proto::TaskId::new(41),
                 ask: 1,
                 answer,
+                note: None,
             },
         );
     }
     check_methods_ai_consents(fixtures);
     check_methods_ai_documents_later(fixtures);
+    check_methods_ai_commands(fixtures);
+}
+
+/// Running commands (1.1.0, ADR 0201): the card, the live tail, the
+/// handover, a command step's start and end, a no with its note, the
+/// command grants — one fixture per value of every closed vocabulary.
+#[allow(clippy::too_many_lines)]
+fn check_methods_ai_commands(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::{
+        AiAnswerParams, AiCommandKill, AiConsentInfo, AiConsentKind, AiConsentRevokeParams,
+        AiRunAnswer, AiRunAsk, AiRunEvent,
+    };
+    check_one(
+        fixtures,
+        "ai_run_event_ask_command",
+        &AiRunEvent::Ask {
+            id: 6,
+            ask: AiRunAsk::Command {
+                line: "img2pdf *.png -o capturas.pdf".to_owned(),
+                cwd: vpath("file:///casa/docs"),
+                why: "one PDF with the screenshots".to_owned(),
+                provider: "claude".to_owned(),
+                sandboxed: true,
+                offers_always: true,
+                programs: vec!["img2pdf".to_owned()],
+            },
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_run_event_output",
+        &AiRunEvent::Output {
+            step: 3,
+            lines: vec!["page 1".to_owned(), "page 2".to_owned()],
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_run_event_handover",
+        &AiRunEvent::Handover {
+            line: "sudo apt install img2pdf".to_owned(),
+            shell: "sh".to_owned(),
+            cwd: vpath("file:///casa/docs"),
+        },
+    );
+    // No "always" on offer, so no programs: the field is left out.
+    check_one(
+        fixtures,
+        "ai_run_event_ask_command_no_always",
+        &AiRunEvent::Ask {
+            id: 7,
+            ask: AiRunAsk::Command {
+                line: "rm capturas/*.png".to_owned(),
+                cwd: vpath("file:///casa/docs"),
+                why: "the PDF has them".to_owned(),
+                provider: "claude".to_owned(),
+                sandboxed: false,
+                offers_always: false,
+                programs: Vec::new(),
+            },
+        },
+    );
+    // Died by a signal: neither an exit code nor a reason of ours.
+    check_one(
+        fixtures,
+        "ai_run_event_command_done_signal",
+        &AiRunEvent::CommandDone {
+            step: 3,
+            exit: None,
+            killed: None,
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_run_event_command_started",
+        &AiRunEvent::CommandStarted {
+            step: 3,
+            task: norte_proto::TaskId::new(42),
+            sandboxed: true,
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_run_event_command_done_exit",
+        &AiRunEvent::CommandDone {
+            step: 3,
+            exit: Some(0),
+            killed: None,
+        },
+    );
+    for (name, kill) in [
+        ("ai_run_event_command_done_timeout", AiCommandKill::Timeout),
+        ("ai_run_event_command_done_cancel", AiCommandKill::Cancel),
+    ] {
+        check_one(
+            fixtures,
+            name,
+            &AiRunEvent::CommandDone {
+                step: 3,
+                exit: None,
+                killed: Some(kill),
+            },
+        );
+    }
+    check_one(
+        fixtures,
+        "ai_answer_params_no_note",
+        &AiAnswerParams {
+            task_id: norte_proto::TaskId::new(41),
+            ask: 6,
+            answer: AiRunAnswer::No,
+            note: Some("use pdfunite".to_owned()),
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_consent_info_command",
+        &AiConsentInfo {
+            skill: String::new(),
+            provider: "claude".to_owned(),
+            root: vpath("file:///casa/docs"),
+            granted_ms: 1_766_000_000_000,
+            kind: AiConsentKind::Command,
+            program: "img2pdf".to_owned(),
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_consent_revoke_params_command",
+        &AiConsentRevokeParams {
+            skill: String::new(),
+            provider: "claude".to_owned(),
+            root: vpath("file:///casa/docs"),
+            kind: AiConsentKind::Command,
+            program: "img2pdf".to_owned(),
+        },
+    );
+    // A store or a peer from before commands: a grant with no kind is one
+    // for content.
+    let old: AiConsentInfo =
+        serde_json::from_value(fixtures["ai_consent_info_without_kind"].clone()).expect("reads");
+    assert_eq!(old.kind, AiConsentKind::Content);
+    assert_eq!(old.program, "");
+    let kill: AiCommandKill =
+        serde_json::from_value(fixtures["ai_command_kill_later"].clone()).expect("reads");
+    assert_eq!(kill, AiCommandKill::Unknown);
+    let kind: AiConsentKind =
+        serde_json::from_value(fixtures["ai_consent_kind_later"].clone()).expect("reads");
+    assert_eq!(kind, AiConsentKind::Unknown);
+    // And nested, as a client receives them: the whole event, the whole
+    // list, still parse.
+    let done: AiRunEvent =
+        serde_json::from_value(fixtures["ai_run_event_command_done_later"].clone()).expect("reads");
+    assert_eq!(
+        done,
+        AiRunEvent::CommandDone {
+            step: 3,
+            exit: None,
+            killed: Some(AiCommandKill::Unknown)
+        }
+    );
+    let list: norte_proto::methods::AiConsentsResult =
+        serde_json::from_value(fixtures["ai_consents_result_later_kind"].clone()).expect("reads");
+    assert_eq!(list.consents[0].kind, AiConsentKind::Unknown);
 }
 
 /// The standing grants, and both results.
@@ -1607,6 +1794,8 @@ fn check_methods_ai_consents(fixtures: &BTreeMap<String, Value>) {
                 provider: "claude".to_owned(),
                 root: vpath("file:///casa/docs"),
                 granted_ms: 1_766_000_000_000,
+                kind: norte_proto::methods::AiConsentKind::Content,
+                program: String::new(),
             }],
         },
     );
@@ -1617,6 +1806,8 @@ fn check_methods_ai_consents(fixtures: &BTreeMap<String, Value>) {
             skill: "read".to_owned(),
             provider: "claude".to_owned(),
             root: vpath("file:///casa/docs"),
+            kind: norte_proto::methods::AiConsentKind::Content,
+            program: String::new(),
         },
     );
     check_one(

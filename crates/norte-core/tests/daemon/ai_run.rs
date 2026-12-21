@@ -333,6 +333,7 @@ fn answer(task_id: u64, ask: u32, answer: methods::AiRunAnswer) -> methods::AiAn
         task_id: norte_proto::TaskId::new(task_id),
         ask,
         answer,
+        note: None,
     }
 }
 
@@ -476,7 +477,19 @@ async fn consents_list_and_revoke() {
         skill: g.skill.clone(),
         provider: g.provider.clone(),
         root: g.root.clone(),
+        kind: g.kind,
+        program: g.program.clone(),
     };
+    // Naming another kind revokes nothing of this one.
+    let other_kind = methods::AiConsentRevokeParams {
+        kind: methods::AiConsentKind::Command,
+        ..revoke.clone()
+    };
+    let r: methods::AiConsentRevokeResult = c
+        .call(methods::AI_CONSENT_REVOKE, &other_kind)
+        .await
+        .expect("revoke a command grant");
+    assert!(!r.removed, "a command revoke took a content grant");
     let r: methods::AiConsentRevokeResult = c
         .call(methods::AI_CONSENT_REVOKE, &revoke)
         .await
@@ -510,6 +523,8 @@ async fn an_agent_may_not_see_or_change_consents() {
         skill: "read".into(),
         provider: "remote".into(),
         root: vp("mem:///"),
+        kind: methods::AiConsentKind::Content,
+        program: String::new(),
     };
     let err = agent
         .call::<_, methods::AiConsentRevokeResult>(methods::AI_CONSENT_REVOKE, &revoke)

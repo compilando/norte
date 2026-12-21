@@ -1489,6 +1489,11 @@ impl Engine {
         &self,
         p: &norte_proto::methods::AiConsentRevokeParams,
     ) -> Result<bool, Error> {
+        if p.kind != norte_proto::methods::AiConsentKind::Content {
+            // Only content grants exist so far; a revoke naming another
+            // kind must not take one of them.
+            return Ok(false);
+        }
         let store = Arc::clone(&self.ai_consent);
         let (skill, provider, root) = (p.skill.clone(), p.provider.clone(), p.root.clone());
         crate::blocking::spawn_blocking(move || {

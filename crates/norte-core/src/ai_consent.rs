@@ -190,6 +190,8 @@ impl ConsentStore {
                 provider: g.key.provider.clone(),
                 root: g.key.root.clone(),
                 granted_ms: g.granted_ms,
+                kind: norte_proto::methods::AiConsentKind::Content,
+                program: String::new(),
             })
             .collect()
     }

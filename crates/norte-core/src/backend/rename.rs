@@ -245,6 +245,7 @@ impl Backend {
                     task_id,
                     ask,
                     answer,
+                    note: None,
                 })
                 .await
                 .map(|_| ()),

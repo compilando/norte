@@ -130,6 +130,115 @@
     "provider": "claude",
     "root": "file:///casa/docs"
   },
+  "ai_run_event_ask_command": {
+    "kind": "ask",
+    "id": 6,
+    "ask": {
+      "kind": "command",
+      "line": "img2pdf *.png -o capturas.pdf",
+      "cwd": "file:///casa/docs",
+      "why": "one PDF with the screenshots",
+      "provider": "claude",
+      "sandboxed": true,
+      "offers_always": true,
+      "programs": ["img2pdf"]
+    }
+  },
+  "ai_run_event_output": {
+    "kind": "output",
+    "step": 3,
+    "lines": ["page 1", "page 2"]
+  },
+  "ai_run_event_handover": {
+    "kind": "handover",
+    "line": "sudo apt install img2pdf",
+    "shell": "sh",
+    "cwd": "file:///casa/docs"
+  },
+  "ai_run_event_ask_command_no_always": {
+    "kind": "ask",
+    "id": 7,
+    "ask": {
+      "kind": "command",
+      "line": "rm capturas/*.png",
+      "cwd": "file:///casa/docs",
+      "why": "the PDF has them",
+      "provider": "claude",
+      "sandboxed": false,
+      "offers_always": false
+    }
+  },
+  "ai_run_event_command_done_signal": {
+    "kind": "command_done",
+    "step": 3
+  },
+  "ai_run_event_command_done_later": {
+    "kind": "command_done",
+    "step": 3,
+    "killed": "oom"
+  },
+  "ai_consents_result_later_kind": {
+    "consents": [
+      {
+        "skill": "",
+        "provider": "claude",
+        "root": "file:///casa/docs",
+        "granted_ms": 0,
+        "kind": "network",
+        "program": "ping"
+      }
+    ]
+  },
+  "ai_run_event_command_started": {
+    "kind": "command_started",
+    "step": 3,
+    "task": 42,
+    "sandboxed": true
+  },
+  "ai_run_event_command_done_exit": {
+    "kind": "command_done",
+    "step": 3,
+    "exit": 0
+  },
+  "ai_run_event_command_done_timeout": {
+    "kind": "command_done",
+    "step": 3,
+    "killed": "timeout"
+  },
+  "ai_run_event_command_done_cancel": {
+    "kind": "command_done",
+    "step": 3,
+    "killed": "cancel"
+  },
+  "ai_answer_params_no_note": {
+    "task_id": 41,
+    "ask": 6,
+    "answer": "no",
+    "note": "use pdfunite"
+  },
+  "ai_consent_info_command": {
+    "skill": "",
+    "provider": "claude",
+    "root": "file:///casa/docs",
+    "granted_ms": 1766000000000,
+    "kind": "command",
+    "program": "img2pdf"
+  },
+  "ai_consent_revoke_params_command": {
+    "skill": "",
+    "provider": "claude",
+    "root": "file:///casa/docs",
+    "kind": "command",
+    "program": "img2pdf"
+  },
+  "ai_consent_info_without_kind": {
+    "skill": "read",
+    "provider": "claude",
+    "root": "file:///casa/docs",
+    "granted_ms": 0
+  },
+  "ai_command_kill_later": "oom",
+  "ai_consent_kind_later": "network",
   "ai_answer_result": {},
   "ai_consent_revoke_result": { "removed": true },
   "ai_run_ask_later": { "kind": "pick_one", "options": [] },

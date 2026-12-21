@@ -1,7 +1,7 @@
 {
   "$defs": {
     "AiAnswerParams": {
-      "description": "Params of [`AI_ANSWER`]; the result is [`AiAnswerResult`].\n\n```\nuse norte_proto::methods::{AiAnswerParams, AiRunAnswer};\nlet p = AiAnswerParams {\n    task_id: norte_proto::TaskId::new(3), ask: 1, answer: AiRunAnswer::No,\n};\nassert!(serde_json::to_string(&p).unwrap().contains(\"\\\"no\\\"\"));\n```",
+      "description": "Params of [`AI_ANSWER`]; the result is [`AiAnswerResult`].\n\n```\nuse norte_proto::methods::{AiAnswerParams, AiRunAnswer};\nlet p = AiAnswerParams {\n    task_id: norte_proto::TaskId::new(3), ask: 1, answer: AiRunAnswer::No,\n    note: None,\n};\nassert!(serde_json::to_string(&p).unwrap().contains(\"\\\"no\\\"\"));\n```",
       "properties": {
         "answer": {
           "$ref": "#/$defs/AiRunAnswer",
@@ -12,6 +12,13 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "note": {
+          "description": "With [`AiRunAnswer::No`] to an [`AiRunAsk::Command`]: what the\nreader tells the model to do instead. At most\n[`AI_ANSWER_NOTE_MAX`] characters (`chars()`), else\n`INVALID_PARAMS`; ignored with any other answer.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "task_id": {
           "$ref": "#/$defs/TaskId",
@@ -194,6 +201,26 @@
         }
       ]
     },
+    "AiCommandKill": {
+      "description": "Why a command of an assistant run was killed ([`AiRunEvent::CommandDone`]).\n\n```\nuse norte_proto::methods::AiCommandKill;\nassert_eq!(serde_json::to_string(&AiCommandKill::Timeout).unwrap(), \"\\\"timeout\\\"\");\n```",
+      "oneOf": [
+        {
+          "const": "timeout",
+          "description": "It ran past its time limit.",
+          "type": "string"
+        },
+        {
+          "const": "cancel",
+          "description": "The reader stopped it, or the run was cancelled.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A reason from a newer daemon.",
+          "type": "string"
+        }
+      ]
+    },
     "AiConsentHow": {
       "description": "Under what content left, in an [`AiRunEvent::Egress`].\n\n```\nuse norte_proto::methods::AiConsentHow;\nassert_eq!(serde_json::to_string(&AiConsentHow::Local).unwrap(), \"\\\"local\\\"\");\n```",
       "oneOf": [
@@ -220,12 +247,20 @@
       ]
     },
     "AiConsentInfo": {
-      "description": "One standing \"always\": this skill may send content to this provider\nfrom `root` and below. There is at most one per (skill, provider,\nroot): a new \"always\" replaces the old one. A grant given to a version\nof the skill that has since been edited no longer covers anything and\nis not listed.\n\n```\nuse norte_proto::methods::AiConsentInfo;\nlet c = AiConsentInfo {\n    skill: \"read\".into(), provider: \"claude\".into(),\n    root: norte_proto::VPath::parse(\"file:///d\").unwrap(), granted_ms: 0,\n};\nassert_eq!(c.skill, \"read\");\n```",
+      "description": "One standing \"always\": this skill may send content to this provider\nfrom `root` and below. There is at most one per (skill, provider,\nroot): a new \"always\" replaces the old one. A grant given to a version\nof the skill that has since been edited no longer covers anything and\nis not listed.\n\n```\nuse norte_proto::methods::AiConsentInfo;\nlet c = AiConsentInfo {\n    skill: \"read\".into(), provider: \"claude\".into(),\n    root: norte_proto::VPath::parse(\"file:///d\").unwrap(), granted_ms: 0,\n    kind: Default::default(), program: String::new(),\n};\nassert_eq!(c.skill, \"read\");\n```\n\nA [`AiConsentKind::Command`] grant (ADR 0201) lets `program` run in\n`root` and below for this provider, in any run: `skill` is empty.",
       "properties": {
         "granted_ms": {
           "description": "When it was given, in Unix milliseconds.",
           "format": "int64",
           "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/AiConsentKind",
+          "description": "What it allows; absent = content, as before commands existed."
+        },
+        "program": {
+          "description": "For a command grant, the program (`img2pdf`, `git commit`).",
+          "type": "string"
         },
         "provider": {
           "description": "The provider's name.",
@@ -236,7 +271,7 @@
           "description": "The folder it covers, with what is below it."
         },
         "skill": {
-          "description": "The skill's `name`.",
+          "description": "The skill's `name`; empty for a command grant.",
           "type": "string"
         }
       },
@@ -248,9 +283,37 @@
       ],
       "type": "object"
     },
+    "AiConsentKind": {
+      "description": "What a standing grant allows ([`AiConsentInfo::kind`]).\n\n```\nuse norte_proto::methods::AiConsentKind;\nassert_eq!(serde_json::to_string(&AiConsentKind::Command).unwrap(), \"\\\"command\\\"\");\n```",
+      "oneOf": [
+        {
+          "const": "content",
+          "description": "Sending files' content for a skill (ADR 0200). Absent on the wire.",
+          "type": "string"
+        },
+        {
+          "const": "command",
+          "description": "Running a program (ADR 0201).",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A kind from a newer daemon. Sent back in a revoke it is `\"unknown\"`,\nnot the daemon's word for it, so such a revoke removes nothing.",
+          "type": "string"
+        }
+      ]
+    },
     "AiConsentRevokeParams": {
-      "description": "Params of [`AI_CONSENT_REVOKE`].\n\n```\nuse norte_proto::methods::AiConsentRevokeParams;\nlet p = AiConsentRevokeParams {\n    skill: \"read\".into(), provider: \"claude\".into(),\n    root: norte_proto::VPath::parse(\"file:///d\").unwrap(),\n};\nassert_eq!(p.provider, \"claude\");\n```",
+      "description": "Params of [`AI_CONSENT_REVOKE`].\n\n```\nuse norte_proto::methods::AiConsentRevokeParams;\nlet p = AiConsentRevokeParams {\n    skill: \"read\".into(), provider: \"claude\".into(),\n    root: norte_proto::VPath::parse(\"file:///d\").unwrap(),\n    kind: Default::default(), program: String::new(),\n};\nassert_eq!(p.provider, \"claude\");\n```",
       "properties": {
+        "kind": {
+          "$ref": "#/$defs/AiConsentKind",
+          "description": "As [`AiConsentInfo::kind`]: only a grant of this kind is revoked."
+        },
+        "program": {
+          "description": "As [`AiConsentInfo::program`].",
+          "type": "string"
+        },
         "provider": {
           "description": "As [`AiConsentInfo::provider`].",
           "type": "string"
@@ -870,6 +933,56 @@
           "type": "object"
         },
         {
+          "description": "The model wants to run `line` in `cwd` (ADR 0201):\n[`AiRunAnswer::Once`] runs it, [`AiRunAnswer::Always`] (only when\n`offers_always`) also grants `programs` in `cwd` and below for this\nprovider, [`AiRunAnswer::No`] — the safe answer, with an optional\nnote for the model — runs nothing. Its output goes to `provider`.",
+          "properties": {
+            "cwd": {
+              "$ref": "#/$defs/VPath",
+              "description": "The folder it runs in."
+            },
+            "kind": {
+              "const": "command",
+              "type": "string"
+            },
+            "line": {
+              "description": "The whole line, exactly as it would run.",
+              "type": "string"
+            },
+            "offers_always": {
+              "description": "\"Always\" may be answered: no part of the line is dangerous or\nreads file content.",
+              "type": "boolean"
+            },
+            "programs": {
+              "description": "The programs an \"always\" would grant.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "provider": {
+              "description": "The provider its output goes to.",
+              "type": "string"
+            },
+            "sandboxed": {
+              "description": "It would run in a sandbox; `false` = not isolated.",
+              "type": "boolean"
+            },
+            "why": {
+              "description": "The model's one sentence on why.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "line",
+            "cwd",
+            "why",
+            "provider",
+            "sandboxed",
+            "offers_always"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A kind from a newer daemon: a client answers [`AiRunAnswer::No`].\nEvery ask kind makes `No` the safe answer: it has no side effect.",
           "properties": {
             "kind": {
@@ -1049,7 +1162,7 @@
           "type": "object"
         },
         {
-          "description": "The run waits for the reader: content would leave the machine, or a\ncap was reached. Answered with [`AI_ANSWER`] naming this `id`; the\ntime spent waiting does not count against any deadline. A client\nthat cannot paint it (it reads [`Self::Unknown`]) leaves the run\nwaiting until it is cancelled, or until the owner disconnects.",
+          "description": "The run waits for the reader: content would leave the machine, or a\ncap was reached. Answered with [`AI_ANSWER`] naming this `id`; the\ntime spent waiting does not count against any deadline. A client\nthat cannot paint the question (it reads [`AiRunAsk::Unknown`])\nanswers [`AiRunAnswer::No`], the safe answer; one that does not\nanswer at all leaves the run waiting until it is cancelled, or\nuntil the owner disconnects.",
           "properties": {
             "ask": {
               "$ref": "#/$defs/AiRunAsk",
@@ -1107,6 +1220,131 @@
             "files",
             "bytes",
             "how"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The `run` step `step` is running its command as the task `task`\n(ADR 0201): `task.cancel` on it kills the command, and the run goes\non with \"killed: cancel\".",
+          "properties": {
+            "kind": {
+              "const": "command_started",
+              "type": "string"
+            },
+            "sandboxed": {
+              "description": "It runs in a sandbox that writes only in its folder and the temp\ndir; `false` = not isolated.",
+              "type": "boolean"
+            },
+            "step": {
+              "description": "The step it belongs to.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId",
+              "description": "The command's own task ([`crate::TaskKind::AiCommand`])."
+            }
+          },
+          "required": [
+            "kind",
+            "step",
+            "task",
+            "sandboxed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The last lines a running command printed, for the panel. Not what\nthe model gets: that is the whole capped output, in the step's\nresult.",
+          "properties": {
+            "kind": {
+              "const": "output",
+              "type": "string"
+            },
+            "lines": {
+              "description": "The last lines, oldest first: at most [`AI_RUN_OUTPUT_LINES`],\neach at most [`AI_RUN_OUTPUT_LINE_MAX`] characters (`chars()`),\ndecoded lossily from the bytes the command wrote.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "step": {
+              "description": "The step it belongs to.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "step",
+            "lines"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "How the command of step `step` ended; followed by its `StepDone`.",
+          "properties": {
+            "exit": {
+              "description": "Its exit code; absent when it was killed or died by a signal.",
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "killed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AiCommandKill"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why it was killed, when it was."
+            },
+            "kind": {
+              "const": "command_done",
+              "type": "string"
+            },
+            "step": {
+              "description": "The step it belongs to.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "step"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A command that needs a terminal: the frontend opens a new terminal\ntab with `line` typed, not run (ADR 0198's path). The run does not\nwait for it.",
+          "properties": {
+            "cwd": {
+              "$ref": "#/$defs/VPath",
+              "description": "The folder the tab opens in: the run's working folder."
+            },
+            "kind": {
+              "const": "handover",
+              "type": "string"
+            },
+            "line": {
+              "description": "The line, already vetted.",
+              "type": "string"
+            },
+            "shell": {
+              "description": "The shell it was written for, as in [`AiChatTurn::Command`].",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "line",
+            "shell",
+            "cwd"
           ],
           "type": "object"
         },
@@ -7789,6 +8027,11 @@
         {
           "const": "ai_run",
           "description": "An assistant run (`ai.run`, 1.1.0, ADR 0199): the model and its\nread-only tools. Pure read in 1.1.0 (rule 4 does not apply).\n`entries_done` counts its STEPS (tool calls); there is no total, the\nmodel decides when it is done. A 1.0 client degrades it to\n[`TaskKind::Unknown`].",
+          "type": "string"
+        },
+        {
+          "const": "ai_command",
+          "description": "A shell line an assistant run was allowed to run (1.1.0, ADR 0201):\nits own task so `task.cancel` on it kills the command and the run\ngoes on. No counts; `current` is the folder it runs in. A 1.0 client\ndegrades it to [`TaskKind::Unknown`].",
           "type": "string"
         },
         {

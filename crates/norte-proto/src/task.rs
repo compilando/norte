@@ -229,6 +229,11 @@ pub enum TaskKind {
     /// model decides when it is done. A 1.0 client degrades it to
     /// [`TaskKind::Unknown`].
     AiRun,
+    /// A shell line an assistant run was allowed to run (1.1.0, ADR 0201):
+    /// its own task so `task.cancel` on it kills the command and the run
+    /// goes on. No counts; `current` is the folder it runs in. A 1.0 client
+    /// degrades it to [`TaskKind::Unknown`].
+    AiCommand,
     /// Unknown class: an N+1 daemon (0.11+) sent a kind THIS proto does not
     /// know → accepted as generic instead of failing the parse
     /// (forward-compat since 0.10, like [`TaskState::Unknown`]). Does not
