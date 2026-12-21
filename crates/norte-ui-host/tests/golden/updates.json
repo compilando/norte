@@ -376,6 +376,7 @@
       "x": 120,
       "y": 48
     },
+    "copy_on_select": true,
     "dialogs": [
       {
         "asker": {

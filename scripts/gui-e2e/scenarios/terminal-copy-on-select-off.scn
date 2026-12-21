@@ -1,0 +1,17 @@
+# `copy_on_select = false`: a drag selects and copies nothing; the copy key
+# still does.
+config copy_on_select = false
+env SHELL=/bin/sh
+file a/notas.txt
+start a
+key ctrl+alt+s
+wait 2
+type echo seleccion$((6*7))
+key Return
+wait 1
+clip-set antes
+drag 60 560 900 760
+wait 1
+expect-clip antes
+key ctrl+shift+c
+expect-clip seleccion42

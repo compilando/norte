@@ -479,33 +479,34 @@ pub fn default_value(def: &SettingDef) -> String {
 /// giving it some section or other — files it wrong, silently.
 #[must_use]
 pub fn section_of(id: &str) -> Option<Section> {
-    let s = match id {
-        "ui.theme" | "ui.theme-light" | "ui.theme-dark" | "ui.font" | "ui.mono-font"
-        | "ui.font-size" | "ui.reduce-motion" | "ui.row-stripes" | "ui.images" | "ui.titlebar" => {
-            Section::Appearance
-        }
-        "ui.show-hidden"
-        | "ui.parent-entry"
-        | "ui.dir-indicator"
-        | "ui.pane-footer"
-        | "ui.date-format"
-        | "ui.panel-bar"
-        | "ui.panel-bar-style"
-        | "ui.panel-bar-position"
-        | "ui.status-items"
-        | "ui.menu-bar"
-        | "ui.key-bar"
-        | "ui.command-bar"
-        | "ui.splash"
-        | "ui.processes-panel" => Section::Panes,
-        "ui.editor" | "ui.editor-detached" | "ui.diff" | "ui.diff-detached" | "ui.terminal" => {
-            Section::OpenWith
-        }
-        "keymap.preset" | "ui.mouse" | "ui.alt-menu" | "ui.quick-search" => Section::Input,
-        "ui.confirm-quit" | "ui.dialog-buttons" | "ui.notice-seconds" | "ui.history-size"
-        | "ui.lang" | "updates.check" => Section::Behavior,
-        _ => return None,
-    };
+    let s =
+        match id {
+            "ui.theme" | "ui.theme-light" | "ui.theme-dark" | "ui.font" | "ui.mono-font"
+            | "ui.font-size" | "ui.reduce-motion" | "ui.row-stripes" | "ui.images"
+            | "ui.titlebar" => Section::Appearance,
+            "ui.show-hidden"
+            | "ui.parent-entry"
+            | "ui.dir-indicator"
+            | "ui.pane-footer"
+            | "ui.date-format"
+            | "ui.panel-bar"
+            | "ui.panel-bar-style"
+            | "ui.panel-bar-position"
+            | "ui.status-items"
+            | "ui.menu-bar"
+            | "ui.key-bar"
+            | "ui.command-bar"
+            | "ui.splash"
+            | "ui.processes-panel" => Section::Panes,
+            "ui.editor" | "ui.editor-detached" | "ui.diff" | "ui.diff-detached" | "ui.terminal" => {
+                Section::OpenWith
+            }
+            "keymap.preset" | "ui.mouse" | "ui.alt-menu" | "ui.quick-search"
+            | "ui.copy-on-select" => Section::Input,
+            "ui.confirm-quit" | "ui.dialog-buttons" | "ui.notice-seconds" | "ui.history-size"
+            | "ui.lang" | "updates.check" => Section::Behavior,
+            _ => return None,
+        };
     Some(s)
 }
 
@@ -692,6 +693,11 @@ const CATALOG: &[SettingDef] = &[
     },
     SettingDef {
         id: "ui.row-stripes",
+        kind: SettingKind::Bool,
+        applies_live: true,
+    },
+    SettingDef {
+        id: "ui.copy-on-select",
         kind: SettingKind::Bool,
         applies_live: true,
     },
@@ -903,6 +909,7 @@ pub fn current_value(def: &SettingDef, cfg: &FrontendConfig) -> String {
         "ui.status-items" => cfg.common.ui_chrome.status_items().to_ids().join(" "),
         "ui.pane-footer" => cfg.common.ui_chrome.pane_footer().to_string(),
         "ui.row-stripes" => cfg.common.ui_chrome.row_stripes().to_string(),
+        "ui.copy-on-select" => cfg.common.ui_chrome.copy_on_select().to_string(),
         "ui.date-format" => cfg.common.ui_chrome.date_format().as_str().to_owned(),
         "ui.notice-seconds" => cfg.common.ui_chrome.notice_seconds().to_string(),
         "ui.history-size" => cfg.common.ui_chrome.history_size().to_string(),

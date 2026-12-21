@@ -216,7 +216,7 @@ async fn a_paste_reaches_the_shell_in_front() {
 }
 
 /// Selected text (the terminal's grid, the assistant's turns) goes to the
-/// clipboard through the host's native effect: WebKitGTK copies only on
+/// clipboard through the host's native effect: `WebKitGTK` copies only on
 /// Ctrl+C, and the terminal's Ctrl+Shift+C copied nothing (2026-12-21).
 #[tokio::test]
 async fn copy_text_puts_the_selection_on_the_clipboard() {

@@ -1,0 +1,14 @@
+# Copy on select (`[ui] copy_on_select`, on from the factory): a drag over
+# the terminal panel's text copies it as the button is let go, no key.
+env SHELL=/bin/sh
+file a/notas.txt
+start a
+key ctrl+alt+s
+wait 2
+type echo seleccion$((6*7))
+key Return
+wait 1
+clip-set antes
+drag 60 560 900 760
+expect-clip seleccion42
+shot selected

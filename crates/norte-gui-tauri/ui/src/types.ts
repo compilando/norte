@@ -1950,6 +1950,9 @@ export interface ViewSnapshot {
   /** `[ui] row_stripes` (bridge 80): the listing's stripes. Optional: an
    *  earlier host does not send it, and then there is no band. */
   row_stripes?: boolean;
+  /** `[ui] copy_on_select` (bridge 129): copy a mouse selection in the
+   *  assistant or terminal panel as the button is let go. */
+  copy_on_select?: boolean;
   profiles: ProfilePickerView | null;
   /** "Go to anywhere" (bridge 77), if it is open. Optional: an earlier host
    *  does not send it. */

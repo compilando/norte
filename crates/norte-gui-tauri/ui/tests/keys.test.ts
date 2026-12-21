@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   AltSolo,
+  copiesOnSelect,
   isCopyOfSelection,
   isForTheField,
   isPasteIntoTheBox,
@@ -43,6 +44,28 @@ describe("copying selected text", () => {
     expect(isCopyOfSelection(k("c", { ctrl: true }), true, true)).toBe(false);
     expect(isCopyOfSelection(k("C", { ctrl: true, shift: true }), true, true)).toBe(true);
     expect(isCopyOfSelection(k("Insert", { ctrl: true }), true, true)).toBe(true);
+  });
+});
+
+describe("copy on select", () => {
+  const inPanel = (kind: string): Node => {
+    const slot = document.createElement("div");
+    slot.dataset["kind"] = kind;
+    const text = document.createTextNode("hola");
+    slot.append(text);
+    return text;
+  };
+
+  it("copies a selection made in the assistant or the terminal panel", () => {
+    expect(copiesOnSelect(true, "hola", inPanel("assistant"))).toBe(true);
+    expect(copiesOnSelect(true, "hola", inPanel("terminal"))).toBe(true);
+  });
+
+  it("but not in a listing, not empty, and not when it is off", () => {
+    expect(copiesOnSelect(true, "hola", inPanel("browser"))).toBe(false);
+    expect(copiesOnSelect(true, "", inPanel("assistant"))).toBe(false);
+    expect(copiesOnSelect(false, "hola", inPanel("assistant"))).toBe(false);
+    expect(copiesOnSelect(true, "hola", null)).toBe(false);
   });
 });
 

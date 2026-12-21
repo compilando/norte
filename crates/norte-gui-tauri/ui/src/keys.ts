@@ -135,6 +135,24 @@ export function isCopyOfSelection(
   return ctrlC || cmdC || ctrlInsert;
 }
 
+/**
+ * Does letting go of the mouse copy this selection (`[ui] copy_on_select`)?
+ * Only text selected in the assistant or the terminal panel, the two that
+ * read as a terminal: a listing's rows are not selected as text.
+ */
+export function copiesOnSelect(
+  enabled: boolean,
+  text: string,
+  anchor: Node | null,
+): boolean {
+  if (!enabled || text === "" || anchor === null) {
+    return false;
+  }
+  const el = anchor instanceof Element ? anchor : anchor.parentElement;
+  const kind = el?.closest<HTMLElement>("[data-kind]")?.dataset["kind"];
+  return kind === "assistant" || kind === "terminal";
+}
+
 export function keyAction(k: KeyInput): UiAction {
   return { action: "key", ...k };
 }

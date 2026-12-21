@@ -94,6 +94,18 @@ un salto de línea en lo que pegues no confirma. Revisa la línea y pulsa Intro.
 suspender norte mientras tiene la terminal cedida no es algo de lo que se
 recupere limpiamente, así que evítalo.
 
+# Copiar y pegar en el panel del terminal
+
+En la ventana se pega con **Ctrl+Shift+V**, **Mayús+Insert** o Cmd+V: el
+texto entero va a la shell, y una shell que pide el pegado entre corchetes
+lo recibe como texto, así que un salto de línea pegado no ejecuta nada. Un
+Ctrl+V a secas sigue siendo de la shell. Se selecciona con el ratón y se
+copia con **Ctrl+Shift+C** o Ctrl+Insert; dentro del terminal un Ctrl+C a
+secas es siempre la interrupción. Con `copy_on_select` (activo de fábrica,
+en Ajustes → Teclado y ratón) soltar el ratón ya copia, en el terminal y en el
+panel del asistente. En el frontend de terminal, pegar es cosa de tu
+terminal, y seleccionar también.
+
 # No todos los paneles tienen shell
 
 Los tres necesitan un directorio real

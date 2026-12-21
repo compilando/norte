@@ -17,6 +17,7 @@ import { invokeMetrics, invokeTraceDom, tauriPort } from "./bridge";
 import type { HostPort } from "./bridge";
 import {
   AltSolo,
+  copiesOnSelect,
   isCopyOfSelection,
   isForTheField,
   isPasteIntoTheBox,
@@ -428,6 +429,25 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
     },
     true,
   );
+  // Copy on select (`[ui] copy_on_select`): letting go of the mouse over a
+  // selection in the assistant or terminal panel copies it, as a terminal
+  // emulator does.
+  doc.addEventListener("mouseup", (e) => {
+    if (e.button !== 0) {
+      return;
+    }
+    const sel = doc.getSelection();
+    const text = sel?.toString() ?? "";
+    if (
+      copiesOnSelect(
+        screen.lastView?.copy_on_select ?? false,
+        text,
+        sel?.anchorNode ?? null,
+      )
+    ) {
+      send({ action: "copy_text", text });
+    }
+  });
   // WebKit's Paste is disabled with nothing editable focused; cancelling
   // `beforepaste` enables it (as the search box does).
   doc.addEventListener(

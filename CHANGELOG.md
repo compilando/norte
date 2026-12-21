@@ -9,6 +9,11 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **Copy on select in the window**: text you select with the mouse in the
+  assistant or terminal panel goes to the clipboard when you let go, as in
+  a terminal emulator. On from the factory; turn it off in Settings →
+  Keyboard and mouse (`[ui] copy_on_select = false`). Bridge 129
+  (`View.copy_on_select`).
 - **The assistant reads files, asking first** (ADR 0200). `/read` answers
   about what files say and `/summarise` sums them up: PDF, DOCX, ODT, plain
   text, Markdown and CSV, and images for a model that sees them. Before any

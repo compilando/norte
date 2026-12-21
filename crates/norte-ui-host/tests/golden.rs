@@ -835,6 +835,7 @@ fn chrome_actions() -> Vec<(&'static str, UiAction)> {
 /// The RIGHT-CLICK menu's (bridge 107), apart from the chrome's for the
 /// lint's line cap. Every wire name nailed down on the bump, including the
 /// three wired in later tasks.
+#[expect(clippy::too_many_lines, reason = "list of literals, no logic")]
 fn context_menu_actions() -> Vec<(&'static str, UiAction)> {
     vec![
         (
@@ -2221,6 +2222,7 @@ fn reference_snapshot() -> ViewSnapshot {
         // golden pins to `false` does not distinguish "it commands it" from
         // "it does not exist".
         row_stripes: true,
+        copy_on_select: true,
         profiles: Some(reference_profiles()),
         wizard: Some(reference_wizard()),
         goto: Some(reference_goto()),

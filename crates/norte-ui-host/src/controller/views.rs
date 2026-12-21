@@ -166,6 +166,7 @@ impl State {
             // not in a patch: it is configuration, and a live reload rebuilds
             // the view.
             row_stripes: self.config.common.ui_chrome.row_stripes(),
+            copy_on_select: self.config.common.ui_chrome.copy_on_select(),
             profiles: self.vista_profiles(),
             goto: self.vista_ir_a(),
             wizard: self.vista_wizard(),
