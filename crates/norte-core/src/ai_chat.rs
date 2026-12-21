@@ -372,7 +372,7 @@ fn resolve(here: &VPath, written: &str) -> Option<VPath> {
 
 /// Typed bytes on `here`'s provider: relative, or `/…` from its root; `..`
 /// walked lexically and clamped at the root. `scheme://` is `None`.
-fn resolve_bytes(here: &VPath, bytes: &[u8]) -> Option<VPath> {
+pub(crate) fn resolve_bytes(here: &VPath, bytes: &[u8]) -> Option<VPath> {
     if leaves_provider(bytes) {
         return None;
     }

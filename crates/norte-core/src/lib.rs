@@ -5,6 +5,7 @@
 
 pub mod ai;
 pub mod ai_chat;
+pub(crate) mod ai_cmd;
 pub mod ai_consent;
 pub mod ai_read;
 pub mod ai_run;
