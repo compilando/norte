@@ -247,11 +247,13 @@ can see them. A scanned PDF with no text is said to have none, never guessed.
 Before anything leaves your machine for a remote model, the assistant ASKS: a
 card says which provider, from which folder, how many files and how much, and
 the first names. Answer with **1** (once), **2** (always) or **3** (no) —
-Enter is once, Esc is no — or with the buttons in the window. No sends
-nothing. "Always" holds for that skill, that provider and that folder and
-below; edit the skill, change provider or read a wider folder and it asks
-again. It applies only when you name the skill with `/`: one the assistant
-picked by itself asks every time. A model on your own machine never asks.
+Esc is no — or with the buttons in the window. Enter answers nothing, and a
+key pressed as the card appears is dropped, so nothing typed ahead says yes.
+No sends nothing. "Always" holds for that skill, that provider and that
+folder and below; edit the skill, change provider or read a wider folder and
+it asks again. It is offered only when you name the skill with `/`: one the
+assistant picked by itself asks every time. A model on your own machine
+never asks.
 Past 20 files or 20 MB in one question it asks again whether to go on.
 
 Under the answer a line says what left: "↗ content sent to work: 3 files ·

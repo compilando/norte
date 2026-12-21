@@ -335,7 +335,10 @@ describe("the assistant's question", () => {
   const cap = {
     lines: ["Files sent in this run: 20 — that is the cap. Go on?"],
     offers_always: false,
+    cap: true,
   };
+  // A skill the model chose: once or no, never always.
+  const chosen = { ...consent, offers_always: false };
 
   it("paints the consent card with three buttons", () => {
     const { dom, screen, sent } = rig();
@@ -372,7 +375,23 @@ describe("the assistant's question", () => {
     expect(sent).toEqual([{ action: "assistant_answer", slot_id: 7, answer: "no" }]);
   });
 
-  it("Enter answers once, Escape answers no", () => {
+  it("a consent whose skill the model chose offers once and no", () => {
+    const { dom, screen } = rig();
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader], pending: true, ask: chosen }),
+    );
+    const buttons = [...dom.scroller.querySelectorAll(".assistant-ask button")];
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "1 assistant-ask-once",
+      "3 assistant-ask-no",
+    ]);
+  });
+
+  // A yes is never a key typed ahead: Enter is no answer (and does not
+  // reach the listing), and a digit on a line being typed is typed.
+  it("digits and Escape answer; Enter does not", () => {
     const { dom, screen, sent } = rig();
     paintAssistant.call(
       screen,
@@ -380,7 +399,15 @@ describe("the assistant's question", () => {
       view({ turns: [reader], pending: true, ask: consent }),
     );
     const field = dom.scroller.querySelector("input") as HTMLInputElement;
-    key(field, "Enter");
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    field.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(sent).toEqual([]);
+    key(field, "1");
     key(field, "Escape");
     key(field, "2");
     expect(sent).toEqual([
@@ -388,6 +415,25 @@ describe("the assistant's question", () => {
       { action: "assistant_answer", slot_id: 7, answer: "no" },
       { action: "assistant_answer", slot_id: 7, answer: "always" },
     ]);
+  });
+
+  it("a digit on a line being typed is typed, not an answer", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader], pending: true, ask: consent }),
+    );
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    field.value = "page ";
+    const two = new KeyboardEvent("keydown", {
+      key: "2",
+      bubbles: true,
+      cancelable: true,
+    });
+    field.dispatchEvent(two);
+    expect(two.defaultPrevented).toBe(false);
+    expect(sent).toEqual([]);
   });
 
   it("on a cap card 2 is not an answer", () => {

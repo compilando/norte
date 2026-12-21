@@ -254,7 +254,8 @@ impl State {
         lines.pop();
         Some(crate::dto::AssistantAskView {
             lines: lines.iter().map(|l| shown(l)).collect(),
-            offers_always: matches!(a, norte_frontend::assistant::Asking::Consent { .. }),
+            offers_always: a.offers_always(),
+            cap: matches!(a, norte_frontend::assistant::Asking::Cap { .. }),
         })
     }
 
@@ -439,8 +440,13 @@ impl State {
                     "always" => AiRunAnswer::Always,
                     _ => AiRunAnswer::No,
                 };
-                // Nothing asked, or `always` to a cap: the card a renderer
-                // answered is not the one there now.
+                // A card up for less than a moment: the key or click was
+                // aimed at what was there before it (ADR 0200).
+                if !self.assistant.answer_ready() {
+                    return (Self::stale(StaleAction::Generation), Vec::new());
+                }
+                // Nothing asked, or `always` where not offered: the card a
+                // renderer answered is not the one there now.
                 let Some((ask, answer)) = self.assistant.answer(answer) else {
                     return (Self::stale(StaleAction::Generation), Vec::new());
                 };

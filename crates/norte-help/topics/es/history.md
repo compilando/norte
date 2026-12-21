@@ -257,12 +257,14 @@ PDF escaneado sin texto se dice que no lo tiene, nunca se adivina.
 Antes de que nada salga de tu máquina hacia un modelo remoto, el asistente
 PREGUNTA: una tarjeta dice a qué proveedor, desde qué carpeta, cuántos
 ficheros y cuánto ocupan, y los primeros nombres. Responde con **1** (una
-vez), **2** (siempre) o **3** (no) — Intro es una vez, Esc es no — o con los
-botones en la ventana. No, no envía nada. «Siempre» vale para esa habilidad,
-ese proveedor y esa carpeta y lo que cuelga de ella; edita la habilidad,
-cambia de proveedor o lee una carpeta más amplia y vuelve a preguntar. Solo
-vale cuando nombras la habilidad con `/`: una que el asistente eligió por su
-cuenta pregunta siempre. Un modelo en tu propia máquina nunca pregunta.
+vez), **2** (siempre) o **3** (no) — Esc es no — o con los botones en la
+ventana. Intro no responde, y una tecla pulsada justo cuando aparece la
+tarjeta se descarta: nada tecleado de antemano dice que sí. No, no envía
+nada. «Siempre» vale para esa habilidad, ese proveedor y esa carpeta y lo
+que cuelga de ella; edita la habilidad, cambia de proveedor o lee una
+carpeta más amplia y vuelve a preguntar. Solo se ofrece cuando nombras la
+habilidad con `/`: una que el asistente eligió por su cuenta pregunta
+siempre. Un modelo en tu propia máquina nunca pregunta.
 Pasados 20 ficheros o 20 MB en una pregunta, vuelve a preguntar si sigue.
 
 Bajo la respuesta, una línea dice qué salió: «↗ contenido enviado a work: 3

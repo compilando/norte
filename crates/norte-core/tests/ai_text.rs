@@ -108,6 +108,59 @@ async fn a_pdf_without_text_is_no_text() {
     assert!(matches!(got, Err(Unread::NoText)), "{got:?}");
 }
 
+/// Review Focus 3: one compressed content stream shared by hundreds of
+/// pages is decoded once per page. The extraction stops at `max_chars` and
+/// at a budget for the whole document, so memory and time stay bounded.
+#[tokio::test]
+async fn a_content_stream_shared_by_many_pages_is_bounded() {
+    // Unbounded, this is 2000 decodes of 1 MiB and ~1 GB of text: minutes.
+    const PAGES: i64 = 2000;
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let resources_id = doc.add_object(dictionary! { "Font" => dictionary! { "F1" => font_id } });
+    let line = b"BT /F1 12 Tf 72 700 Td (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) Tj ET\n";
+    let body: Vec<u8> = line.repeat((1024 * 1024) / line.len());
+    let mut stream = Stream::new(dictionary! {}, body);
+    stream.compress().expect("compresses");
+    let content_id = doc.add_object(stream);
+    let kids: Vec<Object> = (0..PAGES)
+        .map(|_| {
+            doc.add_object(dictionary! {
+                "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
+            })
+            .into()
+        })
+        .collect();
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => kids, "Count" => PAGES,
+            "Resources" => resources_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut bomb = Vec::new();
+    doc.save_to(&mut bomb).expect("saves");
+    assert!(bomb.len() < 256 * 1024, "small on disk: {}", bomb.len());
+
+    let (engine, mem) = rig();
+    put(&mem, "mem:///d/bomb.pdf", &bomb).await;
+    let got = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        text_of(&engine, "mem:///d/bomb.pdf", 10_000),
+    )
+    .await
+    .expect("bounded in time");
+    let got = got.expect("the first pages read");
+    assert!(got.truncated);
+    assert!(got.text.chars().count() <= 10_000);
+}
+
 #[tokio::test]
 async fn a_broken_pdf_is_unreadable_not_a_panic() {
     let (engine, mem) = rig();

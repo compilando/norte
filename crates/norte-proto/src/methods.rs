@@ -4012,9 +4012,13 @@ pub enum AiRunEvent {
         /// What it asks.
         ask: AiRunAsk,
     },
-    /// What was sent to the provider in this run: once, before the run
-    /// ends, whatever its outcome — a run that fails or is cancelled after
-    /// sending still says it, before its terminal snapshot. Absent when
+    /// What this run has sent to the provider, or is about to send with its
+    /// next model call (a run that stops in between over-reports, never
+    /// under-reports) — TOTALS, not a delta:
+    /// the last one received is what left. Said with the step that read,
+    /// before the model call that carries it, and again before the run
+    /// ends if the totals grew, whatever its outcome; so a frontend that
+    /// stops listening at a cancel has already heard it. Absent when
     /// nothing was sent.
     Egress {
         /// The provider's name in `[ai.providers]`.
@@ -4049,16 +4053,21 @@ pub enum AiRunEvent {
 pub enum AiRunAsk {
     /// The content of `files` files would go to a remote `provider`:
     /// [`AiRunAnswer::Once`], [`AiRunAnswer::Always`] (this skill, this
-    /// provider, under `root`) or [`AiRunAnswer::No`].
+    /// provider, under `root`; only when `offers_always`) or
+    /// [`AiRunAnswer::No`].
     Consent {
         /// The skill the run follows.
         skill: String,
         /// The provider's name.
         provider: String,
-        /// The folder an "always" would cover, with what is below it: ONE
-        /// pane's folder, never a common ancestor of both; files under the
-        /// two panes are two asks.
+        /// The folder read, which an "always" would cover with what is
+        /// below it; inside one pane's folder.
         root: VPath,
+        /// "Always" may be answered: the reader named the skill. One the
+        /// model chose never rides on a standing grant, so it is not
+        /// offered and answering it is refused. Absent = `false`.
+        #[serde(default)]
+        offers_always: bool,
         /// Files that would be sent.
         files: u64,
         /// Their bytes.

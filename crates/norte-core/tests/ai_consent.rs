@@ -136,6 +136,36 @@ fn the_store_is_private() {
     assert_eq!(mode & 0o077, 0, "{mode:o}");
 }
 
+/// One writer per state dir, daemon or embedded frontend: the first to
+/// lock writes and keeps its grants; the second asks every time and writes
+/// nothing, so it can neither undo a revoke nor cover with a stale grant.
+#[test]
+fn the_first_to_lock_keeps_the_grants_the_second_writes_nothing() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let path = dir.path().join("ai-consent.json");
+    let mut first = ConsentStore::open_locked(path.clone()).expect("opens");
+    assert!(first.persists());
+    first
+        .grant(key("h1", "claude", "file:///casa"), 1)
+        .expect("grant");
+    let mut second = ConsentStore::open_locked(path.clone()).expect("opens");
+    assert!(!second.persists());
+    assert!(!second.covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
+    second
+        .grant(key("h1", "other", "file:///casa"), 2)
+        .expect("in memory");
+    let on_disk = std::fs::read_to_string(&path).expect("written");
+    assert!(
+        on_disk.contains("claude") && !on_disk.contains("other"),
+        "{on_disk}"
+    );
+    drop(first);
+    // The writer gone, the next one to open is the writer.
+    let third = ConsentStore::open_locked(path).expect("opens");
+    assert!(third.persists());
+    assert!(third.covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
+}
+
 #[test]
 fn a_grant_survives_reopening() {
     let dir = tempfile::tempdir().expect("tmp");

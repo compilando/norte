@@ -666,6 +666,7 @@ fn asking(gate: &Arc<backend_fake::Gate>) -> Arc<Fake> {
                 skill: "read".into(),
                 provider: "work".into(),
                 root: dir(),
+                offers_always: true,
                 files: 1,
                 bytes: 5,
                 first: vec![VPath::parse("mem:///casa/notas.txt").expect("wire")],
@@ -710,8 +711,42 @@ async fn an_ask_publishes_a_card() {
     gate.open();
 }
 
+/// An answer that lands as the card appears was aimed at what was there
+/// before: refused, and the card stays.
+#[tokio::test]
+async fn an_answer_as_the_card_appears_is_refused() {
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(60_000, std::sync::atomic::Ordering::Relaxed);
+    let gate = Arc::new(backend_fake::Gate::default());
+    let fake = asking(&gate);
+    let (h, _snap) = host_tree(Arc::clone(&fake)).await;
+    let mut sub = h.subscribe();
+    let snap = until_card(&h, &mut sub).await;
+    let slot_id = assistant_of(&snap).expect("open").slot_id;
+    let out = h
+        .dispatch(UiAction::AssistantAnswer {
+            slot_id,
+            answer: "once".into(),
+        })
+        .await
+        .expect("host alive");
+    assert!(matches!(out, ActionAck::Stale { .. }), "{out:?}");
+    settle().await;
+    assert!(
+        !fake
+            .ai
+            .calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|c| c.starts_with("ai_answer")),
+        "nothing answered"
+    );
+    gate.open();
+}
+
 #[tokio::test]
 async fn answering_reaches_the_backend_and_clears_the_card() {
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
     let gate = Arc::new(backend_fake::Gate::default());
     let fake = asking(&gate);
     let (h, _snap) = host_tree(Arc::clone(&fake)).await;
@@ -747,6 +782,7 @@ async fn answering_reaches_the_backend_and_clears_the_card() {
 #[tokio::test]
 async fn drive_run_does_not_count_an_ask_against_its_deadline() {
     norte_ui_host::set_assistant_run_max(std::time::Duration::from_millis(300));
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
     let gate = Arc::new(backend_fake::Gate::default());
     let (h, _snap) = host_tree(asking(&gate)).await;
     let mut sub = h.subscribe();

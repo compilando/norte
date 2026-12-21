@@ -987,18 +987,20 @@ impl Daemon {
         // it and runs detached.
         let (session_lock, session, writable) = open_session(cfg.state_dir.clone()).await?;
         // The standing "always" grants (ADR 0200) live beside the session,
-        // and only the core holding its lock reads or writes them: a second
-        // daemon on the same state would write its stale copy back over a
-        // revoke. Without the lock (or a state dir, as in a test) they stay
-        // in memory, empty — every read asks.
-        if let (Some(dir), Some(_)) = (cfg.state_dir.clone(), &session_lock) {
+        // written by ONE process: whoever takes their lock first, this
+        // daemon or an embedded frontend. Locked out, or without a state
+        // dir (a test), every read asks.
+        if let Some(dir) = cfg.state_dir.clone() {
             let path = dir.join(crate::ai_consent::CONSENT_FILE);
             let store = crate::blocking::spawn_blocking(move || {
-                crate::ai_consent::ConsentStore::open(path)
+                crate::ai_consent::ConsentStore::open_locked(path)
             })
             .await
             .map_err(|e| DaemonError::Io(std::io::Error::other(e)))?;
-            engine.set_ai_consent(store);
+            match store {
+                Ok(store) => engine.set_ai_consent(store),
+                Err(e) => tracing::warn!(error = %e, "ai consent: cannot open the grants"),
+            }
         }
         // Persisting is THREE things at once: there is somewhere to, the
         // right is held, and what is on disk is not from a newer binary.

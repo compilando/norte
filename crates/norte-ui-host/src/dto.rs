@@ -533,9 +533,12 @@ pub struct AssistantAskView {
     /// What it asks, without the answers: the renderer paints those as
     /// buttons (`assistant-ask-once`/`-always`/`-no`, or `-continue`/`-stop`).
     pub lines: Vec<String>,
-    /// `true` for a consent (once / always / no); `false` for a cap
-    /// (continue / stop), where "always" is not offered.
+    /// `true` for a consent that offers once / always / no; `false` for one
+    /// whose skill the model chose (once / no) and for a cap.
     pub offers_always: bool,
+    /// A cap reached: the answers read continue / stop.
+    #[serde(default)]
+    pub cap: bool,
 }
 
 /// A skill the `/` picker offers (bridge 127).

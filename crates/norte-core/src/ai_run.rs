@@ -414,7 +414,10 @@ async fn run_loop(
             .await?;
             active = Some(s);
         }
-        send(vec![AiRunEvent::StepDone {
+        // What this step read goes out with the next model call: say so
+        // now, cumulatively, so a run cancelled before its end still told
+        // the frontend what left.
+        let mut events = vec![AiRunEvent::StepDone {
             step,
             count: out.count,
             at_least: out.at_least,
@@ -422,8 +425,9 @@ async fn run_loop(
             refused: out.refused,
             ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             find: out.find,
-        }])
-        .await?;
+        }];
+        events.extend(reading.egress());
+        send(events).await?;
         ctx.progress.update(|pr| pr.entries_done = u64::from(step));
         rounds.push((raw, out.text));
     }

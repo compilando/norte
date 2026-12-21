@@ -156,7 +156,8 @@ type Answer = "once" | "always" | "no";
 
 /** The answer a key gives a card: the terminal's 1/2/3, Enter and Esc. */
 function keyAnswer(key: string, offersAlways: boolean): Answer | null {
-  if (key === "Enter" || key === "1") {
+  // Never Enter: a yes must not be a key typed ahead (ADR 0200).
+  if (key === "1") {
     return "once";
   }
   if (key === "2" && offersAlways) {
@@ -190,15 +191,17 @@ function paintAsk(
     row.textContent = line;
     card.append(row);
   }
-  const answers: [string, Answer, string][] = ask.offers_always
+  const answers: [string, Answer, string][] = ask.cap
     ? [
-        ["1", "once", "assistant-ask-once"],
-        ["2", "always", "assistant-ask-always"],
-        ["3", "no", "assistant-ask-no"],
-      ]
-    : [
         ["1", "once", "assistant-ask-continue"],
         ["3", "no", "assistant-ask-stop"],
+      ]
+    : [
+        ["1", "once", "assistant-ask-once"],
+        ...(ask.offers_always
+          ? [["2", "always", "assistant-ask-always"] as [string, Answer, string]]
+          : []),
+        ["3", "no", "assistant-ask-no"],
       ];
   const bar = document.createElement("div");
   bar.className = "assistant-ask-answers";
@@ -240,10 +243,18 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
     if (now === undefined) {
       return;
     }
-    // A question waiting takes the keys: Esc answers no, not cancel.
+    // A question waiting takes the keys: Esc answers no, not cancel; a
+    // digit answers only on an empty line, else it is typed; Enter is
+    // swallowed. The host drops an answer to a card just painted.
     const ask = now.ask;
     if (ask) {
-      const answer = keyAnswer(e.key, ask.offers_always);
+      if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const typing = field.value !== "" && e.key !== "Escape";
+      const answer = typing ? null : keyAnswer(e.key, ask.offers_always);
       if (answer !== null) {
         e.preventDefault();
         e.stopPropagation();

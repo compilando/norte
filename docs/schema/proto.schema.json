@@ -791,7 +791,7 @@
       "description": "What an [`AiRunEvent::Ask`] asks (1.1.0).\n\n```\nuse norte_proto::methods::{AiRunAsk, AiRunCap};\nlet a: AiRunAsk = serde_json::from_str(r#\"{\"kind\":\"cap\",\"cap\":\"files\",\"done\":20}\"#).unwrap();\nassert_eq!(a, AiRunAsk::Cap { cap: AiRunCap::Files, done: 20 });\n```",
       "oneOf": [
         {
-          "description": "The content of `files` files would go to a remote `provider`:\n[`AiRunAnswer::Once`], [`AiRunAnswer::Always`] (this skill, this\nprovider, under `root`) or [`AiRunAnswer::No`].",
+          "description": "The content of `files` files would go to a remote `provider`:\n[`AiRunAnswer::Once`], [`AiRunAnswer::Always`] (this skill, this\nprovider, under `root`; only when `offers_always`) or\n[`AiRunAnswer::No`].",
           "properties": {
             "bytes": {
               "description": "Their bytes.",
@@ -816,13 +816,18 @@
               "const": "consent",
               "type": "string"
             },
+            "offers_always": {
+              "default": false,
+              "description": "\"Always\" may be answered: the reader named the skill. One the\nmodel chose never rides on a standing grant, so it is not\noffered and answering it is refused. Absent = `false`.",
+              "type": "boolean"
+            },
             "provider": {
               "description": "The provider's name.",
               "type": "string"
             },
             "root": {
               "$ref": "#/$defs/VPath",
-              "description": "The folder an \"always\" would cover, with what is below it: ONE\npane's folder, never a common ancestor of both; files under the\ntwo panes are two asks."
+              "description": "The folder read, which an \"always\" would cover with what is\nbelow it; inside one pane's folder."
             },
             "skill": {
               "description": "The skill the run follows.",
@@ -1069,7 +1074,7 @@
           "type": "object"
         },
         {
-          "description": "What was sent to the provider in this run: once, before the run\nends, whatever its outcome — a run that fails or is cancelled after\nsending still says it, before its terminal snapshot. Absent when\nnothing was sent.",
+          "description": "What this run has sent to the provider, or is about to send with its\nnext model call (a run that stops in between over-reports, never\nunder-reports) — TOTALS, not a delta:\nthe last one received is what left. Said with the step that read,\nbefore the model call that carries it, and again before the run\nends if the totals grew, whatever its outcome; so a frontend that\nstops listening at a cancel has already heard it. Absent when\nnothing was sent.",
           "properties": {
             "bytes": {
               "description": "Their bytes, as read.",

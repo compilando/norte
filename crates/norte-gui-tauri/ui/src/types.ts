@@ -670,8 +670,11 @@ export interface AssistantSlotView {
  *  renderer paints those as buttons. */
 export interface AssistantAskView {
   lines: string[];
-  /** A consent (once / always / no); `false` for a cap (go on / stop). */
+  /** A consent that offers once / always / no; `false` for one whose skill
+   *  the model chose (once / no) and for a cap. */
   offers_always: boolean;
+  /** A cap reached: the answers read go on / stop. */
+  cap?: boolean;
 }
 
 /** A skill `/` offers (bridge 127). */

@@ -52,12 +52,22 @@ able to take back a standing yes.
 - **"Always" is keyed by (skill name + hash of the whole skill file,
   provider name, folder read)** and covers that folder and below. Editing the
   skill, another provider or a wider folder asks again. A grant covers only
-  a skill the reader named: a skill the model chose asks every time.
-- **Grants live in the daemon's state** (`ai-consent.json`, 0600, written
-  atomically), never in `norte.toml`, and only the daemon holding the session
-  lock opens them, so two daemons on one state dir do not undo each other's
-  revokes. A revoke that cannot be saved keeps the grant and says so.
-  Settings → AI lists them in both frontends; Enter takes one back.
+  a skill the reader named: a skill the model chose asks every time, so its
+  card does not offer "always" (`offers_always: false`) and the daemon
+  refuses that answer. Under a grant, a file the model read may steer it to
+  read more within the granted folder without asking; that is what
+  "always" means, and the reason it is scoped to one folder.
+- **A yes is never a key typed ahead.** Enter answers no card; a digit
+  answers only on an empty line, and nothing does in the first 500 ms a card
+  is up (the shared frontend model holds the clock; the window's host
+  refuses an early answer, click or key).
+- **Grants live in the norte state dir** (`ai-consent.json`, 0600, written
+  atomically), never in `norte.toml`, under their own lock
+  (`ai-consent.json.lock`): the first daemon or embedded terminal to take it
+  keeps the grants, any other asks every time and writes nothing, so two of
+  them never undo each other's revokes. A revoke that cannot be saved keeps
+  the grant and says so. Settings → AI lists them in both frontends; Enter
+  takes one back.
 - **Caps are questions too.** Twenty files or 20 MiB per run, then the run
   asks to go on (once or stop; never "always").
 - **The clock stops while a card waits.** The daemon and both frontends
@@ -66,7 +76,13 @@ able to take back a standing yes.
   cannot show the card does not hold a provider forever.
 - **Every run that sent content says so** (`AiRunEvent::Egress`: provider,
   files, bytes, and whether by "once", "always" or a local model), however
-  the run ends — under its steps, in both frontends.
+  the run ends — under its steps, in both frontends. It is said with the step
+  that read, as running totals, so a frontend that stops listening (cancel,
+  its own deadline) still has the last one.
+- **A PDF is read on a budget**: 8 MiB per decoded stream, at most 64
+  object streams, and 64 MiB decoded across the pages before it stops and
+  says the text is cut — a small file whose pages share one large stream
+  must not take the daemon's memory.
 - **Generalist only.** The built-in skills are `read` ("read and answer")
   and `summarise`; a domain (payslips, invoices) lives in the reader's
   question or in a skill of their own.

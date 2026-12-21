@@ -50,6 +50,9 @@ pub struct ConsentStore {
     /// `None`: kept in memory only (an engine with no state directory).
     path: Option<PathBuf>,
     grants: Vec<Grant>,
+    /// The right to write `path`, held while the store lives
+    /// ([`Self::open_locked`]).
+    _lock: Option<std::fs::File>,
 }
 
 impl ConsentStore {
@@ -59,7 +62,51 @@ impl ConsentStore {
         Self {
             path: None,
             grants: Vec::new(),
+            _lock: None,
         }
+    }
+
+    /// [`Self::open`], for the ONE process that may write `path`: the
+    /// first to take `<path>.lock`, daemon or embedded frontend. Another
+    /// one gets an empty store in memory — every read asks, and its
+    /// "always" lasts until it exits — because a copy that wrote back would
+    /// undo the writer's revokes, and one that read but never re-read
+    /// would keep covering a revoked grant.
+    ///
+    /// # Errors
+    /// Creating the directory or the lock file.
+    pub fn open_locked(path: PathBuf) -> io::Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut name = path.clone().into_os_string();
+        name.push(".lock");
+        let mut opts = std::fs::OpenOptions::new();
+        // Never truncated: see `ui_session::disk::lock`.
+        opts.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        let handle = opts.open(PathBuf::from(name))?;
+        match handle.try_lock() {
+            Ok(()) => Ok(Self {
+                _lock: Some(handle),
+                ..Self::open(path)
+            }),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                tracing::info!("ai consent: another norte holds the grants; asking every time");
+                Ok(Self::in_memory())
+            }
+            Err(std::fs::TryLockError::Error(e)) => Err(e),
+        }
+    }
+
+    /// This store writes its grants to disk.
+    #[must_use]
+    pub fn persists(&self) -> bool {
+        self.path.is_some()
     }
 
     /// The grants in `path`. A missing file is no grant; a broken one is
@@ -84,6 +131,7 @@ impl ConsentStore {
         Self {
             path: Some(path),
             grants,
+            _lock: None,
         }
     }
 

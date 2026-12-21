@@ -13,12 +13,15 @@ independently through `PROTOCOL_VERSION`.
   about what files say and `/summarise` sums them up: PDF, DOCX, ODT, plain
   text, Markdown and CSV, and images for a model that sees them. Before any
   content leaves for a remote model a card says which provider, folder,
-  files and size; answer once (1 or Enter), always (2) or no (3 or Esc), or
-  with the buttons in the window. "Always" holds for that skill, provider
-  and folder; Settings → AI lists them and Enter takes one back. A model on
-  this machine never asks. Past 20 files or 20 MB it asks again, and a line
-  under the answer says what was sent. Protocol 1.1.0 gains `ai.answer`,
-  `ai.consents`, `ai.consent_revoke` and the `Ask`/`Egress` run events;
+  files and size; answer once (1), always (2) or no (3 or Esc), or with the
+  buttons in the window. Enter is no answer, and a key pressed as the card
+  appears is dropped. "Always" is offered when you named the skill with `/`
+  and holds for that skill, provider and folder; Settings → AI lists them
+  and Enter takes one back. The terminal keeps them too, not only the
+  daemon. A model on this machine never asks. Past 20 files or 20 MB it
+  asks again, and a line under the answer says what was sent. Protocol
+  1.1.0 gains `ai.answer`, `ai.consents`, `ai.consent_revoke` and the
+  `Ask`/`Egress` run events (a consent `Ask` carries `offers_always`);
   bridge 128.
 - **The assistant looks before it answers, and follows skills** (ADR 0199).
   It lists folders, adds up sizes and finds by name, step by step, as a task

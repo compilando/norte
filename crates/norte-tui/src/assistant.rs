@@ -301,17 +301,30 @@ pub async fn on_key(
     }
 }
 
-/// A key while the run asks (ADR 0200): `1`/Enter once (or continue), `2`
+/// A key while the run asks (ADR 0200): `1` once (or continue), `2`
 /// always, `3`/Esc no (or stop) — Esc answers, it does not cancel the run.
-/// `false` for any other key, which keeps its usual meaning.
+/// A yes is never a key typed ahead: Enter answers nothing, and a digit
+/// counts only on an empty line once the card has been up a moment;
+/// otherwise it is typed. `false` for a key that keeps its usual meaning.
 fn answer_card(app: &mut App, work: &InFlight, code: KeyCode) -> bool {
     let answer = match code {
-        KeyCode::Char('1') | KeyCode::Enter => AiRunAnswer::Once,
-        KeyCode::Char('2') => AiRunAnswer::Always,
-        KeyCode::Char('3') | KeyCode::Esc => AiRunAnswer::No,
+        KeyCode::Esc => AiRunAnswer::No,
+        // Swallowed: with a run in flight it would send nothing anyway.
+        KeyCode::Enter => return true,
+        KeyCode::Char(c @ '1'..='3') if app.assistant.input().is_empty() => {
+            // Too soon: aimed at no card, and dropped.
+            if !app.assistant.answer_ready() {
+                return true;
+            }
+            match c {
+                '1' => AiRunAnswer::Once,
+                '2' => AiRunAnswer::Always,
+                _ => AiRunAnswer::No,
+            }
+        }
         _ => return false,
     };
-    // `2` on a cap is not offered: the card stays, nothing is sent.
+    // `2` where not offered: the card stays, nothing is sent.
     if let Some((ask, answer)) = app.assistant.answer(answer)
         && let Some(job) = &work.assistant
     {

@@ -28,6 +28,8 @@ const CARD_NAMES: usize = 5;
 struct Pending {
     id: u32,
     cap: bool,
+    /// "Always" may be answered: a consent for a skill the reader named.
+    always: bool,
     tx: Option<oneshot::Sender<AiRunAnswer>>,
 }
 
@@ -43,6 +45,10 @@ pub enum AnswerError {
     /// "Always" to a cap: a cap is crossed once at a time.
     #[error("a cap is answered once or no, never always")]
     AlwaysToCap,
+    /// "Always" to a consent that does not offer it: the model chose the
+    /// skill, and a grant would never cover such a run.
+    #[error("this question does not offer always")]
+    AlwaysNotOffered,
 }
 
 /// The owner's side of a run's questions: answers go through here.
@@ -56,7 +62,9 @@ impl AiRunAnswers {
     ///
     /// # Errors
     /// [`AnswerError::NotPending`] when the run is not waiting on `ask`;
-    /// [`AnswerError::AlwaysToCap`] for "always" to a cap.
+    /// [`AnswerError::AlwaysToCap`] for "always" to a cap;
+    /// [`AnswerError::AlwaysNotOffered`] for "always" to a consent that
+    /// does not offer it.
     ///
     /// # Panics
     /// Only from poisoning of the internal lock.
@@ -67,6 +75,9 @@ impl AiRunAnswers {
         }
         if p.cap && answer == AiRunAnswer::Always {
             return Err(AnswerError::AlwaysToCap);
+        }
+        if !p.always && answer == AiRunAnswer::Always {
+            return Err(AnswerError::AlwaysNotOffered);
         }
         let tx = p.tx.take().ok_or(AnswerError::NotPending)?;
         tx.send(answer).map_err(|_| AnswerError::NotPending)
@@ -82,7 +93,8 @@ pub(crate) struct Reading {
     bytes: u64,
     budget_files: u64,
     budget_bytes: u64,
-    egress_sent: bool,
+    /// The (files, bytes) the last egress event said.
+    egress_said: (u64, u64),
     nonce: String,
     provider: String,
     local: bool,
@@ -108,7 +120,7 @@ impl Reading {
             bytes: 0,
             budget_files: u64::from(limits.read_max_files),
             budget_bytes: limits.read_max_bytes,
-            egress_sent: false,
+            egress_said: (0, 0),
             nonce: format!("{nonce:016x}"),
             provider,
             local,
@@ -117,13 +129,13 @@ impl Reading {
         (reading, AiRunAnswers { slot })
     }
 
-    /// The egress event, once, when anything was sent; and its log line,
-    /// with the numbers and no names.
+    /// The egress event — the run's totals so far — when they grew since
+    /// the last one; and its log line, with the numbers and no names.
     pub(crate) fn egress(&mut self) -> Option<AiRunEvent> {
-        if self.egress_sent || self.files == 0 {
+        if self.egress_said == (self.files, self.bytes) {
             return None;
         }
-        self.egress_sent = true;
+        self.egress_said = (self.files, self.bytes);
         let how = if self.local {
             AiConsentHow::Local
         } else if self.asked {
@@ -161,6 +173,13 @@ impl Reading {
         *self.slot.lock().expect("ai answer lock is sound") = Pending {
             id,
             cap: matches!(ask, AiRunAsk::Cap { .. }),
+            always: matches!(
+                ask,
+                AiRunAsk::Consent {
+                    offers_always: true,
+                    ..
+                }
+            ),
             tx: Some(tx),
         };
         let disarm = || *self.slot.lock().expect("ai answer lock is sound") = Pending::default();
@@ -481,6 +500,7 @@ impl crate::Engine {
             skill: rc.skill.name.clone(),
             provider: reading.provider.clone(),
             root: root.clone(),
+            offers_always: rc.reader_chose,
             files: batch.len() as u64,
             bytes: est,
             first: batch
@@ -491,8 +511,10 @@ impl crate::Engine {
         };
         let answer = reading.ask(ask, &rc.out, ctx).await?;
         match answer {
-            AiRunAnswer::Always => self.grant(rc, reading, root).await,
-            AiRunAnswer::Once => {}
+            // `answer` refuses "always" where not offered; the check is
+            // here again so a grant can never come from a model's choice.
+            AiRunAnswer::Always if rc.reader_chose => self.grant(rc, reading, root).await,
+            AiRunAnswer::Once | AiRunAnswer::Always => {}
             _ => return Ok(false),
         }
         reading.asked = true;

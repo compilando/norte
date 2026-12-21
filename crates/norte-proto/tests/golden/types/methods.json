@@ -52,6 +52,7 @@
       "skill": "read",
       "provider": "claude",
       "root": "file:///casa/docs",
+      "offers_always": true,
       "files": 2,
       "bytes": 1258291,
       "first": ["file:///casa/docs/a.pdf"]
@@ -75,6 +76,7 @@
       "skill": "summarise",
       "provider": "claude",
       "root": "file:///casa",
+      "offers_always": false,
       "files": 1,
       "bytes": 10
     }

@@ -216,14 +216,14 @@ impl Engine {
                     return Ok(Err(Unread::TooBig));
                 };
                 let parse = crate::blocking::spawn_blocking(move || {
-                    std::panic::catch_unwind(|| pdf_text(&bytes))
+                    std::panic::catch_unwind(|| pdf_text(&bytes, max_chars))
                         .unwrap_or_else(|_| Err(Unread::Unreadable("the parser failed".into())))
                 });
                 let text = tokio::select! {
                     () = cancel.cancelled() => return Err(Error::Cancelled),
                     t = parse => t.map_err(|_| Error::Cancelled)?,
                 };
-                Ok(text.map(|t| cut(&t, max_chars)))
+                Ok(text)
             }
             kind @ (DocKind::Docx | DocKind::Odt) => {
                 let inner: &[u8] = if kind == DocKind::Docx {
@@ -273,23 +273,113 @@ fn cut(text: &str, max_chars: usize) -> Extracted {
     }
 }
 
-fn pdf_text(bytes: &[u8]) -> Result<String, Unread> {
-    let doc = lopdf::Document::load_mem(bytes).map_err(|e| Unread::Unreadable(e.to_string()))?;
+/// The most one PDF stream may inflate to.
+const PDF_STREAM_MAX: usize = 8 * 1024 * 1024;
+/// The most object streams a PDF may have: the loader inflates every one
+/// of them up front, so this times [`PDF_STREAM_MAX`] bounds the load.
+const PDF_OBJSTM_MAX: usize = 64;
+/// The most page content one extraction inflates, all pages together: a
+/// content stream shared by thousands of pages is decoded once per page.
+const PDF_DECODE_BUDGET: usize = 64 * 1024 * 1024;
+/// What a page costs the budget at least, so a million empty pages end.
+const PDF_PAGE_MIN_COST: usize = 4096;
+
+/// The text of a PDF, page by page, until `max_chars` or the decode budget.
+/// Memory stays bounded whatever the file says: lopdf bounds each stream,
+/// not the document, and running out of memory is no panic to catch.
+fn pdf_text(bytes: &[u8], max_chars: usize) -> Result<Extracted, Unread> {
+    if count_name(bytes, b"ObjStm") > PDF_OBJSTM_MAX {
+        return Err(Unread::Unreadable("too many object streams".into()));
+    }
+    let options = lopdf::LoadOptions {
+        max_decompressed_size: Some(PDF_STREAM_MAX),
+        ..lopdf::LoadOptions::default()
+    };
+    let doc = lopdf::Document::load_mem_with_options(bytes, options)
+        .map_err(|e| Unread::Unreadable(e.to_string()))?;
     if doc.is_encrypted() {
         return Err(Unread::Unreadable("encrypted".into()));
     }
-    let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
+    let pages = doc.get_pages();
     if pages.is_empty() {
         return Err(Unread::NoText);
     }
-    let text = doc
-        .extract_text(&pages)
-        .map_err(|e| Unread::Unreadable(e.to_string()))?;
-    if text.trim().is_empty() {
-        Err(Unread::NoText)
-    } else {
-        Ok(text)
+    let mut text = String::new();
+    let mut chars = 0usize;
+    let mut budget = PDF_DECODE_BUDGET;
+    let mut truncated = false;
+    for (n, id) in pages {
+        let limit = budget.min(PDF_STREAM_MAX);
+        // Measured before extracting: lopdf does not say what it inflated.
+        let Ok(content) = doc.get_page_content_with_limit(id, limit) else {
+            truncated = true;
+            break;
+        };
+        budget = budget.saturating_sub(content.len().max(PDF_PAGE_MIN_COST));
+        drop(content);
+        match doc.extract_text_with_limit(&[n], limit) {
+            Ok(page) => {
+                chars += page.chars().count();
+                text.push_str(&page);
+            }
+            Err(e) if text.is_empty() => return Err(Unread::Unreadable(e.to_string())),
+            Err(_) => {
+                truncated = true;
+                break;
+            }
+        }
+        if chars > max_chars || budget == 0 {
+            truncated = true;
+            break;
+        }
     }
+    if text.trim().is_empty() {
+        return Err(Unread::NoText);
+    }
+    let mut out = cut(&text, max_chars);
+    out.truncated |= truncated;
+    Ok(out)
+}
+
+/// How many times the PDF name `/<name>` appears, `#xx` escapes decoded
+/// (`/Obj#53tm` is `/ObjStm` to the loader). Stream dictionaries are never
+/// inside an object stream, so the raw file has them all.
+fn count_name(bytes: &[u8], name: &[u8]) -> usize {
+    fn hex(b: u8) -> Option<u8> {
+        char::from(b)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
+    }
+    let delimiter = |b: u8| b.is_ascii_whitespace() || b"()<>[]{}/%".contains(&b);
+    let mut count = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'/' {
+            i += 1;
+            continue;
+        }
+        i += 1;
+        let mut decoded = Vec::with_capacity(name.len());
+        while i < bytes.len() && !delimiter(bytes[i]) && decoded.len() <= name.len() {
+            let b = bytes[i];
+            if b == b'#'
+                && let (Some(h), Some(l)) = (
+                    bytes.get(i + 1).copied().and_then(hex),
+                    bytes.get(i + 2).copied().and_then(hex),
+                )
+            {
+                decoded.push(h * 16 + l);
+                i += 3;
+            } else {
+                decoded.push(b);
+                i += 1;
+            }
+        }
+        if decoded == name && bytes.get(i).is_none_or(|b| delimiter(*b)) {
+            count += 1;
+        }
+    }
+    count
 }
 
 /// The text of a DOCX (`w:t` runs) or ODT (paragraph contents) body, a
@@ -353,4 +443,18 @@ fn entity(r: &quick_xml::events::BytesRef<'_>) -> Cow<'static, str> {
     }
     let name = String::from_utf8_lossy(r);
     Cow::Borrowed(quick_xml::escape::resolve_predefined_entity(&name).unwrap_or(""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_name;
+
+    /// An escaped name is the same name to the loader, so to the count;
+    /// a longer name, or one that merely starts the same, is not.
+    #[test]
+    fn object_streams_are_counted_escaped_or_not() {
+        let pdf = b"<</Type/ObjStm>> <</Type /Obj#53tm/N 3>> /ObjStmX /XRef /ObjStm";
+        assert_eq!(count_name(pdf, b"ObjStm"), 3);
+        assert_eq!(count_name(b"/Obj", b"ObjStm"), 0);
+    }
 }

@@ -720,6 +720,7 @@ async fn until_asked(app: &mut App, backend: &Backend, work: &mut InFlight) {
 async fn a_consent_card_paints_and_1_sends_once() {
     use crossterm::event::KeyCode;
     let _ = norte_i18n::force(norte_i18n::Lang::En);
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
     let (mut app, backend) = rig_remote(&[READ_TXT, ANSWER]).await;
     let mut work = InFlight::default();
     until_asked(&mut app, &backend, &mut work).await;
@@ -744,6 +745,36 @@ async fn a_consent_card_paints_and_1_sends_once() {
     );
     let screen = painted(&app, 160, 40);
     assert!(screen.contains("scripted"), "the egress line: {screen}");
+}
+
+/// A yes is never a key typed ahead: Enter answers nothing, a digit that
+/// comes as the card appears is dropped, and one on a line being typed is
+/// typed. Only once the card has been up does `2` answer.
+#[tokio::test]
+async fn a_key_typed_ahead_is_no_answer() {
+    use crossterm::event::KeyCode;
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(60_000, std::sync::atomic::Ordering::Relaxed);
+    let (mut app, backend) = rig_remote(&[READ_TXT, ANSWER]).await;
+    let mut work = InFlight::default();
+    until_asked(&mut app, &backend, &mut work).await;
+    for k in [KeyCode::Enter, KeyCode::Char('2'), KeyCode::Char('1')] {
+        press(&mut app, &backend, &mut work, k).await;
+    }
+    assert!(app.assistant.asking().is_some(), "still asking");
+    assert_eq!(app.assistant.input(), "", "dropped, not typed");
+    press(&mut app, &backend, &mut work, KeyCode::Char('x')).await;
+    press(&mut app, &backend, &mut work, KeyCode::Char('2')).await;
+    assert!(app.assistant.asking().is_some(), "typed on the line");
+    assert_eq!(app.assistant.input(), "x2");
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    press(&mut app, &backend, &mut work, KeyCode::Char('3')).await;
+    assert!(
+        app.assistant.asking().is_some(),
+        "a line being typed takes it"
+    );
+    press(&mut app, &backend, &mut work, KeyCode::Esc).await;
+    assert!(app.assistant.asking().is_none(), "Esc answers no");
 }
 
 /// Esc on a card is "no", not "stop the run": the run goes on and ends
@@ -789,7 +820,7 @@ async fn the_clock_stops_while_asking() {
     let mut work = InFlight::default();
     until_asked(&mut app, &backend, &mut work).await;
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
-    press(&mut app, &backend, &mut work, KeyCode::Enter).await;
+    press(&mut app, &backend, &mut work, KeyCode::Char('1')).await;
     while work.assistant.is_some() {
         pump_once(&mut app, &mut work).await;
     }

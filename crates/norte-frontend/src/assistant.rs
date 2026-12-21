@@ -24,8 +24,10 @@ pub enum Asking {
         skill: String,
         /// Where the content would go.
         provider: String,
-        /// The pane folder an "always" would cover.
+        /// The folder read, which an "always" would cover.
         root: VPath,
+        /// "Always" is an answer: the reader named the skill.
+        offers_always: bool,
         /// How many files.
         files: u64,
         /// Their size, in bytes.
@@ -40,6 +42,25 @@ pub enum Asking {
         /// Files or bytes sent so far.
         done: u64,
     },
+}
+
+/// How long a card is up before a key answers it, in ms: a key typed
+/// before it appeared must not be a yes (ADR 0200). Shortened by tests.
+pub static ANSWER_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(500);
+
+impl Asking {
+    /// "Always" is one of its answers: only a consent for a skill the
+    /// reader named; never a cap.
+    #[must_use]
+    pub fn offers_always(&self) -> bool {
+        matches!(
+            self,
+            Self::Consent {
+                offers_always: true,
+                ..
+            }
+        )
+    }
 }
 
 /// What a run said it sent, and on what authority.
@@ -159,10 +180,10 @@ pub struct Assistant {
     skills: Option<Vec<AiSkillInfo>>,
     /// The `Steps` turns shown unfolded, by absolute number.
     unfolded: BTreeSet<usize>,
-    /// The question the run in flight waits on, with its id. Boxed, like
-    /// the egress: the controller's futures carry this struct, and clippy
-    /// caps their size.
-    asking: Option<Box<(u32, Asking)>>,
+    /// The question the run in flight waits on, with its id and when it
+    /// came. Boxed, like the egress: the controller's futures carry this
+    /// struct, and clippy caps their size.
+    asking: Option<Box<(u32, Asking, std::time::Instant)>>,
     /// What the run in flight said it sent.
     live_egress: Option<Box<Egress>>,
 }
@@ -438,6 +459,7 @@ impl Assistant {
                             skill,
                             provider,
                             root,
+                            offers_always,
                             files,
                             bytes,
                             first,
@@ -445,6 +467,7 @@ impl Assistant {
                             skill: skill.clone(),
                             provider: provider.clone(),
                             root: root.clone(),
+                            offers_always: *offers_always,
                             files: *files,
                             bytes: *bytes,
                             first: first.clone(),
@@ -457,7 +480,7 @@ impl Assistant {
                         // cancelled, which the reader can always do.
                         _ => continue,
                     };
-                    self.asking = Some(Box::new((*id, asking)));
+                    self.asking = Some(Box::new((*id, asking, std::time::Instant::now())));
                 }
                 AiRunEvent::Egress {
                     provider,
@@ -482,14 +505,27 @@ impl Assistant {
     /// The question the run in flight waits on.
     #[must_use]
     pub fn asking(&self) -> Option<&Asking> {
-        self.asking.as_deref().map(|(_, a)| a)
+        self.asking.as_deref().map(|(_, a, _)| a)
+    }
+
+    /// The card has been up long enough for a key to be an answer to it,
+    /// not one typed before it appeared ([`ANSWER_DELAY_MS`]).
+    #[must_use]
+    pub fn answer_ready(&self) -> bool {
+        let delay = std::time::Duration::from_millis(
+            ANSWER_DELAY_MS.load(std::sync::atomic::Ordering::Relaxed),
+        );
+        self.asking
+            .as_deref()
+            .is_some_and(|(_, _, at)| at.elapsed() >= delay)
     }
 
     /// Answers the question: the card goes, and the id and answer to send
-    /// come back. `None` when nothing asks, or for "always" to a cap.
+    /// come back. `None` when nothing asks, or for "always" where it is
+    /// not offered.
     pub fn answer(&mut self, answer: AiRunAnswer) -> Option<(u32, AiRunAnswer)> {
-        let (id, asking) = self.asking.as_deref()?;
-        if matches!(asking, Asking::Cap { .. }) && answer == AiRunAnswer::Always {
+        let (id, asking, _) = self.asking.as_deref()?;
+        if answer == AiRunAnswer::Always && !asking.offers_always() {
             return None;
         }
         let id = *id;
@@ -761,6 +797,7 @@ pub fn ask_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
             skill,
             provider,
             root,
+            offers_always,
             files,
             bytes,
             first,
@@ -795,12 +832,20 @@ pub fn ask_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
                     &[("n", &more.to_string())],
                 ));
             }
-            lines.push(format!(
-                "1 {} · 2 {} · 3 {}",
-                t("assistant-ask-once"),
-                t("assistant-ask-always"),
-                t("assistant-ask-no")
-            ));
+            lines.push(if *offers_always {
+                format!(
+                    "1 {} · 2 {} · 3 {}",
+                    t("assistant-ask-once"),
+                    t("assistant-ask-always"),
+                    t("assistant-ask-no")
+                )
+            } else {
+                format!(
+                    "1 {} · 3 {}",
+                    t("assistant-ask-once"),
+                    t("assistant-ask-no")
+                )
+            });
             lines
         }
         Asking::Cap { cap, done } => {
@@ -1451,12 +1496,17 @@ mod tests {
     }
 
     fn consent_ask(id: u32) -> AiRunEvent {
+        consent_ask_with(id, true)
+    }
+
+    fn consent_ask_with(id: u32, offers_always: bool) -> AiRunEvent {
         AiRunEvent::Ask {
             id,
             ask: AiRunAsk::Consent {
                 skill: "read".into(),
                 provider: "claude".into(),
                 root: here(),
+                offers_always,
                 files: 2,
                 bytes: 2048,
                 first: vec![VPath::parse("file:///d/a.pdf").expect("wire")],
@@ -1503,6 +1553,37 @@ mod tests {
         assert_eq!(a.answer(AiRunAnswer::No), Some((2, AiRunAnswer::No)));
     }
 
+    /// A key that was on its way when the card appeared is no answer: the
+    /// card is ready only after [`ANSWER_DELAY_MS`].
+    #[test]
+    fn a_fresh_card_is_not_ready_for_keys() {
+        let mut a = Assistant::default();
+        a.ask("lee", &here(), None).expect("request");
+        assert!(!a.answer_ready(), "nothing asks");
+        a.on_events(a.generation(), &[consent_ask(1)]);
+        assert!(!a.answer_ready(), "just appeared");
+        ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+        assert!(a.answer_ready());
+    }
+
+    /// A skill the model chose: its card has no "always", and 2 answers
+    /// nothing.
+    #[test]
+    fn always_is_not_offered_when_the_model_chose_the_skill() {
+        let mut a = Assistant::default();
+        a.ask("lee", &here(), None).expect("request");
+        a.on_events(a.generation(), &[consent_ask_with(3, false)]);
+        let asking = a.asking().expect("asking").clone();
+        assert!(!asking.offers_always());
+        let lines = ask_lines(&asking, norte_i18n::Lang::En).join("\n");
+        assert!(!lines.contains(&norte_i18n::t_in(
+            norte_i18n::Lang::En,
+            "assistant-ask-always"
+        )));
+        assert_eq!(a.answer(AiRunAnswer::Always), None);
+        assert_eq!(a.answer(AiRunAnswer::Once), Some((3, AiRunAnswer::Once)));
+    }
+
     #[test]
     fn egress_lands_with_the_turn() {
         let mut a = Assistant::default();
@@ -1532,6 +1613,37 @@ mod tests {
         assert_ne!(
             local,
             egress_line("ollama", 1, 10, AiConsentHow::Once, norte_i18n::Lang::En)
+        );
+    }
+
+    /// The run says what left with the step that read; a cancel before its
+    /// end still shows it, and a later, larger total replaces the earlier.
+    #[test]
+    fn a_cancel_after_a_read_still_says_what_left() {
+        let mut a = Assistant::default();
+        a.ask("lee", &here(), None).expect("request");
+        let said = |files| AiRunEvent::Egress {
+            provider: "claude".into(),
+            files,
+            bytes: 2048,
+            how: AiConsentHow::Once,
+        };
+        a.on_events(
+            a.generation(),
+            &[step(1, "read"), done(1, 3, None), said(1)],
+        );
+        a.on_events(
+            a.generation(),
+            &[step(2, "read"), done(2, 3, None), said(3)],
+        );
+        assert!(a.cancel(norte_i18n::Lang::En));
+        let want = egress_line("claude", 3, 2048, AiConsentHow::Once, norte_i18n::Lang::En);
+        assert!(
+            a.turns()
+                .iter()
+                .any(|t| matches!(t, Turn::Failed(s) if *s == want)),
+            "{:?}",
+            a.turns()
         );
     }
 

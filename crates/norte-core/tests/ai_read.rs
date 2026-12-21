@@ -9,6 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use norte_ai::AiCaps;
 use norte_core::ai::AiConfig;
+use norte_core::ai_read::AnswerError;
 use norte_core::ai_run::AiRunLimits;
 use norte_core::journal::Actor;
 use norte_proto::methods::{
@@ -116,6 +117,7 @@ async fn read_asks_before_sending_to_a_remote_provider() {
                     skill,
                     provider,
                     root,
+                    offers_always: true,
                     files: 2,
                     bytes: 23,
                     first,
@@ -149,6 +151,53 @@ async fn once_sends_and_says_so() {
         .iter()
         .position(|e| matches!(e, AiRunEvent::Turn { .. }));
     assert!(e < t, "egress before the turn: {events:?}");
+}
+
+/// The egress is said with the step that read, before the model call that
+/// carries the content: a frontend that cancels while that call hangs has
+/// already heard it (its feed closes at cancel, so an egress at the run's
+/// end never reaches it). Said once while the totals stay put.
+#[tokio::test]
+async fn the_egress_comes_with_the_read_step_not_only_at_the_end() {
+    let call = read("*.txt");
+    // The model never answers after the read: the run hangs there.
+    let r = rig_with(&[Some(&call), None], denied(), false, REMOTE);
+    docs(&r.mem).await;
+    let (handle, mut rx, answers) = r
+        .engine
+        .ai_run_as(
+            run("lee", Some("read")),
+            builtins(),
+            AiRunLimits::default(),
+            Actor::User,
+        )
+        .expect("starts");
+    let mut events = Vec::new();
+    let heard = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(batch) = rx.recv().await {
+            for e in batch.events {
+                if let AiRunEvent::Ask { id, .. } = &e {
+                    answers.answer(*id, AiRunAnswer::Once).expect("pending");
+                }
+                let egress = matches!(e, AiRunEvent::Egress { files: 2, .. });
+                events.push(e);
+                if egress {
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    handle.cancel_token().cancel();
+    assert!(
+        heard.is_ok(),
+        "no egress while the run is alive: {events:?}"
+    );
+    let said = events
+        .iter()
+        .filter(|e| matches!(e, AiRunEvent::Egress { .. }))
+        .count();
+    assert_eq!(said, 1, "{events:?}");
 }
 
 /// Review Focus 4: after a No, no request carries a byte of either file.
@@ -448,6 +497,55 @@ async fn the_model_may_choose_a_send_skill_and_is_asked() {
             .any(|e| matches!(e, AiRunEvent::Skill { name } if name == "read"))
     );
     assert!(events.iter().any(|e| matches!(e, AiRunEvent::Ask { .. })));
+}
+
+/// A grant never covers a skill the model chose, so its card does not
+/// offer "always", and answering it anyway is refused: no grant that
+/// would sit in Settings doing nothing.
+#[tokio::test]
+async fn a_skill_the_model_chose_does_not_offer_always() {
+    let choose = r#"{"kind":"tool","text":"","note":"","tool":"skill","path":"read","n":0}"#;
+    let call = read("*.txt");
+    let r = rig_with(
+        &[Some(choose), Some(&call), Some(ANSWER)],
+        denied(),
+        false,
+        REMOTE,
+    );
+    docs(&r.mem).await;
+    let (handle, mut rx, answers) = r
+        .engine
+        .ai_run_as(
+            run("lee", None),
+            builtins(),
+            AiRunLimits::default(),
+            Actor::User,
+        )
+        .expect("starts");
+    let mut offered = None;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(batch) = rx.recv().await {
+            for e in batch.events {
+                if let AiRunEvent::Ask {
+                    id,
+                    ask: AiRunAsk::Consent { offers_always, .. },
+                } = e
+                {
+                    offered = Some(offers_always);
+                    assert_eq!(
+                        answers.answer(id, AiRunAnswer::Always),
+                        Err(AnswerError::AlwaysNotOffered)
+                    );
+                    answers.answer(id, AiRunAnswer::Once).expect("pending");
+                }
+            }
+        }
+        handle.join().await
+    })
+    .await
+    .expect("ends");
+    assert_eq!(offered, Some(false));
+    assert!(r.engine.ai_consents(&builtins()).is_empty(), "no grant");
 }
 
 fn read_at(path: &str, name: &str) -> String {
