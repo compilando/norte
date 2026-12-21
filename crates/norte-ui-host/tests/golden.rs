@@ -3638,7 +3638,8 @@ fn the_corpus_shape_does_not_change_without_bumping_the_bridge() {
     // 121: `PickerView.add_label`, the favorites list's add button.
     // 122: `PickerView.hint`, the list's keys.
     // 123 (ADR 0194): Settings → AI, its rows and the provider dialog.
-    const SHAPE: u64 = 4_247_982_475_664_818_014;
+    // 129: `View.copy_on_select`.
+    const SHAPE: u64 = 4_232_806_774_341_994_856;
 
     let mut paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for file in ["changes.json", "updates.json", "variants.json", "acks.json"] {
