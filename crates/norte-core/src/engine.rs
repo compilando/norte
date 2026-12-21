@@ -1489,18 +1489,23 @@ impl Engine {
         &self,
         p: &norte_proto::methods::AiConsentRevokeParams,
     ) -> Result<bool, Error> {
-        if p.kind != norte_proto::methods::AiConsentKind::Content {
-            // Only content grants exist so far; a revoke naming another
-            // kind must not take one of them.
-            return Ok(false);
-        }
+        use norte_proto::methods::AiConsentKind;
+        let command = match p.kind {
+            AiConsentKind::Content => false,
+            AiConsentKind::Command => true,
+            // A kind this daemon does not know names no grant it holds.
+            _ => return Ok(false),
+        };
         let store = Arc::clone(&self.ai_consent);
-        let (skill, provider, root) = (p.skill.clone(), p.provider.clone(), p.root.clone());
+        let (skill, program) = (p.skill.clone(), p.program.clone());
+        let (provider, root) = (p.provider.clone(), p.root.clone());
         crate::blocking::spawn_blocking(move || {
-            store
-                .lock()
-                .expect("ai_consent lock is sound")
-                .revoke(&skill, &provider, &root)
+            let mut store = store.lock().expect("ai_consent lock is sound");
+            if command {
+                store.revoke_command(&program, &provider, &root)
+            } else {
+                store.revoke(&skill, &provider, &root)
+            }
         })
         .await
         .map_err(|_| Error::Internal { panic: true })?
