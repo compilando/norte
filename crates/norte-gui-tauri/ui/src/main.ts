@@ -460,9 +460,12 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
     if (isPasteIntoTheTerminal(k, terminalHasKeys())) {
       return;
     }
-    // Text selected on the page (the assistant's turns): the native copy.
-    const selection = doc.getSelection();
-    if (isCopyOfSelection(k, selection !== null && selection.toString() !== "")) {
+    // Text selected on the page (the terminal, the assistant's turns): copied
+    // through the host, which says whether a clipboard helper took it.
+    const selected = doc.getSelection()?.toString() ?? "";
+    if (isCopyOfSelection(k, selected !== "", terminalHasKeys())) {
+      e.preventDefault();
+      send({ action: "copy_text", text: selected });
       return;
     }
     // The keys that scroll help also go to the host (bridge 76): it resolves

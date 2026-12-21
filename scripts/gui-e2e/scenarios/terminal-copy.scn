@@ -1,0 +1,21 @@
+# Copying out of the terminal panel (2026-12-21: nothing could be copied).
+# A drag selects the grid's text; Ctrl+Shift+C copies it through the host.
+# A bare Ctrl+C with a selection is still the shell's, not a copy.
+env SHELL=/bin/sh
+file a/notas.txt
+start a
+key ctrl+alt+s
+wait 2
+type echo marcador$((6*7))
+key Return
+wait 1
+drag 60 560 900 760
+key ctrl+shift+c
+expect-clip marcador42
+expect-jq any(.[]; .kind == "action" and .value.action == "copy_text")
+clip-set antes
+drag 60 560 900 760
+key ctrl+c
+wait 1
+expect-clip antes
+shot copied

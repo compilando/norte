@@ -2307,6 +2307,8 @@ export type UiAction =
   /** A paste into the focused command bar (bridge 113). */
   | { action: "command_bar_paste"; text: string }
   | { action: "terminal_paste"; text: string }
+  /** A selection to the clipboard, through the host (bridge 129). */
+  | { action: "copy_text"; text: string }
   | { action: "path_edit_commit"; slot_id: number; revision: number; text: string }
   | { action: "path_edit_cancel"; slot_id: number; revision: number }
   | {

@@ -4312,6 +4312,18 @@ impl State {
             UiAction::CommandBarFocus => self.focus_command_bar(),
             UiAction::CommandBarPaste { text } => self.paste_in_command_bar(text),
             UiAction::TerminalPaste { text } => self.paste_in_terminal(text),
+            UiAction::CopyText { text } => {
+                if text.is_empty() {
+                    (Self::stale(StaleAction::Generation), Vec::new())
+                } else if self.native(crate::dto::NativeEffect::CopyBytes {
+                    bytes: text.as_bytes().to_vec(),
+                    count: 1,
+                }) {
+                    (self.applied(), Vec::new())
+                } else {
+                    Self::without_desktop()
+                }
+            }
             UiAction::PathEditCommit {
                 slot_id,
                 revision,

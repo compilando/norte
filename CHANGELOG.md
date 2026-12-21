@@ -92,6 +92,11 @@ independently through `PROTOCOL_VERSION`.
   whole text reaches the shell, bracketed when the shell asks, so a pasted
   newline does not run anything there; Ctrl+V stays the shell's. Bridge 129
   (`terminal_paste`).
+- **Copying works in the window's terminal panel**: select with the mouse
+  and press Ctrl+Shift+C (or Ctrl+Insert; Ctrl+C elsewhere). It goes
+  through the system clipboard helper, which says when there is none.
+  Inside the terminal a bare Ctrl+C is always the shell's interrupt, even
+  with text selected elsewhere. Bridge 129 (`copy_text`).
 - **The assistant works with OpenAI's current models.** They refuse
   `max_tokens`, so every question ended in "internal error"; norte now
   sends `max_completion_tokens` to OpenAI's own API (other compatible

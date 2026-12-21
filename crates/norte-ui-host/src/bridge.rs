@@ -668,7 +668,8 @@ use serde::{Deserialize, Serialize};
 ///   what file content left; Settings → AI rows of kind `consent`
 ///   (`label`, `hint`), which `settings_activate` takes back.
 /// - **129**: the action `terminal_paste { text }` — the reader's paste
-///   into the shell in front.
+///   into the shell in front — and `copy_text { text }`, a selection to the
+///   clipboard through the host.
 pub const BRIDGE_VERSION: u32 = 129;
 
 /// Cap on a string that crosses to the renderer, in bytes.

@@ -140,6 +140,10 @@
     "x": 120,
     "y": 48
   },
+  "copy_text": {
+    "action": "copy_text",
+    "text": "línea"
+  },
   "dialog": {
     "action": "dialog",
     "choice": "confirm",

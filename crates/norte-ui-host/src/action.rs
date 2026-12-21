@@ -1083,6 +1083,13 @@ pub enum UiAction {
         /// What was pasted.
         text: String,
     },
+    /// Text the reader selected (the terminal's grid, the assistant's turns)
+    /// to the clipboard, through the host's native effect: the webview's own
+    /// copy works only on Ctrl+C (bridge 129). Empty is stale.
+    CopyText {
+        /// The selection.
+        text: String,
+    },
     /// Closes the context menu without running anything (a click outside,
     /// `Escape`). The marks it dropped on opening stay dropped.
     ContextMenuClose,

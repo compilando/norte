@@ -215,6 +215,41 @@ async fn a_paste_reaches_the_shell_in_front() {
     );
 }
 
+/// Selected text (the terminal's grid, the assistant's turns) goes to the
+/// clipboard through the host's native effect: WebKitGTK copies only on
+/// Ctrl+C, and the terminal's Ctrl+Shift+C copied nothing (2026-12-21).
+#[tokio::test]
+async fn copy_text_puts_the_selection_on_the_clipboard() {
+    let (h, _sub, _tmp) = local_host(None).await;
+    let mut native = h.native_effects();
+    let ack = h
+        .dispatch(UiAction::CopyText {
+            text: "línea 1\nlínea 2".to_owned(),
+        })
+        .await
+        .expect("host alive");
+    assert!(matches!(ack, ActionAck::Applied { .. }), "{ack:?}");
+    let effect = tokio::time::timeout(std::time::Duration::from_secs(2), native.recv())
+        .await
+        .expect("an effect")
+        .expect("channel alive");
+    match effect {
+        norte_ui_host::dto::NativeEffect::CopyBytes { bytes, count } => {
+            assert_eq!(bytes, "línea 1\nlínea 2".as_bytes());
+            assert_eq!(count, 1);
+        }
+        other => panic!("{other:?}"),
+    }
+    // Nothing selected copies nothing (it would empty the clipboard).
+    let ack = h
+        .dispatch(UiAction::CopyText {
+            text: String::new(),
+        })
+        .await
+        .expect("host alive");
+    assert!(!matches!(ack, ActionAck::Applied { .. }), "{ack:?}");
+}
+
 /// With the listing holding the keyboard a paste is not the shell's.
 #[tokio::test]
 async fn a_paste_with_the_terminal_not_focused_is_refused() {

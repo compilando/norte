@@ -36,6 +36,14 @@ describe("copying selected text", () => {
     expect(isCopyOfSelection(k("c", { ctrl: true, alt: true }), true)).toBe(false);
     expect(isCopyOfSelection(k("v", { ctrl: true }), true)).toBe(false);
   });
+
+  it("with the terminal holding the keys, bare Ctrl+C is the shell's", () => {
+    // A selection left in the assistant must not turn the shell's interrupt
+    // into a copy; the terminal's copy is Ctrl+Shift+C or Ctrl+Insert.
+    expect(isCopyOfSelection(k("c", { ctrl: true }), true, true)).toBe(false);
+    expect(isCopyOfSelection(k("C", { ctrl: true, shift: true }), true, true)).toBe(true);
+    expect(isCopyOfSelection(k("Insert", { ctrl: true }), true, true)).toBe(true);
+  });
 });
 
 function ev(init: KeyboardEventInit): KeyboardEvent {
