@@ -41,6 +41,7 @@ mod agents;
 mod ai;
 mod approvals;
 mod assistant;
+pub(crate) use assistant::set_run_max as set_assistant_run_max;
 mod command_bar;
 mod context_menu;
 mod dialogs;
@@ -1075,6 +1076,14 @@ enum Background {
     ),
     /// An AI change landed (or did not): key, config, reload.
     AiApplied(Box<settings_ai::AiApplied>),
+    /// `ai.consents` answered (ADR 0200); with `revoked`, after taking one
+    /// back, and what that answered.
+    AiConsents {
+        /// The grants listed now.
+        consents: Result<Vec<norte_proto::methods::AiConsentInfo>, Error>,
+        /// The revoke that preceded it, if any.
+        revoked: Option<Result<bool, Error>>,
+    },
     /// The catalog the PALETTE requested, for its plugin rows.
     PalettePlugins(u64, Result<norte_proto::methods::PluginListResult, Error>),
     /// A governance change (approve/revoke, turn on/off) answered.
@@ -2792,6 +2801,9 @@ struct State {
     /// The assistant's run in flight: dropping it stops the run's driver,
     /// which cancels the task.
     assistant_stop: Option<tokio::sync::oneshot::Sender<()>>,
+    /// The run in flight's answer line (ADR 0200): its driver owns the
+    /// task and calls `ai.answer`.
+    assistant_answers: Option<mpsc::UnboundedSender<(u32, norte_proto::methods::AiRunAnswer)>>,
     /// The active slot's marks when the box went into `:` mode: Esc puts
     /// them back after a live `sel` preview. `None` = not previewing.
     order_marks_before: Option<Vec<norte_proto::VPath>>,
@@ -3564,6 +3576,7 @@ impl State {
             order_preview: String::new(),
             assistant: norte_frontend::assistant::Assistant::default(),
             assistant_stop: None,
+            assistant_answers: None,
             order_marks_before: None,
             gen_ir_a: 0,
             go_to_index: None,
@@ -4511,6 +4524,7 @@ impl State {
             | UiAction::AssistantApply { .. }
             | UiAction::AssistantCopy { .. }
             | UiAction::AssistantCancel { .. }
+            | UiAction::AssistantAnswer { .. }
             | UiAction::AssistantUnfold { .. } => self.assistant_action(action, backend, mailbox),
             UiAction::SearchPanelEdit { .. }
             | UiAction::SearchPanelGo { .. }

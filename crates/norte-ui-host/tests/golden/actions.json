@@ -31,6 +31,11 @@
     "action": "ai_rename_decide",
     "approve": true
   },
+  "assistant_answer": {
+    "action": "assistant_answer",
+    "answer": "once",
+    "slot_id": 16
+  },
   "assistant_apply": {
     "action": "assistant_apply",
     "slot_id": 16,

@@ -236,6 +236,7 @@ fn action_tag(a: &UiAction) -> &'static str {
         UiAction::AssistantCopy { .. } => "assistant_copy",
         UiAction::AssistantCancel { .. } => "assistant_cancel",
         UiAction::AssistantUnfold { .. } => "assistant_unfold",
+        UiAction::AssistantAnswer { .. } => "assistant_answer",
         UiAction::SearchPanelReroot { .. } => "search_panel_reroot",
         UiAction::SearchPanelFilters { .. } => "search_panel_filters",
         UiAction::SearchPanelActivate { .. } => "search_panel_activate",
@@ -647,6 +648,13 @@ fn overlay_actions() -> Vec<(&'static str, UiAction)> {
             UiAction::AssistantUnfold {
                 slot_id: 16,
                 turn: 1,
+            },
+        ),
+        (
+            "assistant_answer",
+            UiAction::AssistantAnswer {
+                slot_id: 16,
+                answer: "once".to_owned(),
             },
         ),
         (
@@ -2782,6 +2790,10 @@ fn reference_settings_sections() -> Vec<norte_ui_host::dto::SettingsSectionView>
                 norte_ui_host::dto::AiRowView::Add {
                     label: "Añadir un proveedor…".to_owned(),
                 },
+                norte_ui_host::dto::AiRowView::Consent {
+                    label: "Envía siempre: read → anthropic · /home/oscar/docs".to_owned(),
+                    hint: "Intro lo retira".to_owned(),
+                },
             ],
         },
         SettingsSectionView::Paths {
@@ -3610,7 +3622,7 @@ fn the_corpus_shape_does_not_change_without_bumping_the_bridge() {
     // 121: `PickerView.add_label`, the favorites list's add button.
     // 122: `PickerView.hint`, the list's keys.
     // 123 (ADR 0194): Settings → AI, its rows and the provider dialog.
-    const SHAPE: u64 = 16_148_603_684_113_650_691;
+    const SHAPE: u64 = 4_247_982_475_664_818_014;
 
     let mut paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for file in ["changes.json", "updates.json", "variants.json", "acks.json"] {

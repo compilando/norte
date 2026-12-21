@@ -66,7 +66,59 @@ impl State {
                     Box::new(res),
                 ))))
                 .await;
+            // After the status, so the section is there to hold them.
+            let consents = backend.ai_consents().await;
+            let _ = mailbox
+                .send(Message::Background(Box::new(Background::AiConsents {
+                    consents,
+                    revoked: None,
+                })))
+                .await;
         });
+    }
+
+    /// The grants listed (ADR 0200), and what a revoke before them said. A
+    /// daemon that does not list them lists none.
+    pub(super) fn ai_consents_arrived(
+        &mut self,
+        consents: Result<Vec<norte_proto::methods::AiConsentInfo>, Error>,
+        revoked: Option<Result<bool, Error>>,
+    ) -> Vec<BridgeEnvelope<UiUpdate>> {
+        let mut out = Vec::new();
+        if let Some(section) = self.settings.as_mut().and_then(|s| s.ai.as_mut()) {
+            section.set_consents(consents.unwrap_or_default());
+            out.push(self.settings_patch());
+        }
+        match revoked {
+            Some(Ok(_)) => out.extend(self.say("ai-consent-revoked")),
+            Some(Err(e)) => {
+                let why = norte_i18n::t_in(self.lang, norte_frontend::error::error_key(&e));
+                out.extend(self.say_with("ai-consent-revoke-failed", &[("why", &why)]));
+            }
+            None => {}
+        }
+        out
+    }
+
+    /// Takes a grant back off the actor, then lists them again.
+    fn ai_revoke(
+        &self,
+        p: norte_proto::methods::AiConsentRevokeParams,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let (backend, mailbox) = (Arc::clone(backend), mailbox.clone());
+        tokio::spawn(async move {
+            let revoked = backend.ai_consent_revoke(p).await;
+            let consents = backend.ai_consents().await;
+            let _ = mailbox
+                .send(Message::Background(Box::new(Background::AiConsents {
+                    consents,
+                    revoked: Some(revoked),
+                })))
+                .await;
+        });
+        (self.applied(), Vec::new())
     }
 
     /// The section appears. A daemon that does not serve `ai.status` leaves
@@ -79,7 +131,11 @@ impl State {
             return Vec::new();
         };
         match res {
-            Ok(status) => settings.ai = Some(AiSection::from_status(&status)),
+            Ok(status) => match settings.ai.as_mut() {
+                // The grants listed stay.
+                Some(section) => section.set_status(&status),
+                None => settings.ai = Some(AiSection::from_status(&status)),
+            },
             Err(e) => {
                 tracing::debug!(error = %e, "ai.status unavailable");
                 return Vec::new();
@@ -99,9 +155,8 @@ impl State {
             return (Self::stale(StaleAction::Modal), Vec::new());
         };
         let job = match effect {
-            // The window lists no grants yet (plan 4a, Task 9): no row
-            // yields a revoke here.
-            AiEffect::None | AiEffect::Revoke(_) => return (self.applied(), Vec::new()),
+            AiEffect::None => return (self.applied(), Vec::new()),
+            AiEffect::Revoke(p) => return self.ai_revoke(p, backend, mailbox),
             AiEffect::OpenDialog(dialog) => {
                 let Some(section) = settings.ai.as_ref() else {
                     return (Self::stale(StaleAction::Modal), Vec::new());
@@ -204,7 +259,10 @@ impl State {
         let mut out = Vec::new();
         if let Some(settings) = self.settings.as_mut() {
             if let Some(status) = &done.status {
-                settings.ai = Some(AiSection::from_status(status));
+                match settings.ai.as_mut() {
+                    Some(section) => section.set_status(status),
+                    None => settings.ai = Some(AiSection::from_status(status)),
+                }
             }
             match done.result {
                 Ok(_) => {

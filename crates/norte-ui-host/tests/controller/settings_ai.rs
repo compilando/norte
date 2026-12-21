@@ -345,3 +345,70 @@ async fn the_key_is_not_in_any_view() {
         "the typed key did reach the test"
     );
 }
+
+/// ADR 0200: the standing grants are rows after the providers; activating
+/// one takes it back and the list is asked again.
+#[tokio::test]
+async fn settings_ai_lists_and_revokes_consents() {
+    let root = tempfile::tempdir().expect("temp");
+    let mut f = Fake::default();
+    *f.ai.status.get_mut().expect("lock") = Some(empty_status());
+    *f.ai.consents.get_mut().expect("lock") = vec![norte_proto::methods::AiConsentInfo {
+        skill: "read".to_owned(),
+        provider: "work".to_owned(),
+        root: VPath::parse("mem:///casa").expect("wire"),
+        granted_ms: 1,
+    }];
+    let fake = Arc::new(f);
+    let h = host_ai(Arc::clone(&fake), root.path()).await;
+    let mut sub = h.subscribe();
+    h.dispatch(press("F11")).await.expect("host alive");
+    let v = snapshot_until(&h, &mut sub, "the grant is listed", |s| {
+        let v = s.settings.clone()?;
+        ai_rows(&v)?
+            .iter()
+            .any(|r| matches!(r, AiRowView::Consent { .. }))
+            .then_some(v)
+    })
+    .await;
+    let mut flat = 0usize;
+    let mut row = None;
+    for s in &v.sections {
+        match s {
+            SettingsSectionView::Settings { rows, .. } => flat += rows.len(),
+            SettingsSectionView::Paths { rows, .. } => flat += rows.len(),
+            SettingsSectionView::Ai { rows, .. } => {
+                let at = rows
+                    .iter()
+                    .position(|r| matches!(r, AiRowView::Consent { .. }))
+                    .expect("listed");
+                let AiRowView::Consent { label, .. } = &rows[at] else {
+                    unreachable!()
+                };
+                assert!(label.contains("read") && label.contains("work"), "{label}");
+                row = Some(u32::try_from(flat + at).expect("fits"));
+            }
+        }
+    }
+    h.dispatch(UiAction::SettingsActivate {
+        row: row.expect("the AI section"),
+    })
+    .await
+    .expect("host alive");
+    snapshot_until(&h, &mut sub, "the grant is gone", |s| {
+        let v = s.settings.as_ref()?;
+        (!ai_rows(v)?
+            .iter()
+            .any(|r| matches!(r, AiRowView::Consent { .. })))
+        .then_some(())
+    })
+    .await;
+    assert!(
+        fake.ai
+            .calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|c| c == "ai_consent_revoke:read")
+    );
+}

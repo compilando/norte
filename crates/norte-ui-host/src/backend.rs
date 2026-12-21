@@ -644,6 +644,32 @@ pub trait HostBackend: Send + Sync + 'static {
         Box::pin(async { Err(Error::Unsupported) })
     }
 
+    /// `ai.answer` (ADR 0200): the reader's answer to question `ask` of
+    /// run `task`.
+    fn ai_answer(
+        &self,
+        task: TaskId,
+        ask: u32,
+        answer: methods::AiRunAnswer,
+    ) -> BoxFuture<'static, Result<(), Error>> {
+        let _ = (task, ask, answer);
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
+    /// `ai.consents`: the standing "always" grants.
+    fn ai_consents(&self) -> BoxFuture<'static, Result<Vec<methods::AiConsentInfo>, Error>> {
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
+    /// `ai.consent_revoke`: `false` when there was none.
+    fn ai_consent_revoke(
+        &self,
+        params: methods::AiConsentRevokeParams,
+    ) -> BoxFuture<'static, Result<bool, Error>> {
+        let _ = params;
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
     /// `ai.provider_test`: dropping the future withdraws the test.
     fn ai_provider_test(
         &self,
@@ -1815,6 +1841,38 @@ impl HostBackend for norte_client::RemoteBackend {
     fn ai_status(&self) -> BoxFuture<'static, Result<methods::AiStatusResult, Error>> {
         let backend = self.clone();
         Box::pin(async move { backend.ai_status().await })
+    }
+
+    fn ai_answer(
+        &self,
+        task: TaskId,
+        ask: u32,
+        answer: methods::AiRunAnswer,
+    ) -> BoxFuture<'static, Result<(), Error>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            backend
+                .ai_answer(&methods::AiAnswerParams {
+                    task_id: task,
+                    ask,
+                    answer,
+                })
+                .await
+                .map(|_| ())
+        })
+    }
+
+    fn ai_consents(&self) -> BoxFuture<'static, Result<Vec<methods::AiConsentInfo>, Error>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.ai_consents().await.map(|r| r.consents) })
+    }
+
+    fn ai_consent_revoke(
+        &self,
+        params: methods::AiConsentRevokeParams,
+    ) -> BoxFuture<'static, Result<bool, Error>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.ai_consent_revoke(&params).await.map(|r| r.removed) })
     }
 
     fn ai_provider_test(

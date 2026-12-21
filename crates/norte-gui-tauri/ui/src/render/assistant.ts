@@ -8,7 +8,12 @@
 // Apply, and the composer docked at the foot like a shell's prompt line.
 
 import type { Screen } from "../render";
-import type { AssistantSkillView, AssistantSlotView, AssistantTurnView } from "../types";
+import type {
+  AssistantAskView,
+  AssistantSkillView,
+  AssistantSlotView,
+  AssistantTurnView,
+} from "../types";
 import type { SlotDom } from "./dom";
 
 /** The docked prompt line: its field, the skills `/` offers, the hint. */
@@ -147,6 +152,71 @@ function promptMark(text: string): HTMLElement {
   return p;
 }
 
+type Answer = "once" | "always" | "no";
+
+/** The answer a key gives a card: the terminal's 1/2/3, Enter and Esc. */
+function keyAnswer(key: string, offersAlways: boolean): Answer | null {
+  if (key === "Enter" || key === "1") {
+    return "once";
+  }
+  if (key === "2" && offersAlways) {
+    return "always";
+  }
+  if (key === "Escape" || key === "3") {
+    return "no";
+  }
+  return null;
+}
+
+/** The run's question: what would leave, and the answers as buttons. */
+function paintAsk(
+  this: Screen,
+  slot: AssistantSlotView,
+  ask: AssistantAskView,
+): HTMLElement {
+  const card = document.createElement("li");
+  card.className = "assistant-ask";
+  card.setAttribute("role", "alertdialog");
+  const [head, ...rest] = ask.lines;
+  const title = document.createElement("div");
+  title.className = "assistant-ask-title";
+  title.id = `assistant-ask-${slot.slot_id}`;
+  title.append(promptMark("?"), head ?? "");
+  card.setAttribute("aria-labelledby", title.id);
+  card.append(title);
+  for (const line of rest) {
+    const row = document.createElement("div");
+    row.className = "assistant-ask-line";
+    row.textContent = line;
+    card.append(row);
+  }
+  const answers: [string, Answer, string][] = ask.offers_always
+    ? [
+        ["1", "once", "assistant-ask-once"],
+        ["2", "always", "assistant-ask-always"],
+        ["3", "no", "assistant-ask-no"],
+      ]
+    : [
+        ["1", "once", "assistant-ask-continue"],
+        ["3", "no", "assistant-ask-stop"],
+      ];
+  const bar = document.createElement("div");
+  bar.className = "assistant-ask-answers";
+  for (const [k, answer, label] of answers) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "assistant-ask-answer";
+    b.dataset["answer"] = answer;
+    b.append(kbd(k), " ", this.t(label));
+    b.addEventListener("click", () => {
+      this.send({ action: "assistant_answer", slot_id: slot.slot_id, answer });
+    });
+    bar.append(b);
+  }
+  card.append(bar);
+  return card;
+}
+
 function buildComposer(this: Screen, dom: SlotDom): Composer {
   dom.scroller.addEventListener(
     "mousedown",
@@ -168,6 +238,17 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
   field.addEventListener("keydown", (e) => {
     const now = views.get(dom);
     if (now === undefined) {
+      return;
+    }
+    // A question waiting takes the keys: Esc answers no, not cancel.
+    const ask = now.ask;
+    if (ask) {
+      const answer = keyAnswer(e.key, ask.offers_always);
+      if (answer !== null) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.send({ action: "assistant_answer", slot_id: now.slot_id, answer });
+      }
       return;
     }
     // Esc while a turn is in flight cancels it; otherwise it goes on and
@@ -441,6 +522,10 @@ export function paintAssistant(
       live.textContent = row;
       list.append(live);
     }
+  }
+  if (slot.ask) {
+    list.append(paintAsk.call(this, slot, slot.ask));
+  } else if (slot.pending) {
     const thinking = document.createElement("li");
     thinking.className = "assistant-thinking";
     const cursor = document.createElement("span");
@@ -496,6 +581,7 @@ export function paintAssistant(
     slot.live,
     slot.empty,
     slot.first,
+    slot.ask,
     this.t("assistant-thinking"),
   ]);
   const old = dom.scroller.querySelector(":scope > .assistant-turns");

@@ -520,6 +520,22 @@ pub struct AssistantSlotView {
     /// renderer filters as the reader types (bridge 127).
     #[serde(default)]
     pub skills: Vec<AssistantSkillView>,
+    /// The run's question, while it waits (bridge 128, ADR 0200): file
+    /// content leaves only after an answer. `None` when nothing is asked.
+    #[serde(default)]
+    pub ask: Option<AssistantAskView>,
+}
+
+/// The question a run asks before content leaves (bridge 128): translated
+/// and masked, one line each — paths in it are the model's choice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantAskView {
+    /// What it asks, without the answers: the renderer paints those as
+    /// buttons (`assistant-ask-once`/`-always`/`-no`, or `-continue`/`-stop`).
+    pub lines: Vec<String>,
+    /// `true` for a consent (once / always / no); `false` for a cap
+    /// (continue / stop), where "always" is not offered.
+    pub offers_always: bool,
 }
 
 /// A skill the `/` picker offers (bridge 127).
@@ -1074,6 +1090,14 @@ pub enum AiRowView {
     Add {
         /// Its label.
         label: String,
+    },
+    /// A standing "always" grant for file content (bridge 128, ADR 0200).
+    /// Activating it takes it back.
+    Consent {
+        /// "Always sends: skill → provider · folder", translated, masked.
+        label: String,
+        /// What activating it does, translated.
+        hint: String,
     },
 }
 

@@ -2169,6 +2169,69 @@ button.status-item:hover {
   background: var(--hover);
 }
 
+/* The run's question (ADR 0200): file content leaves only after an answer.
+   A question, not an error — the focus colour frames it, nothing is red. */
+.assistant-ask {
+  margin-left: var(--assistant-gutter);
+  padding: 0.6em 0.8em;
+  border: 1px solid var(--border-focus);
+  border-left-width: 3px;
+  border-radius: 4px;
+  background: var(--widget-bg, var(--panel-bg));
+  box-shadow: 0 1px 6px var(--widget-shadow, transparent);
+}
+.assistant-ask-title {
+  display: flex;
+  gap: 0.5em;
+  color: var(--title-fg);
+  font-weight: 600;
+}
+.assistant-ask-line {
+  padding-left: 1.1em;
+  color: var(--muted, var(--fg));
+  overflow-wrap: anywhere;
+}
+.assistant-ask-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin-top: 0.6em;
+}
+.assistant-ask-answer {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.2em 0.7em;
+  border: 1px solid var(--separator, var(--border));
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.assistant-ask-answer:hover {
+  background: var(--hover);
+}
+/* Enter's answer is the marked one. */
+.assistant-ask-answer[data-answer="once"] {
+  border-color: var(--border-focus);
+  background: var(--border-focus);
+  color: var(--panel-bg);
+  font-weight: 600;
+}
+.assistant-ask-answer[data-answer="once"]:hover {
+  filter: brightness(1.12);
+}
+.assistant-ask-answer[data-answer="once"] .assistant-key {
+  border-color: color-mix(in srgb, var(--panel-bg) 55%, transparent);
+  color: inherit;
+  background: transparent;
+}
+.assistant-ask-answer:focus-visible {
+  outline: 2px solid var(--focus-border, var(--border-focus));
+  outline-offset: 2px;
+}
+
 /* The composer: docked, raised, impossible to miss — the place the panel
    is for. */
 .assistant-composer {
@@ -4337,6 +4400,24 @@ kbd.help-action-chord {
 
 .ai-key[data-ok="false"] {
   color: var(--warning-fg, var(--hostile-fg));
+}
+
+/* A standing "always" grant: what leaves and where, and a way to undo it. */
+.ai-consent .settings-name {
+  overflow-wrap: anywhere;
+}
+.ai-revoke {
+  height: 24px;
+  padding: 0 8px;
+  color: var(--fg);
+  font: inherit;
+  background: transparent;
+  border: 1px solid var(--input-border, var(--border));
+  border-radius: 5px;
+  cursor: pointer;
+}
+.ai-revoke:hover {
+  border-color: var(--border-focus);
 }
 
 /* The provider dialog, over the settings list. */

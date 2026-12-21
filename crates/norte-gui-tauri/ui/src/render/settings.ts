@@ -1095,6 +1095,20 @@ function aiRow(this: Screen, r: AiRowView, i: number, cursor: number): HTMLEleme
       name.append(add);
       break;
     }
+    case "consent": {
+      // A standing grant: the row says what leaves and where; its button
+      // takes it back, as Enter does.
+      row.classList.add("ai-consent");
+      name.textContent = r.label;
+      const revoke = document.createElement("button");
+      revoke.className = "ai-revoke";
+      revoke.type = "button";
+      revoke.textContent = r.hint;
+      revoke.setAttribute("aria-label", `${r.hint}: ${r.label}`);
+      revoke.addEventListener("click", activate);
+      actions.append(revoke);
+      break;
+    }
   }
   row.append(dot, name, value, actions);
   return row;
