@@ -362,7 +362,10 @@ windows-core = "0.62"
 # norte-tui — see `cargo tree -i rustix`): this adds one direct edge and the
 # `fs` feature, not a new crate to compile. bytecodealliance-maintained,
 # Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
-rustix = { version = "1", features = ["fs"] }
+# `process` (ADR 0201): the assistant's command is killed as a whole process
+# group (`kill_process_group`), which std cannot do and `libc::killpg` would
+# need `unsafe` for. Same crate, one more feature.
+rustix = { version = "1", features = ["fs", "process"] }
 # testkit (simular APFS/HFS+) y vfs-local (etiquetar colisiones por
 # normalización, issue #8): NFC real, no un fold casero. unicode-rs,
 # MIT/Apache; transitivas: solo tinyvec.
