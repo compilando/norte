@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 129;
+export const BRIDGE_VERSION = 130;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -664,6 +664,11 @@ export interface AssistantSlotView {
   /** The run's question while it waits (bridge 128): file content leaves
    *  only after an answer. Absent when nothing is asked. */
   ask?: AssistantAskView | null;
+  /** A command of the run is running (bridge 130): Esc and Stop stop it,
+   *  not the run. */
+  running?: boolean;
+  /** Its output so far, its last lines, masked (bridge 130). */
+  tail?: string[];
 }
 
 /** A run's question (bridge 128): translated, masked, no answers — the
@@ -675,6 +680,12 @@ export interface AssistantAskView {
   offers_always: boolean;
   /** A cap reached: the answers read go on / stop. */
   cap?: boolean;
+  /** The command the run asks to run (bridge 130), whole and masked: it
+   *  is shown as code and never cut. Empty or absent on other questions,
+   *  whose `lines` then carry everything. */
+  command?: string;
+  /** The label of "always" on a command card: which programs, where. */
+  always?: string;
 }
 
 /** A skill `/` offers (bridge 127). */
@@ -2227,7 +2238,15 @@ export type UiAction =
   | { action: "assistant_copy"; slot_id: number; turn: number }
   /** Stop waiting for the turn in flight (bridge 118). */
   | { action: "assistant_cancel"; slot_id: number }
-  | { action: "assistant_answer"; slot_id: number; answer: "once" | "always" | "no" }
+  /** `note` (bridge 130): why not, with a "no" to a command. */
+  | {
+      action: "assistant_answer";
+      slot_id: number;
+      answer: "once" | "always" | "no";
+      note?: string;
+    }
+  /** Stop the run's command, not the run (bridge 130). */
+  | { action: "assistant_stop_command"; slot_id: number }
   /** Fold or unfold a run's steps (bridge 127). */
   | { action: "assistant_unfold"; slot_id: number; turn: number }
   /** "Search here": the focused listing's folder. */

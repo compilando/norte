@@ -1,6 +1,8 @@
-//! The standing "always" grants for file content (ADR 0200). A grant is
-//! keyed on the skill's name AND the hash of its file, the provider and a
-//! root: an edited skill, another provider or a wider folder asks again.
+//! The standing "always" grants: for file content (ADR 0200), keyed on the
+//! skill's name AND the hash of its file, the provider and a root — an
+//! edited skill, another provider or a wider folder asks again; and for a
+//! program in a folder (ADR 0201), keyed on the program, the provider and
+//! a root.
 //! It lives in the user's STATE (not `norte.toml`: nobody writes it by
 //! hand), as JSON, written atomically.
 //!
@@ -12,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use norte_proto::VPath;
-use norte_proto::methods::AiConsentInfo;
+use norte_proto::methods::{AiConsentInfo, AiConsentKind};
 use serde::{Deserialize, Serialize};
 
 /// The file's name inside the state directory.
@@ -38,10 +40,26 @@ struct Grant {
     granted_ms: i64,
 }
 
+/// "Always run this program in this folder" (ADR 0201): no hash — the
+/// program is a name on PATH, not a file norte can pin.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CommandGrant {
+    /// [`crate::ai_cmd`]'s program name: one word, or two for a
+    /// subcommand program (`git status`).
+    program: String,
+    provider: String,
+    root: VPath,
+    granted_ms: i64,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct File {
     #[serde(default)]
     grants: Vec<Grant>,
+    // Its own array, not a kind on `grants`: a norte from before command
+    // grants reads this file and must not take one for a content grant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    commands: Vec<CommandGrant>,
 }
 
 /// The grants, as loaded from and written to one file.
@@ -50,6 +68,7 @@ pub struct ConsentStore {
     /// `None`: kept in memory only (an engine with no state directory).
     path: Option<PathBuf>,
     grants: Vec<Grant>,
+    commands: Vec<CommandGrant>,
     /// The right to write `path`, held while the store lives
     /// ([`Self::open_locked`]).
     _lock: Option<std::fs::File>,
@@ -62,6 +81,7 @@ impl ConsentStore {
         Self {
             path: None,
             grants: Vec::new(),
+            commands: Vec::new(),
             _lock: None,
         }
     }
@@ -114,25 +134,77 @@ impl ConsentStore {
     /// which is safe, and failing would leave the assistant unusable.
     #[must_use]
     pub fn open(path: PathBuf) -> Self {
-        let grants = match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice::<File>(&bytes) {
-                Ok(f) => f.grants,
-                Err(e) => {
-                    tracing::warn!(error = %e, "ai consent file is broken; starting empty");
-                    Vec::new()
-                }
-            },
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        let file = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<File>(&bytes).unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "ai consent file is broken; starting empty");
+                File::default()
+            }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => File::default(),
             Err(e) => {
                 tracing::warn!(error = %e, "ai consent file unreadable; starting empty");
-                Vec::new()
+                File::default()
             }
         };
         Self {
             path: Some(path),
-            grants,
+            grants: file.grants,
+            commands: file.commands,
             _lock: None,
         }
+    }
+
+    /// A command grant for `program` and `provider` covers `folder`.
+    #[must_use]
+    pub fn covers_command(&self, program: &str, provider: &str, folder: &VPath) -> bool {
+        self.commands.iter().any(|g| {
+            g.program == program
+                && g.provider == provider
+                && crate::policy::is_under(&g.root, folder)
+        })
+    }
+
+    /// Records "always run `program` under `root`", replacing one for the
+    /// same program, provider and root.
+    ///
+    /// # Errors
+    /// Writing the file.
+    pub fn grant_command(
+        &mut self,
+        program: &str,
+        provider: &str,
+        root: &VPath,
+        now_ms: i64,
+    ) -> io::Result<()> {
+        self.commands
+            .retain(|g| !same_command(g, program, provider, root));
+        self.commands.push(CommandGrant {
+            program: program.to_owned(),
+            provider: provider.to_owned(),
+            root: root.clone(),
+            granted_ms: now_ms,
+        });
+        self.save()
+    }
+
+    /// Forgets the command grant for this program, provider and root;
+    /// `false` when there was none. Content grants are untouched.
+    ///
+    /// # Errors
+    /// Writing the file; the grant is kept then, as [`Self::revoke`].
+    pub fn revoke_command(
+        &mut self,
+        program: &str,
+        provider: &str,
+        root: &VPath,
+    ) -> io::Result<bool> {
+        let before = self.commands.clone();
+        self.commands
+            .retain(|g| !same_command(g, program, provider, root));
+        if self.commands.len() == before.len() {
+            return Ok(false);
+        }
+        self.save().inspect_err(|_| self.commands = before)?;
+        Ok(true)
     }
 
     /// A grant for this skill version and provider covers `file`.
@@ -179,10 +251,12 @@ impl ConsentStore {
         Ok(true)
     }
 
-    /// The grants that still cover something: those whose skill exists
-    /// with the hash it had, by `current_hash(name)`. Oldest first.
+    /// The grants that still cover something: content grants whose skill
+    /// exists with the hash it had, by `current_hash(name)`, then every
+    /// command grant. Oldest first within each kind.
     pub fn list(&self, current_hash: impl Fn(&str) -> Option<String>) -> Vec<AiConsentInfo> {
-        self.grants
+        let content = self
+            .grants
             .iter()
             .filter(|g| current_hash(&g.key.skill).as_deref() == Some(g.key.skill_hash.as_str()))
             .map(|g| AiConsentInfo {
@@ -190,8 +264,18 @@ impl ConsentStore {
                 provider: g.key.provider.clone(),
                 root: g.key.root.clone(),
                 granted_ms: g.granted_ms,
-            })
-            .collect()
+                kind: AiConsentKind::Content,
+                program: String::new(),
+            });
+        let commands = self.commands.iter().map(|g| AiConsentInfo {
+            skill: String::new(),
+            provider: g.provider.clone(),
+            root: g.root.clone(),
+            granted_ms: g.granted_ms,
+            kind: AiConsentKind::Command,
+            program: g.program.clone(),
+        });
+        content.chain(commands).collect()
     }
 
     /// Temp file in the same directory, then rename: a crash never leaves
@@ -203,6 +287,7 @@ impl ConsentStore {
         };
         let body = serde_json::to_vec_pretty(&File {
             grants: self.grants.clone(),
+            commands: self.commands.clone(),
         })
         .map_err(io::Error::other)?;
         if let Some(dir) = path.parent() {
@@ -230,4 +315,8 @@ impl ConsentStore {
 
 fn same(k: &ConsentKey, skill: &str, provider: &str, root: &VPath) -> bool {
     k.skill == skill && k.provider == provider && &k.root == root
+}
+
+fn same_command(g: &CommandGrant, program: &str, provider: &str, root: &VPath) -> bool {
+    g.program == program && g.provider == provider && &g.root == root
 }

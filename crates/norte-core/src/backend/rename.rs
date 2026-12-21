@@ -234,20 +234,45 @@ impl Backend {
         task_id: norte_proto::TaskId,
         ask: u32,
         answer: norte_proto::methods::AiRunAnswer,
+        note: Option<String>,
     ) -> Result<(), Error> {
         match self {
-            Self::Embedded(engine) => engine.ai_answer(task_id, ask, answer).map_err(|e| match e {
-                crate::ai_read::AnswerError::NoRun => Error::NotFound,
-                _ => Error::Internal { panic: false },
-            }),
+            Self::Embedded(engine) => {
+                engine
+                    .ai_answer(task_id, ask, answer, note)
+                    .map_err(|e| match e {
+                        crate::ai_read::AnswerError::NoRun => Error::NotFound,
+                        _ => Error::Internal { panic: false },
+                    })
+            }
             Self::Remote(r) => r
                 .ai_answer(&norte_proto::methods::AiAnswerParams {
                     task_id,
                     ask,
                     answer,
+                    note,
                 })
                 .await
                 .map(|_| ()),
+        }
+    }
+
+    /// Stops the assistant's command `task_id` (ADR 0201); its run goes on
+    /// and tells the model it was stopped.
+    ///
+    /// # Errors
+    /// `NotFound` when no such command is running (it may just have ended:
+    /// a frontend ignores it); the daemon's `task.cancel` errors.
+    pub async fn ai_stop_command(&self, task_id: norte_proto::TaskId) -> Result<(), Error> {
+        match self {
+            Self::Embedded(engine) => {
+                if engine.stop_ai_command(task_id) {
+                    Ok(())
+                } else {
+                    Err(Error::NotFound)
+                }
+            }
+            Self::Remote(r) => r.task_cancel(task_id).await,
         }
     }
 

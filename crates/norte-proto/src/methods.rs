@@ -4001,8 +4001,10 @@ pub enum AiRunEvent {
     /// The run waits for the reader: content would leave the machine, or a
     /// cap was reached. Answered with [`AI_ANSWER`] naming this `id`; the
     /// time spent waiting does not count against any deadline. A client
-    /// that cannot paint it (it reads [`Self::Unknown`]) leaves the run
-    /// waiting until it is cancelled, or until the owner disconnects.
+    /// that cannot paint the question (it reads [`AiRunAsk::Unknown`])
+    /// answers [`AiRunAnswer::No`], the safe answer; one that does not
+    /// answer at all leaves the run waiting until it is cancelled, or
+    /// until the owner disconnects.
     // A struct variant on purpose: a newtype `Ask(AiRunAsk)` would flatten
     // the inner object, and its `kind` would collide with this one's.
     Ask {
@@ -4031,6 +4033,55 @@ pub enum AiRunEvent {
         /// anything was asked in the run, else [`AiConsentHow::Always`];
         /// [`AiConsentHow::Local`] when the provider is local.
         how: AiConsentHow,
+    },
+    /// The `run` step `step` is running its command as the task `task`
+    /// (ADR 0201): `task.cancel` on it kills the command, and the run goes
+    /// on with "killed: cancel".
+    CommandStarted {
+        /// The step it belongs to.
+        step: u32,
+        /// The command's own task ([`crate::TaskKind::AiCommand`]).
+        task: TaskId,
+        /// The shell line, verbatim: a command that needed no card (it
+        /// only lists names and sizes, or a grant covers it) is still one
+        /// the reader can read, in the step's row.
+        line: String,
+        /// It runs in a sandbox that writes only in its folder and the temp
+        /// dir; `false` = not isolated.
+        sandboxed: bool,
+    },
+    /// The last lines a running command printed, for the panel. Not what
+    /// the model gets: that is the whole capped output, in the step's
+    /// result.
+    Output {
+        /// The step it belongs to.
+        step: u32,
+        /// The last lines, oldest first: at most [`AI_RUN_OUTPUT_LINES`],
+        /// each at most [`AI_RUN_OUTPUT_LINE_MAX`] characters (`chars()`),
+        /// decoded lossily from the bytes the command wrote.
+        lines: Vec<String>,
+    },
+    /// How the command of step `step` ended; followed by its `StepDone`.
+    CommandDone {
+        /// The step it belongs to.
+        step: u32,
+        /// Its exit code; absent when it was killed or died by a signal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit: Option<i32>,
+        /// Why it was killed, when it was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        killed: Option<AiCommandKill>,
+    },
+    /// A command that needs a terminal: the frontend opens a new terminal
+    /// tab with `line` typed, not run (ADR 0198's path). The run does not
+    /// wait for it.
+    Handover {
+        /// The line, already vetted.
+        line: String,
+        /// The shell it was written for, as in [`AiChatTurn::Command`].
+        shell: String,
+        /// The folder the tab opens in: the run's working folder.
+        cwd: VPath,
     },
     /// A kind from a newer daemon: skipped, never emitted. A newer daemon
     /// waits on the reader only through [`Self::Ask`], so skipping an
@@ -4083,6 +4134,29 @@ pub enum AiRunAsk {
         cap: AiRunCap,
         /// How much of it was used.
         done: u64,
+    },
+    /// The model wants to run `line` in `cwd` (ADR 0201):
+    /// [`AiRunAnswer::Once`] runs it, [`AiRunAnswer::Always`] (only when
+    /// `offers_always`) also grants `programs` in `cwd` and below for this
+    /// provider, [`AiRunAnswer::No`] — the safe answer, with an optional
+    /// note for the model — runs nothing. Its output goes to `provider`.
+    Command {
+        /// The whole line, exactly as it would run.
+        line: String,
+        /// The folder it runs in.
+        cwd: VPath,
+        /// The model's one sentence on why.
+        why: String,
+        /// The provider its output goes to.
+        provider: String,
+        /// It would run in a sandbox; `false` = not isolated.
+        sandboxed: bool,
+        /// "Always" may be answered: no part of the line is dangerous or
+        /// reads file content.
+        offers_always: bool,
+        /// The programs an "always" would grant.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        programs: Vec<String>,
     },
     /// A kind from a newer daemon: a client answers [`AiRunAnswer::No`].
     /// Every ask kind makes `No` the safe answer: it has no side effect.
@@ -4155,12 +4229,63 @@ pub enum AiConsentHow {
     Unknown,
 }
 
+/// Why a command of an assistant run was killed ([`AiRunEvent::CommandDone`]).
+///
+/// ```
+/// use norte_proto::methods::AiCommandKill;
+/// assert_eq!(serde_json::to_string(&AiCommandKill::Timeout).unwrap(), "\"timeout\"");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiCommandKill {
+    /// It ran past its time limit.
+    Timeout,
+    /// The reader stopped it, or the run was cancelled.
+    Cancel,
+    /// A reason from a newer daemon.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a standing grant allows ([`AiConsentInfo::kind`]).
+///
+/// ```
+/// use norte_proto::methods::AiConsentKind;
+/// assert_eq!(serde_json::to_string(&AiConsentKind::Command).unwrap(), "\"command\"");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiConsentKind {
+    /// Sending files' content for a skill (ADR 0200). Absent on the wire.
+    #[default]
+    Content,
+    /// Running a program (ADR 0201).
+    Command,
+    /// A kind from a newer daemon. Sent back in a revoke it is `"unknown"`,
+    /// not the daemon's word for it, so such a revoke removes nothing.
+    #[serde(other)]
+    Unknown,
+}
+
+impl AiConsentKind {
+    /// The default, left out of the JSON so a content grant reads as before.
+    #[must_use]
+    pub fn is_content(&self) -> bool {
+        *self == Self::Content
+    }
+}
+
 /// Params of [`AI_ANSWER`]; the result is [`AiAnswerResult`].
 ///
 /// ```
 /// use norte_proto::methods::{AiAnswerParams, AiRunAnswer};
 /// let p = AiAnswerParams {
 ///     task_id: norte_proto::TaskId::new(3), ask: 1, answer: AiRunAnswer::No,
+///     note: None,
 /// };
 /// assert!(serde_json::to_string(&p).unwrap().contains("\"no\""));
 /// ```
@@ -4174,7 +4299,23 @@ pub struct AiAnswerParams {
     pub ask: u32,
     /// The answer.
     pub answer: AiRunAnswer,
+    /// With [`AiRunAnswer::No`] to an [`AiRunAsk::Command`]: what the
+    /// reader tells the model to do instead. At most
+    /// [`AI_ANSWER_NOTE_MAX`] characters (`chars()`), else
+    /// `INVALID_PARAMS`; ignored with any other answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
+
+/// The longest [`AiAnswerParams::note`], in characters.
+pub const AI_ANSWER_NOTE_MAX: usize = 500;
+
+/// The most lines an [`AiRunEvent::Output`] carries.
+pub const AI_RUN_OUTPUT_LINES: usize = 5;
+
+/// The longest line an [`AiRunEvent::Output`] carries, in characters; a
+/// longer one is cut.
+pub const AI_RUN_OUTPUT_LINE_MAX: usize = 400;
 
 /// Params of [`AI_CONSENTS`]: none.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -4206,13 +4347,17 @@ pub struct AiConsentsResult {
 /// let c = AiConsentInfo {
 ///     skill: "read".into(), provider: "claude".into(),
 ///     root: norte_proto::VPath::parse("file:///d").unwrap(), granted_ms: 0,
+///     kind: Default::default(), program: String::new(),
 /// };
 /// assert_eq!(c.skill, "read");
 /// ```
+///
+/// A [`AiConsentKind::Command`] grant (ADR 0201) lets `program` run in
+/// `root` and below for this provider, in any run: `skill` is empty.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiConsentInfo {
-    /// The skill's `name`.
+    /// The skill's `name`; empty for a command grant.
     pub skill: String,
     /// The provider's name.
     pub provider: String,
@@ -4220,6 +4365,12 @@ pub struct AiConsentInfo {
     pub root: VPath,
     /// When it was given, in Unix milliseconds.
     pub granted_ms: i64,
+    /// What it allows; absent = content, as before commands existed.
+    #[serde(default, skip_serializing_if = "AiConsentKind::is_content")]
+    pub kind: AiConsentKind,
+    /// For a command grant, the program (`img2pdf`, `git commit`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub program: String,
 }
 
 /// Result of [`AI_ANSWER`]: the run has the answer.
@@ -4249,6 +4400,7 @@ pub struct AiConsentRevokeResult {
 /// let p = AiConsentRevokeParams {
 ///     skill: "read".into(), provider: "claude".into(),
 ///     root: norte_proto::VPath::parse("file:///d").unwrap(),
+///     kind: Default::default(), program: String::new(),
 /// };
 /// assert_eq!(p.provider, "claude");
 /// ```
@@ -4261,6 +4413,12 @@ pub struct AiConsentRevokeParams {
     pub provider: String,
     /// As [`AiConsentInfo::root`].
     pub root: VPath,
+    /// As [`AiConsentInfo::kind`]: only a grant of this kind is revoked.
+    #[serde(default, skip_serializing_if = "AiConsentKind::is_content")]
+    pub kind: AiConsentKind,
+    /// As [`AiConsentInfo::program`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub program: String,
 }
 
 /// What a `find` step searched (1.1.0): enough to run the same search

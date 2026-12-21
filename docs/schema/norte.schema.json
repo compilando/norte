@@ -1,5 +1,20 @@
 {
   "$defs": {
+    "AiCommandsMode": {
+      "description": "`[ai] commands`: may the assistant run shell commands (ADR 0201)?",
+      "oneOf": [
+        {
+          "const": "ask",
+          "description": "Yes, asking the reader whenever a line is not read-only or covered\nby a standing grant.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "No: the `run` tool is not offered.",
+          "type": "string"
+        }
+      ]
+    },
     "AiProviderEntry": {
       "additionalProperties": false,
       "description": "One `[ai.providers.<name>]` entry.",
@@ -54,6 +69,17 @@
             "string",
             "null"
           ]
+        },
+        "commands": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AiCommandsMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the assistant may run shell commands, asking first\n(ADR 0201). Absent = [`AiCommandsMode::Ask`]."
         },
         "denied_prefixes": {
           "default": [],

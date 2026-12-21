@@ -77,7 +77,7 @@ pub struct Engine {
     /// the warnings are dropped (the connector's `tracing::warn!` persists in
     /// the log).
     connection_observer: RwLock<Option<Arc<dyn crate::connect::ConnectionObserver>>>,
-    sched: Scheduler,
+    pub(crate) sched: Scheduler,
     observer: Arc<dyn MutationObserver>,
     /// Whether someone already took the hook dispatcher (ADR 0100): it belongs to ONE.
     hooks_taken: std::sync::atomic::AtomicBool,
@@ -177,6 +177,14 @@ pub struct Engine {
     /// How long a run may go without the reader being asked anything
     /// (`ai.run`'s deadline, in ms); shortened by tests.
     ai_run_max_ms: std::sync::atomic::AtomicU64,
+    /// Where a task the engine starts on its own goes to be seen and
+    /// stopped (`task.list`, `task.cancel`): the daemon's registry. `None`
+    /// = nobody lists it (embedded); the task still runs.
+    task_sink: std::sync::Mutex<Option<TaskSink>>,
+    /// The assistant's commands running now, by task id, so a frontend can
+    /// stop one without a daemon's `task.cancel` ([`Self::stop_ai_command`]).
+    pub(crate) ai_commands:
+        std::sync::Mutex<std::collections::HashMap<TaskId, tokio_util::sync::CancellationToken>>,
     /// Search index (M4, ADR 0034). `None` = no index (`index.*` →
     /// `Unsupported`, fail-closed like AI). Injected with
     /// [`Self::with_index`]; the daemon installs it.
@@ -349,6 +357,10 @@ impl PolicyChecker {
 
 type AnswerMap = std::sync::Mutex<std::collections::HashMap<TaskId, crate::ai_read::AiRunAnswers>>;
 
+/// Takes a task the engine started on its own, for whoever lists and stops
+/// tasks ([`Engine::set_task_sink`]).
+pub type TaskSink = Arc<dyn Fn(TaskHandle, crate::journal::Actor) + Send + Sync>;
+
 /// A run's answer handle in the engine's map, for as long as this lives.
 struct AnswerRegistration<'a> {
     map: &'a AnswerMap,
@@ -416,6 +428,8 @@ impl Engine {
             )),
             ai_answers: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             ai_run_max_ms: std::sync::atomic::AtomicU64::new(5 * 60 * 1000),
+            task_sink: std::sync::Mutex::new(None),
+            ai_commands: std::sync::Mutex::new(std::collections::HashMap::new()),
             index: None,
             spool: RwLock::new(None),
             batch_reports: std::sync::Mutex::new(std::collections::VecDeque::new()),
@@ -691,7 +705,7 @@ impl Engine {
     /// with the observer, with attempts serialized under its lock and the
     /// handle destroyed on release. Since #179 opening is no longer unique;
     /// what stays unique is the OWNER at every instant.
-    async fn journal(&self) -> Option<Arc<crate::journal::SqliteJournal>> {
+    pub(crate) async fn journal(&self) -> Option<Arc<crate::journal::SqliteJournal>> {
         match &self.journal {
             JournalSource::None => None,
             JournalSource::Open(j) => Some(Arc::clone(j)),
@@ -1451,6 +1465,7 @@ impl Engine {
         task: TaskId,
         ask: u32,
         answer: norte_proto::methods::AiRunAnswer,
+        note: Option<String>,
     ) -> Result<(), crate::ai_read::AnswerError> {
         let answers = self
             .ai_answers
@@ -1459,7 +1474,7 @@ impl Engine {
             .get(&task)
             .cloned()
             .ok_or(crate::ai_read::AnswerError::NoRun)?;
-        answers.answer(ask, answer)
+        answers.answer_with_note(ask, answer, note)
     }
 
     /// The standing grants that still apply to a skill of `skills` as its
@@ -1489,13 +1504,23 @@ impl Engine {
         &self,
         p: &norte_proto::methods::AiConsentRevokeParams,
     ) -> Result<bool, Error> {
+        use norte_proto::methods::AiConsentKind;
+        let command = match p.kind {
+            AiConsentKind::Content => false,
+            AiConsentKind::Command => true,
+            // A kind this daemon does not know names no grant it holds.
+            _ => return Ok(false),
+        };
         let store = Arc::clone(&self.ai_consent);
-        let (skill, provider, root) = (p.skill.clone(), p.provider.clone(), p.root.clone());
+        let (skill, program) = (p.skill.clone(), p.program.clone());
+        let (provider, root) = (p.provider.clone(), p.root.clone());
         crate::blocking::spawn_blocking(move || {
-            store
-                .lock()
-                .expect("ai_consent lock is sound")
-                .revoke(&skill, &provider, &root)
+            let mut store = store.lock().expect("ai_consent lock is sound");
+            if command {
+                store.revoke_command(&program, &provider, &root)
+            } else {
+                store.revoke(&skill, &provider, &root)
+            }
         })
         .await
         .map_err(|_| Error::Internal { panic: true })?
@@ -1521,6 +1546,46 @@ impl Engine {
             u64::try_from(d.as_millis()).unwrap_or(u64::MAX),
             std::sync::atomic::Ordering::Relaxed,
         );
+    }
+
+    /// Gives the tasks the engine starts on its own — an assistant's
+    /// command (ADR 0201) — to `sink`, so `task.list` shows them and
+    /// `task.cancel` stops them. The daemon sets it once at start.
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub fn set_task_sink(&self, sink: TaskSink) {
+        *self.task_sink.lock().expect("task_sink lock is sound") = Some(sink);
+    }
+
+    /// Stops the assistant's command `id` (ADR 0201) and lets its run go
+    /// on; `false` when no command with that id is running.
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub fn stop_ai_command(&self, id: TaskId) -> bool {
+        let token = self
+            .ai_commands
+            .lock()
+            .expect("ai_commands lock is sound")
+            .get(&id)
+            .cloned();
+        token
+            .inspect(tokio_util::sync::CancellationToken::cancel)
+            .is_some()
+    }
+
+    /// Hands `handle` to the sink, if there is one; without it the task
+    /// runs unlisted.
+    pub(crate) fn adopt_task(&self, handle: TaskHandle, actor: crate::journal::Actor) {
+        let sink = self
+            .task_sink
+            .lock()
+            .expect("task_sink lock is sound")
+            .clone();
+        if let Some(sink) = sink {
+            sink(handle, actor);
+        }
     }
 
     /// Sets the `[ai]` config (opt-in/local-only/denied-paths). Without it

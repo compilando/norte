@@ -604,6 +604,8 @@ mid-release, in one week). Bump in a `fix/` branch, merge, THEN prep.
    status, and alternatives considered.
 9. **Do not let agents or plugins access the filesystem directly.** All access
    goes through the core and policy engine. Do not add temporary bypasses.
+   One exception: the assistant's `run`, judged, asked, journaled and
+   cancellable (ADR 0201).
 10. **Never store secrets in configuration or logs.** Store them in the system
     keyring and keep only references in configuration.
 

@@ -41,8 +41,12 @@ async fn tell(mailbox: &mpsc::Sender<Message>, bg: Background) -> bool {
 /// answers to the run's questions.
 struct RunLines {
     stop: tokio::sync::oneshot::Receiver<()>,
-    answers: mpsc::UnboundedReceiver<(u32, AiRunAnswer)>,
+    answers: mpsc::UnboundedReceiver<Answer>,
 }
+
+/// The reader's answer to question `.0`, with the note a "no" to a command
+/// carries (ADR 0201).
+pub(super) type Answer = (u32, AiRunAnswer, Option<String>);
 
 async fn drive_run(
     backend: Arc<dyn HostBackend>,
@@ -62,13 +66,13 @@ async fn drive_run(
             return;
         }
     };
-    // While a card waits, the run's clock stops and the question's own
-    // ceiling (three deadlines) runs instead, as in the daemon (ADR 0200).
+    // While a card waits or a command runs, the run's clock stops and the
+    // wait's own ceiling runs instead, as in the daemon (ADR 0200, 0201).
     let run_max =
         std::time::Duration::from_millis(RUN_MAX_MS.load(std::sync::atomic::Ordering::Relaxed));
     let deadline = tokio::time::sleep(run_max);
     tokio::pin!(deadline);
-    let mut paused: Option<std::time::Duration> = None;
+    let mut clock = norte_client::ai_clock::RunClock::default();
     loop {
         tokio::select! {
             biased;
@@ -82,13 +86,11 @@ async fn drive_run(
                 tell(&mailbox, Background::AssistantEnded(generation, why)).await;
                 return;
             }
-            Some((ask, answer)) = answers.recv() => {
+            Some((ask, answer, note)) = answers.recv() => {
                 // A card the run already moved past is a normal race: its
                 // refusal says nothing the reader needs.
-                let _ = backend.ai_answer(task.id, ask, answer).await;
-                if let Some(left) = paused.take() {
-                    deadline.as_mut().reset(tokio::time::Instant::now() + left);
-                }
+                let _ = backend.ai_answer(task.id, ask, answer, note).await;
+                clock.on_answer(deadline.as_mut());
             }
             batch = rx.recv() => {
                 let Some(batch) = batch else { break };
@@ -96,11 +98,7 @@ async fn drive_run(
                     .events
                     .iter()
                     .any(|e| matches!(e, AiRunEvent::Turn { .. }));
-                if paused.is_none() && batch.events.iter().any(|e| matches!(e, AiRunEvent::Ask { .. })) {
-                    let now = tokio::time::Instant::now();
-                    paused = Some(deadline.deadline().saturating_duration_since(now));
-                    deadline.as_mut().reset(now + run_max.saturating_mul(3));
-                }
+                clock.on_events(&batch.events, run_max.saturating_mul(3), deadline.as_mut());
                 if !tell(&mailbox, Background::AssistantEvents(generation, batch.events)).await {
                     (task.cancel)();
                     return;
@@ -221,8 +219,23 @@ impl State {
             .iter()
             .map(|r| shown(&step_line(r, self.lang)))
             .collect();
-        let skills = self
-            .assistant
+        crate::dto::AssistantSlotView {
+            slot_id: id,
+            turns,
+            pending: self.assistant.pending(),
+            empty: norte_i18n::t_in(self.lang, "assistant-empty"),
+            first: u32::try_from(first).unwrap_or(u32::MAX),
+            live,
+            skills: self.skills_view(),
+            ask: self.ask_view(),
+            running: self.assistant.running_command().is_some(),
+            tail: self.command_tail(),
+        }
+    }
+
+    /// The skills `/` offers, masked; a broken one says why.
+    fn skills_view(&self) -> Vec<crate::dto::AssistantSkillView> {
+        self.assistant
             .listed_skills()
             .map(|s| crate::dto::AssistantSkillView {
                 name: shown(&s.name),
@@ -232,30 +245,53 @@ impl State {
                     shown(&format!("{mark}: {why}"))
                 }),
             })
-            .collect();
-        crate::dto::AssistantSlotView {
-            slot_id: id,
-            turns,
-            pending: self.assistant.pending(),
-            empty: norte_i18n::t_in(self.lang, "assistant-empty"),
-            first: u32::try_from(first).unwrap_or(u32::MAX),
-            live,
-            skills,
-            ask: self.ask_view(),
-        }
+            .collect()
+    }
+
+    /// The running command's last lines, masked (ADR 0201).
+    fn command_tail(&self) -> Vec<String> {
+        self.assistant
+            .live_steps()
+            .iter()
+            .rev()
+            .find(|r| r.task.is_some())
+            .map(|r| r.tail.iter().map(|l| shown(l)).collect())
+            .unwrap_or_default()
     }
 
     /// The run's question, masked: paths in it are the model's choice.
     fn ask_view(&self) -> Option<crate::dto::AssistantAskView> {
+        use norte_frontend::assistant::Asking;
         let a = self.assistant.asking()?;
         let mut lines = norte_frontend::assistant::ask_lines(a, self.lang);
         // The last line is the terminal's key legend; the window paints
         // buttons instead.
         lines.pop();
+        let (command, always) = match a {
+            // The line travels apart, whole, to be shown as code: the rows
+            // keep where and how isolated (first) and why (last).
+            Asking::Command { line, programs, .. } => {
+                let why = lines.pop().unwrap_or_default();
+                lines.truncate(1);
+                lines.push(why);
+                let always = norte_i18n::ta_in(
+                    self.lang,
+                    "assistant-ask-command-always",
+                    &[("programs", &programs.join(" "))],
+                );
+                (
+                    norte_encoding::mask_terminal_hazards_keep_lines(line),
+                    shown(&always),
+                )
+            }
+            _ => (String::new(), String::new()),
+        };
         Some(crate::dto::AssistantAskView {
             lines: lines.iter().map(|l| shown(l)).collect(),
             offers_always: a.offers_always(),
-            cap: matches!(a, norte_frontend::assistant::Asking::Cap { .. }),
+            cap: matches!(a, Asking::Cap { .. }),
+            command,
+            always,
         })
     }
 
@@ -315,9 +351,18 @@ impl State {
         &mut self,
         generation: u64,
         events: &[AiRunEvent],
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
     ) -> Vec<BridgeEnvelope<UiUpdate>> {
         self.assistant.on_events(generation, events);
-        self.repaint_assistant()
+        let mut out = Vec::new();
+        // A line that needs a terminal (ADR 0201): a new tab with it typed,
+        // never run — what Apply on a command turn does.
+        if let Some((_shell, line)) = self.assistant.take_handover() {
+            out.extend(self.start_pasted(&line, backend, mailbox).1);
+        }
+        out.extend(self.repaint_assistant());
+        out
     }
 
     /// The run ended without a turn: why, as the panel says it.
@@ -358,6 +403,44 @@ impl State {
         });
     }
 
+    /// The reader's answer to the card up, to the run's driver.
+    fn assistant_answer(
+        &mut self,
+        answer: &str,
+        note: Option<&str>,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let answer = match answer {
+            "once" => AiRunAnswer::Once,
+            "always" => AiRunAnswer::Always,
+            _ => AiRunAnswer::No,
+        };
+        // A card up for less than a moment: the key or click was aimed at
+        // what was there before it (ADR 0200).
+        if !self.assistant.answer_ready() {
+            return (Self::stale(StaleAction::Generation), Vec::new());
+        }
+        // The window's note is its own input: a "no" to a command goes with
+        // it at once, never through the terminal's note mode.
+        let command = matches!(
+            self.assistant.asking(),
+            Some(norte_frontend::assistant::Asking::Command { .. })
+        );
+        let sent = if command && answer == AiRunAnswer::No {
+            self.assistant.answer_with_note(note.unwrap_or_default())
+        } else {
+            self.assistant.answer(answer).map(|(a, b)| (a, b, None))
+        };
+        // Nothing asked, or `always` where not offered: the card a renderer
+        // answered is not the one there now.
+        let Some(sent) = sent else {
+            return (Self::stale(StaleAction::Generation), Vec::new());
+        };
+        if let Some(line) = &self.assistant_answers {
+            let _ = line.send(sent);
+        }
+        (self.applied(), self.repaint_assistant())
+    }
+
     /// The panel's actions. Each names its slot: one that is not the panel's
     /// is a race with an earlier layout.
     pub(super) fn assistant_action(
@@ -372,6 +455,7 @@ impl State {
             | UiAction::AssistantCopy { slot_id, .. }
             | UiAction::AssistantUnfold { slot_id, .. }
             | UiAction::AssistantAnswer { slot_id, .. }
+            | UiAction::AssistantStopCommand { slot_id }
             | UiAction::AssistantCancel { slot_id } => *slot_id,
             _ => return (Self::stale(StaleAction::Modal), Vec::new()),
         };
@@ -434,26 +518,19 @@ impl State {
                 self.assistant.cancel(self.lang);
                 (self.applied(), self.repaint_assistant())
             }
-            UiAction::AssistantAnswer { answer, .. } => {
-                let answer = match answer.as_str() {
-                    "once" => AiRunAnswer::Once,
-                    "always" => AiRunAnswer::Always,
-                    _ => AiRunAnswer::No,
-                };
-                // A card up for less than a moment: the key or click was
-                // aimed at what was there before it (ADR 0200).
-                if !self.assistant.answer_ready() {
-                    return (Self::stale(StaleAction::Generation), Vec::new());
-                }
-                // Nothing asked, or `always` where not offered: the card a
-                // renderer answered is not the one there now.
-                let Some((ask, answer)) = self.assistant.answer(answer) else {
+            UiAction::AssistantAnswer { answer, note, .. } => {
+                self.assistant_answer(answer, note.as_deref())
+            }
+            UiAction::AssistantStopCommand { .. } => {
+                let Some(task) = self.assistant.running_command() else {
                     return (Self::stale(StaleAction::Generation), Vec::new());
                 };
-                if let Some(line) = &self.assistant_answers {
-                    let _ = line.send((ask, answer));
-                }
-                (self.applied(), self.repaint_assistant())
+                // Fire and forget: the run's own events say it stopped.
+                let backend = Arc::clone(backend);
+                tokio::spawn(async move {
+                    let _ = backend.ai_stop_command(task).await;
+                });
+                (self.applied(), Vec::new())
             }
             UiAction::AssistantUnfold { turn, .. } => {
                 let toggled = usize::try_from(*turn).is_ok_and(|n| self.assistant.toggle_unfold(n));

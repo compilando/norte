@@ -693,6 +693,19 @@ pub struct KeymapSection {
     pub preset: Option<String>,
 }
 
+/// `[ai] commands`: may the assistant run shell commands (ADR 0201)?
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum AiCommandsMode {
+    /// Yes, asking the reader whenever a line is not read-only or covered
+    /// by a standing grant.
+    #[default]
+    Ask,
+    /// No: the `run` tool is not offered.
+    Off,
+}
+
 /// The `[ai]` section of `norte.toml` (ADR 0031). All off by default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -707,6 +720,10 @@ pub struct AiSection {
     /// same absent-vs-false reason as `enabled` above.
     #[serde(default)]
     pub local_only: Option<bool>,
+    /// Whether the assistant may run shell commands, asking first
+    /// (ADR 0201). Absent = [`AiCommandsMode::Ask`].
+    #[serde(default)]
+    pub commands: Option<AiCommandsMode>,
     /// Prefixes whose content/names never leave the process. Wire strings;
     /// validated to `VPath` during merge ([`crate::load::load`]). Merge is
     /// a UNION across layers, not last-wins: a deny never disappears by

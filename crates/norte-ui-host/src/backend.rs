@@ -645,14 +645,22 @@ pub trait HostBackend: Send + Sync + 'static {
     }
 
     /// `ai.answer` (ADR 0200): the reader's answer to question `ask` of
-    /// run `task`.
+    /// run `task`, with the note a "no" to a command carries (ADR 0201).
     fn ai_answer(
         &self,
         task: TaskId,
         ask: u32,
         answer: methods::AiRunAnswer,
+        note: Option<String>,
     ) -> BoxFuture<'static, Result<(), Error>> {
-        let _ = (task, ask, answer);
+        let _ = (task, ask, answer, note);
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
+    /// Stops the run's command `task` (ADR 0201): `task.cancel` on its id,
+    /// which the run's events carry. The run goes on.
+    fn ai_stop_command(&self, task: TaskId) -> BoxFuture<'static, Result<(), Error>> {
+        let _ = task;
         Box::pin(async { Err(Error::Unsupported) })
     }
 
@@ -1848,6 +1856,7 @@ impl HostBackend for norte_client::RemoteBackend {
         task: TaskId,
         ask: u32,
         answer: methods::AiRunAnswer,
+        note: Option<String>,
     ) -> BoxFuture<'static, Result<(), Error>> {
         let backend = self.clone();
         Box::pin(async move {
@@ -1856,10 +1865,16 @@ impl HostBackend for norte_client::RemoteBackend {
                     task_id: task,
                     ask,
                     answer,
+                    note,
                 })
                 .await
                 .map(|_| ())
         })
+    }
+
+    fn ai_stop_command(&self, task: TaskId) -> BoxFuture<'static, Result<(), Error>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.task_cancel(task).await })
     }
 
     fn ai_consents(&self) -> BoxFuture<'static, Result<Vec<methods::AiConsentInfo>, Error>> {

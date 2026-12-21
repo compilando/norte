@@ -28,9 +28,10 @@ const CARD_NAMES: usize = 5;
 struct Pending {
     id: u32,
     cap: bool,
-    /// "Always" may be answered: a consent for a skill the reader named.
+    /// "Always" may be answered: a consent for a skill the reader named,
+    /// or a command with no dangerous or content part (ADR 0201).
     always: bool,
-    tx: Option<oneshot::Sender<AiRunAnswer>>,
+    tx: Option<oneshot::Sender<(AiRunAnswer, Option<String>)>>,
 }
 
 /// Why an answer was not taken.
@@ -49,6 +50,12 @@ pub enum AnswerError {
     /// skill, and a grant would never cover such a run.
     #[error("this question does not offer always")]
     AlwaysNotOffered,
+    /// A note over [`norte_proto::methods::AI_ANSWER_NOTE_MAX`] characters.
+    #[error(
+        "the note is longer than {} characters",
+        norte_proto::methods::AI_ANSWER_NOTE_MAX
+    )]
+    NoteTooLong,
 }
 
 /// The owner's side of a run's questions: answers go through here.
@@ -69,6 +76,32 @@ impl AiRunAnswers {
     /// # Panics
     /// Only from poisoning of the internal lock.
     pub fn answer(&self, ask: u32, answer: AiRunAnswer) -> Result<(), AnswerError> {
+        self.answer_with_note(ask, answer, None)
+    }
+
+    /// [`Self::answer`], with the reader's note for the model. The note
+    /// rides only on a no ("the reader declined: …"); with any other answer
+    /// it is dropped.
+    ///
+    /// # Errors
+    /// Those of [`Self::answer`], and [`AnswerError::NoteTooLong`] — the
+    /// question stays pending then.
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub fn answer_with_note(
+        &self,
+        ask: u32,
+        answer: AiRunAnswer,
+        note: Option<String>,
+    ) -> Result<(), AnswerError> {
+        if note
+            .as_ref()
+            .is_some_and(|n| n.chars().count() > norte_proto::methods::AI_ANSWER_NOTE_MAX)
+        {
+            return Err(AnswerError::NoteTooLong);
+        }
+        let note = note.filter(|n| answer == AiRunAnswer::No && !n.trim().is_empty());
         let mut p = self.slot.lock().expect("ai answer lock is sound");
         if p.tx.is_none() || p.id != ask {
             return Err(AnswerError::NotPending);
@@ -80,7 +113,7 @@ impl AiRunAnswers {
             return Err(AnswerError::AlwaysNotOffered);
         }
         let tx = p.tx.take().ok_or(AnswerError::NotPending)?;
-        tx.send(answer).map_err(|_| AnswerError::NotPending)
+        tx.send((answer, note)).map_err(|_| AnswerError::NotPending)
     }
 }
 
@@ -91,6 +124,8 @@ pub(crate) struct Reading {
     asked: bool,
     files: u64,
     bytes: u64,
+    /// Commands' output sent (ADR 0201): in the egress, not in `read`'s caps.
+    command_bytes: u64,
     budget_files: u64,
     budget_bytes: u64,
     /// The (files, bytes) the last egress event said.
@@ -118,6 +153,7 @@ impl Reading {
             asked: false,
             files: 0,
             bytes: 0,
+            command_bytes: 0,
             budget_files: u64::from(limits.read_max_files),
             budget_bytes: limits.read_max_bytes,
             egress_said: (0, 0),
@@ -129,13 +165,34 @@ impl Reading {
         (reading, AiRunAnswers { slot })
     }
 
+    /// The provider's configured name, as a consent names it.
+    pub(crate) fn provider(&self) -> &str {
+        &self.provider
+    }
+
+    /// The marker a run's DATA blocks carry, which no content can imitate.
+    pub(crate) fn nonce(&self) -> &str {
+        &self.nonce
+    }
+
+    /// A command's output is about to reach the model (ADR 0201): it counts
+    /// in "what left", under `how` the reader let it run. It does not count
+    /// against `read`'s caps.
+    pub(crate) fn add_command_bytes(&mut self, bytes: u64, how: AiConsentHow) {
+        self.command_bytes += bytes;
+        if how == AiConsentHow::Once {
+            self.asked = true;
+        }
+    }
+
     /// The egress event — the run's totals so far — when they grew since
     /// the last one; and its log line, with the numbers and no names.
     pub(crate) fn egress(&mut self) -> Option<AiRunEvent> {
-        if self.egress_said == (self.files, self.bytes) {
+        let bytes = self.bytes + self.command_bytes;
+        if self.egress_said == (self.files, bytes) {
             return None;
         }
-        self.egress_said = (self.files, self.bytes);
+        self.egress_said = (self.files, bytes);
         let how = if self.local {
             AiConsentHow::Local
         } else if self.asked {
@@ -146,26 +203,26 @@ impl Reading {
         tracing::info!(
             provider = %self.provider,
             files = self.files,
-            bytes = self.bytes,
+            bytes,
             how = ?how,
             "ai content egress"
         );
         Some(AiRunEvent::Egress {
             provider: self.provider.clone(),
             files: self.files,
-            bytes: self.bytes,
+            bytes,
             how,
         })
     }
 
     /// Asks the owner and waits; cancelling the run wins. Anything but
-    /// once or always is no.
-    async fn ask(
+    /// once or always is no; a no may carry the reader's note.
+    pub(crate) async fn ask(
         &mut self,
         ask: AiRunAsk,
         out: &Out<'_>,
         ctx: &TaskCtx,
-    ) -> Result<AiRunAnswer, Error> {
+    ) -> Result<(AiRunAnswer, Option<String>), Error> {
         self.next_id += 1;
         let id = self.next_id;
         let (tx, rx) = oneshot::channel();
@@ -176,6 +233,9 @@ impl Reading {
             always: matches!(
                 ask,
                 AiRunAsk::Consent {
+                    offers_always: true,
+                    ..
+                } | AiRunAsk::Command {
                     offers_always: true,
                     ..
                 }
@@ -204,12 +264,12 @@ impl Reading {
                 disarm();
                 return Err(Error::Cancelled);
             }
-            a = rx => a.unwrap_or(AiRunAnswer::No),
+            a = rx => a.unwrap_or((AiRunAnswer::No, None)),
         };
         disarm();
         Ok(match answer {
-            AiRunAnswer::Once | AiRunAnswer::Always => answer,
-            _ => AiRunAnswer::No,
+            (AiRunAnswer::Once | AiRunAnswer::Always, _) => (answer.0, None),
+            (_, note) => (AiRunAnswer::No, note),
         })
     }
 }
@@ -330,7 +390,7 @@ impl Reading {
                 done: self.bytes,
             }
         };
-        if self.ask(ask, &rc.out, ctx).await? != AiRunAnswer::Once {
+        if self.ask(ask, &rc.out, ctx).await?.0 != AiRunAnswer::Once {
             return Ok(false);
         }
         if on_files {
@@ -509,7 +569,7 @@ impl crate::Engine {
                 .map(|(p, _)| p.clone())
                 .collect(),
         };
-        let answer = reading.ask(ask, &rc.out, ctx).await?;
+        let (answer, _note) = reading.ask(ask, &rc.out, ctx).await?;
         match answer {
             // `answer` refuses "always" where not offered; the check is
             // here again so a grant can never come from a model's choice.
@@ -596,5 +656,110 @@ impl crate::Engine {
             Ok(Err(u)) => Ok(Err(unread_why(&u))),
             Err(e) => soft(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx() -> TaskCtx {
+        let (reporter, _rx) = crate::progress::ProgressReporter::new(
+            TaskId::new(1),
+            norte_proto::TaskKind::AiCommand,
+        );
+        TaskCtx {
+            pause: crate::scheduler::PauseGate::default(),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            progress: Arc::new(reporter),
+            actor: crate::journal::Actor::User,
+        }
+    }
+
+    fn command(offers_always: bool) -> AiRunAsk {
+        AiRunAsk::Command {
+            line: "img2pdf *.png -o a.pdf".to_owned(),
+            cwd: VPath::parse("file:///home/ana").expect("vpath"),
+            why: "one PDF".to_owned(),
+            provider: "remote".to_owned(),
+            sandboxed: true,
+            offers_always,
+            programs: vec!["img2pdf".to_owned()],
+        }
+    }
+
+    /// Asks `ask`, answers it with `reply` from the owner's side, and gives
+    /// what the run got back.
+    async fn ask_and_answer(
+        ask: AiRunAsk,
+        reply: impl FnOnce(&AiRunAnswers, u32) + Send + 'static,
+    ) -> (AiRunAnswer, Option<String>) {
+        let (mut reading, answers) =
+            Reading::new(AiRunLimits::default(), "remote".to_owned(), false);
+        let (tx, mut rx) = mpsc::channel(4);
+        let owner = tokio::spawn(async move {
+            let batch: AiRunEvents = rx.recv().await.expect("the ask");
+            let Some(AiRunEvent::Ask { id, .. }) = batch.events.first() else {
+                panic!("{batch:?}");
+            };
+            reply(&answers, *id);
+            rx
+        });
+        let out = Out {
+            tx: &tx,
+            task_id: TaskId::new(1),
+        };
+        let got = reading.ask(ask, &out, &ctx()).await.expect("answered");
+        drop(owner.await.expect("owner"));
+        got
+    }
+
+    #[tokio::test]
+    async fn a_note_reaches_the_asker() {
+        let got = ask_and_answer(command(true), |a, id| {
+            a.answer_with_note(id, AiRunAnswer::No, Some("use -o out.pdf".to_owned()))
+                .expect("pending");
+        })
+        .await;
+        assert_eq!(got, (AiRunAnswer::No, Some("use -o out.pdf".to_owned())));
+        // A note rides only on a no: "once" with a note runs, note dropped.
+        let got = ask_and_answer(command(true), |a, id| {
+            a.answer_with_note(id, AiRunAnswer::Once, Some("ok".to_owned()))
+                .expect("pending");
+        })
+        .await;
+        assert_eq!(got, (AiRunAnswer::Once, None));
+    }
+
+    #[tokio::test]
+    async fn always_to_a_command_that_does_not_offer_it_is_refused() {
+        let got = ask_and_answer(command(false), |a, id| {
+            assert_eq!(
+                a.answer(id, AiRunAnswer::Always),
+                Err(AnswerError::AlwaysNotOffered)
+            );
+            a.answer(id, AiRunAnswer::Once).expect("still pending");
+        })
+        .await;
+        assert_eq!(got.0, AiRunAnswer::Once);
+        let got = ask_and_answer(command(true), |a, id| {
+            a.answer(id, AiRunAnswer::Always).expect("offered");
+        })
+        .await;
+        assert_eq!(got.0, AiRunAnswer::Always);
+    }
+
+    #[tokio::test]
+    async fn a_note_over_the_limit_is_refused_and_the_question_stays() {
+        let got = ask_and_answer(command(true), |a, id| {
+            let long = "x".repeat(norte_proto::methods::AI_ANSWER_NOTE_MAX + 1);
+            assert_eq!(
+                a.answer_with_note(id, AiRunAnswer::No, Some(long)),
+                Err(AnswerError::NoteTooLong)
+            );
+            a.answer(id, AiRunAnswer::No).expect("still pending");
+        })
+        .await;
+        assert_eq!(got, (AiRunAnswer::No, None));
     }
 }

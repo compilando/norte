@@ -170,6 +170,18 @@
     },
     "task_id": 41
   },
+  "running_ai_command": {
+    "bytes_done": 0,
+    "bytes_total": null,
+    "current": "file:///casa/docs",
+    "entries_done": 0,
+    "entries_total": null,
+    "kind": "ai_command",
+    "state": {
+      "kind": "running"
+    },
+    "task_id": 42
+  },
   "running_split": {
     "bytes_done": 1048576,
     "bytes_total": 3145728,

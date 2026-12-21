@@ -528,6 +528,14 @@ pub struct AssistantSlotView {
     /// content leaves only after an answer. `None` when nothing is asked.
     #[serde(default)]
     pub ask: Option<AssistantAskView>,
+    /// A command of the run is running (bridge 130, ADR 0201): Stop (Esc)
+    /// stops it, not the run.
+    #[serde(default)]
+    pub running: bool,
+    /// Its last lines of output as it prints them, masked; empty when
+    /// nothing runs.
+    #[serde(default)]
+    pub tail: Vec<String>,
 }
 
 /// The question a run asks before content leaves (bridge 128): translated
@@ -543,6 +551,15 @@ pub struct AssistantAskView {
     /// A cap reached: the answers read continue / stop.
     #[serde(default)]
     pub cap: bool,
+    /// A command to run (bridge 130, ADR 0201): the whole line, masked and
+    /// never cut, for the renderer to show as code. Empty for any other
+    /// question; `lines` then hold where, how isolated, and why.
+    #[serde(default)]
+    pub command: String,
+    /// The "always" answer's label when it names programs (`always img2pdf
+    /// here`), translated; empty = the plain `assistant-ask-always`.
+    #[serde(default)]
+    pub always: String,
 }
 
 /// A skill the `/` picker offers (bridge 127).

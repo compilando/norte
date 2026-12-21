@@ -1987,6 +1987,8 @@ pub struct AiSettings {
     pub enabled: bool,
     /// Local-only mode (default false).
     pub local_only: bool,
+    /// Whether the assistant may run commands (default ask, ADR 0201).
+    pub commands: crate::schema::AiCommandsMode,
     /// Validated denied prefixes (union of all non-project layers).
     pub denied_prefixes: Vec<norte_proto::VPath>,
     /// Provider selected for rename.
@@ -2313,6 +2315,9 @@ fn merge_ai_layer(
     }
     if let Some(v) = a.local_only {
         ai.local_only = v;
+    }
+    if let Some(v) = a.commands {
+        ai.commands = v;
     }
     if let Some(v) = a.rename_provider {
         ai.rename_provider = Some(v);
@@ -4410,6 +4415,25 @@ format = "exact"
         assert!(
             cfg.ai.denied_prefixes.contains(&shared),
             "shared deny present exactly once"
+        );
+    }
+
+    /// `[ai] commands` (ADR 0201): absent is "ask", `"off"` takes the
+    /// assistant's `run` tool away, and a later layer wins.
+    #[test]
+    fn ai_commands_default_ask_and_off_wins() {
+        let user = tempfile::tempdir().unwrap();
+        let layers = Layers {
+            dirs: vec![(user.path().to_path_buf(), Layer::User)],
+        };
+        assert_eq!(
+            load(&layers).expect("loads").ai.commands,
+            crate::schema::AiCommandsMode::Ask
+        );
+        std::fs::write(user.path().join("norte.toml"), "[ai]\ncommands = \"off\"\n").unwrap();
+        assert_eq!(
+            load(&layers).expect("loads").ai.commands,
+            crate::schema::AiCommandsMode::Off
         );
     }
 

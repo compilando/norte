@@ -22,6 +22,8 @@ pub struct AiConfig {
     /// Local-only mode: rejects remote providers (spec §9). The gate
     /// enforces it as a HARD barrier, not as a courtesy from the provider.
     pub local_only: bool,
+    /// Whether an assistant run is offered the `run` tool (ADR 0201).
+    pub commands: norte_config::schema::AiCommandsMode,
     /// Prefixes whose content/names NEVER leave to a provider. Compared
     /// segment-aware (`is_under`), not by string prefix.
     pub denied_prefixes: Vec<VPath>,
@@ -155,6 +157,7 @@ impl AiConfig {
         Self {
             enabled: s.enabled,
             local_only: s.local_only,
+            commands: s.commands,
             denied_prefixes: s.denied_prefixes,
             rename_provider: s.rename_provider,
             embed_provider: s.embed_provider,

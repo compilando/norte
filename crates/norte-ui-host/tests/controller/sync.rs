@@ -3371,7 +3371,9 @@ async fn auxiliary_slots_open_and_close() {
 pub(super) async fn host_with_layers(
     dir_user: &std::path::Path,
 ) -> (UiHost, norte_ui_host::ViewSnapshot) {
-    host_with_layers_and_favorites(dir_user, Vec::new()).await
+    // Boxed: twenty tests await this one, and the start future is past
+    // clippy's `large_futures` line.
+    Box::pin(host_with_layers_and_favorites(dir_user, Vec::new())).await
 }
 
 /// A host with TWO layers: system underneath, user on top.

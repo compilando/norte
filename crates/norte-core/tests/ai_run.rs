@@ -101,7 +101,17 @@ pub(crate) fn rig_with(
     local: bool,
     caps: AiCaps,
 ) -> Rig {
-    let engine = Arc::new(Engine::new());
+    rig_on(Arc::new(Engine::new()), script, config, local, caps)
+}
+
+/// [`rig_with`] over an engine of the caller's (one with a journal).
+pub(crate) fn rig_on(
+    engine: Arc<Engine>,
+    script: &[Option<&str>],
+    config: AiConfig,
+    local: bool,
+    caps: AiCaps,
+) -> Rig {
     let mem = Arc::new(MemProvider::new());
     engine.register_provider(Arc::clone(&mem) as Arc<dyn Provider>);
     let seen = Arc::new(Mutex::new(Vec::new()));

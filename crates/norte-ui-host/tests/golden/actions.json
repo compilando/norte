@@ -33,7 +33,8 @@
   },
   "assistant_answer": {
     "action": "assistant_answer",
-    "answer": "once",
+    "answer": "no",
+    "note": "use pdfunite",
     "slot_id": 16
   },
   "assistant_apply": {
@@ -49,6 +50,10 @@
     "action": "assistant_copy",
     "slot_id": 16,
     "turn": 1
+  },
+  "assistant_stop_command": {
+    "action": "assistant_stop_command",
+    "slot_id": 16
   },
   "assistant_submit": {
     "action": "assistant_submit",

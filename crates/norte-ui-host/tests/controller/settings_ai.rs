@@ -358,6 +358,8 @@ async fn settings_ai_lists_and_revokes_consents() {
         provider: "work".to_owned(),
         root: VPath::parse("mem:///casa").expect("wire"),
         granted_ms: 1,
+        kind: norte_proto::methods::AiConsentKind::Content,
+        program: String::new(),
     }];
     let fake = Arc::new(f);
     let h = host_ai(Arc::clone(&fake), root.path()).await;

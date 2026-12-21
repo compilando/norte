@@ -17,6 +17,7 @@
 //! `tests/dependency_boundary.rs`.
 #![forbid(unsafe_code)]
 
+pub mod ai_clock;
 pub mod remote;
 pub mod rpc;
 pub mod socket;

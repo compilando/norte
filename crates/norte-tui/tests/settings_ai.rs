@@ -179,6 +179,8 @@ fn the_ai_screen_lists_and_revokes_a_consent() {
         provider: "anthropic".to_owned(),
         root: norte_proto::VPath::parse("file:///casa/docs").expect("wire"),
         granted_ms: 1,
+        kind: norte_proto::methods::AiConsentKind::Content,
+        program: String::new(),
     };
     let mut s = AiScreen::loaded(&status(vec![provider("anthropic", AiKeyOrigin::Keyring)]));
     s.land_consents(Ok(vec![grant.clone()]));

@@ -18,7 +18,7 @@ use serde::Deserialize;
 
 /// The tools a skill may list in this version. `read` only in a skill
 /// with `content = "send"`, and the loop never offers it without one.
-pub const TOOLS_KNOWN: &[&str] = &["list", "stat", "sizes", "log", "find", "read"];
+pub const TOOLS_KNOWN: &[&str] = &["list", "stat", "sizes", "log", "find", "read", "run"];
 
 /// The largest skill file read; a bigger one is broken.
 pub const SKILL_MAX_BYTES: u64 = 64 * 1024;

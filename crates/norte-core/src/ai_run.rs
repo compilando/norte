@@ -17,9 +17,11 @@ use norte_proto::methods::{
 use norte_proto::{EntryKind, Error, VPath};
 use tokio::sync::mpsc;
 
+use norte_config::schema::AiCommandsMode;
+
 use crate::ai_chat::{
     CancelOnDrop, FindArgs, LINK_REFUSAL, MAX_LIST, Reply, Settled, ToolCall, build_request, drain,
-    parse_reply, settle, system_prompt, tool_error,
+    parse_reply, settle, system_prompt_with, tool_error,
 };
 use crate::ai_consent::ConsentStore;
 use crate::ai_read::{Out, ReadCtx, Reading};
@@ -105,34 +107,52 @@ impl Outcome {
 
 /// The tools the model may call now: the active skill's, or all but `read`
 /// plus `skill` when the catalogue offers one. `read` needs a skill: the
-/// consent card names one.
-fn allowed_tools(active: Option<&Skill>, skills: &Catalogue) -> Vec<String> {
-    if let Some(s) = active {
-        return s.tools.clone();
-    }
-    let mut tools: Vec<String> = TOOLS_KNOWN
-        .iter()
-        .filter(|t| **t != "read")
-        .map(|t| (*t).to_owned())
-        .collect();
-    if !skills.skills.is_empty() {
-        tools.push("skill".to_owned());
+/// consent card names one. `[ai] commands = "off"` takes `run` away from
+/// both (ADR 0201).
+fn allowed_tools(
+    active: Option<&Skill>,
+    skills: &Catalogue,
+    commands: AiCommandsMode,
+) -> Vec<String> {
+    let mut tools: Vec<String> = if let Some(s) = active {
+        s.tools.clone()
+    } else {
+        let mut tools: Vec<String> = TOOLS_KNOWN
+            .iter()
+            .filter(|t| **t != "read")
+            .map(|t| (*t).to_owned())
+            .collect();
+        if !skills.skills.is_empty() {
+            tools.push("skill".to_owned());
+        }
+        tools
+    };
+    if commands == AiCommandsMode::Off {
+        tools.retain(|t| t != "run");
     }
     tools
 }
 
+/// `ai.run`'s turn contract. With `run` offered there is no kind
+/// `command`: a run proposes commands only through the tool.
 fn contract(tools: &[String]) -> JsonContract {
     let mut names = vec![String::new()];
     names.extend(tools.iter().cloned());
+    let kinds: &[&str] = if tools.iter().any(|t| t == "run") {
+        &["order", "answer", "tool"]
+    } else {
+        &["order", "answer", "command", "tool"]
+    };
     JsonContract::new(
         "norte_run_turn",
         serde_json::json!({
             "type": "object",
             "additionalProperties": false,
             "required": ["kind", "text", "note", "tool", "path", "n", "name",
-                         "min_bytes", "max_bytes", "days", "recursive", "type"],
+                         "min_bytes", "max_bytes", "days", "recursive", "type",
+                         "line", "why", "interactive", "timeout_s"],
             "properties": {
-                "kind": {"type": "string", "enum": ["order", "answer", "command", "tool"]},
+                "kind": {"type": "string", "enum": kinds},
                 "text": {"type": "string"},
                 "note": {"type": "string"},
                 "tool": {"type": "string", "enum": names},
@@ -143,20 +163,26 @@ fn contract(tools: &[String]) -> JsonContract {
                 "max_bytes": {"type": "integer"},
                 "days": {"type": "integer"},
                 "recursive": {"type": "boolean"},
-                "type": {"type": "string", "enum": ["", "file", "dir"]}
+                "type": {"type": "string", "enum": ["", "file", "dir"]},
+                "line": {"type": "string"},
+                "why": {"type": "string"},
+                "interactive": {"type": "boolean"},
+                "timeout_s": {"type": "integer"}
             }
         }),
     )
 }
 
 fn prompt(p: &AiRunParams, tools: &[String], active: Option<&Skill>, skills: &Catalogue) -> String {
-    let mut s = system_prompt(&p.here, p.other.as_ref());
+    let run_tool = tools.iter().any(|t| t == "run");
+    let mut s = system_prompt_with(&p.here, p.other.as_ref(), run_tool);
     let _ = write!(
         s,
         "\n\nThis is a RUN: you may call tools several times before you reply. \
          The tools you may call now: {}. \
          Your JSON object also carries `name`, `min_bytes`, `max_bytes`, `days`, \
-         `recursive` and `type`; use \"\", 0 or false when they do not apply.\n\
+         `recursive`, `type`, `line`, `why`, `interactive` and `timeout_s`; use \
+         \"\", 0 or false when they do not apply.\n\
          `find` searches under `path` by a name glob (`name`, e.g. `*.pdf`; a \
          name without wildcards matches anywhere in the name), \
          size in bytes (`min_bytes`, `max_bytes`), `days` (modified in the last N \
@@ -200,6 +226,7 @@ fn describe(call: &ToolCall) -> (&'static str, Option<VPath>) {
         ToolCall::Find(a) => ("find", Some(a.root.clone())),
         ToolCall::Skill(_) => ("skill", None),
         ToolCall::Read(a) => ("read", Some(a.root.clone())),
+        ToolCall::Run(_) => ("run", None),
     }
 }
 
@@ -288,7 +315,7 @@ async fn run_loop(
     let mut step: u32 = 0;
     loop {
         ctx.checkpoint().await?;
-        let tools = allowed_tools(active.as_ref(), skills);
+        let tools = allowed_tools(active.as_ref(), skills, config.commands);
         let mut req = build_request(&p.messages, &p.here, p.other.as_ref(), &rounds);
         // Each round's files ride on its result, in every later request:
         // the model keeps what it read, as it keeps the text.
@@ -319,6 +346,21 @@ async fn run_loop(
         };
         let call = match reply {
             Reply::Tool(call) => call,
+            // With `run` offered the contract has no `command`: a model that
+            // writes one anyway is told where commands go, once per reply.
+            Reply::Command { .. } if tools.iter().any(|t| t == "run") => {
+                bad_replies += 1;
+                if bad_replies >= 2 {
+                    let text = "(the assistant proposed a command outside the run tool)".to_owned();
+                    send(finish(reading, AiChatTurn::Answer { text })).await?;
+                    return Ok(());
+                }
+                rounds.push((
+                    raw,
+                    "refused: kind `command` is not available here; use the run tool".to_owned(),
+                ));
+                continue;
+            }
             last => match settle(last, &p.here, &roots, &mut vetted_out) {
                 Settled::Turn(turn) => {
                     send(finish(reading, turn)).await?;
@@ -337,6 +379,8 @@ async fn run_loop(
         }
         step += 1;
         let (tool, path) = describe(&call);
+        // A command looks at the folder it runs in.
+        let path = path.or_else(|| matches!(call, ToolCall::Run(_)).then(|| p.here.clone()));
         send(vec![AiRunEvent::Step {
             step,
             tool: tool.to_owned(),
@@ -401,6 +445,20 @@ async fn run_loop(
                     }
                     _ => Outcome::refused("read needs a skill that sends content"),
                 },
+                ToolCall::Run(args) => {
+                    let cc = crate::ai_cmd::engine::CmdCtx {
+                        roots: &roots,
+                        here: &p.here,
+                        config,
+                        consent: &parts.consent,
+                        out: Out {
+                            tx: out.tx,
+                            task_id: out.task_id,
+                        },
+                        step,
+                    };
+                    engine.ai_command(args, &cc, reading, ctx).await?
+                }
                 other => Outcome::text(engine.run_tool(other, &roots, config, &ctx.cancel).await),
             }
         };
@@ -569,5 +627,101 @@ impl crate::Engine {
             at_least,
             unreadable,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use norte_config::schema::AiCommandsMode;
+
+    use super::*;
+
+    fn catalogue() -> Catalogue {
+        Catalogue {
+            skills: crate::ai_skills::builtins(),
+            broken: Vec::new(),
+        }
+    }
+
+    fn kinds(c: &JsonContract) -> Vec<String> {
+        c.schema["properties"]["kind"]["enum"]
+            .as_array()
+            .expect("an enum")
+            .iter()
+            .map(|v| v.as_str().expect("a string").to_owned())
+            .collect()
+    }
+
+    fn params() -> AiRunParams {
+        AiRunParams {
+            messages: Vec::new(),
+            here: VPath::parse("file:///home/ana").expect("vpath"),
+            other: None,
+            skill: None,
+        }
+    }
+
+    #[test]
+    fn the_run_contract_has_no_command_kind() {
+        let tools = allowed_tools(None, &catalogue(), AiCommandsMode::Ask);
+        let run = kinds(&contract(&tools));
+        assert!(!run.iter().any(|k| k == "command"), "{run:?}");
+        let props = &contract(&tools).schema["properties"];
+        for field in ["line", "why", "interactive", "timeout_s"] {
+            assert!(props.get(field).is_some(), "{field}");
+        }
+        // `ai.chat` keeps it: there the reader runs the line themselves.
+        let chat = build_request(&[], &params().here, None, &[])
+            .json_schema
+            .expect("a contract");
+        assert!(kinds(&chat).iter().any(|k| k == "command"));
+    }
+
+    #[test]
+    fn run_is_offered_free_and_to_skills_that_list_it() {
+        let skills = catalogue();
+        assert!(
+            allowed_tools(None, &skills, AiCommandsMode::Ask).contains(&"run".to_owned()),
+            "a free run"
+        );
+        let mut with = skills.skills[0].clone();
+        with.tools = vec!["list".to_owned(), "run".to_owned()];
+        assert!(
+            allowed_tools(Some(&with), &skills, AiCommandsMode::Ask).contains(&"run".to_owned())
+        );
+        let mut without = with.clone();
+        without.tools = vec!["list".to_owned()];
+        assert!(
+            !allowed_tools(Some(&without), &skills, AiCommandsMode::Ask)
+                .contains(&"run".to_owned())
+        );
+    }
+
+    #[test]
+    fn commands_off_removes_run() {
+        let skills = catalogue();
+        assert!(!allowed_tools(None, &skills, AiCommandsMode::Off).contains(&"run".to_owned()));
+        let mut with = skills.skills[0].clone();
+        with.tools = vec!["run".to_owned()];
+        assert!(
+            !allowed_tools(Some(&with), &skills, AiCommandsMode::Off).contains(&"run".to_owned())
+        );
+        // With no `run`, the reader may still be handed a line to run
+        // themselves (ADR 0198).
+        let tools = allowed_tools(None, &skills, AiCommandsMode::Off);
+        assert!(kinds(&contract(&tools)).iter().any(|k| k == "command"));
+    }
+
+    #[test]
+    fn the_prompt_forbids_commands_in_answers() {
+        let skills = catalogue();
+        let tools = allowed_tools(None, &skills, AiCommandsMode::Ask);
+        let s = prompt(&params(), &tools, None, &skills);
+        assert!(s.contains("never write a command in your answer"), "{s}");
+        assert!(s.contains("`run`"), "{s}");
+        assert!(!s.contains("reply with kind `command`"), "{s}");
+        let off = allowed_tools(None, &skills, AiCommandsMode::Off);
+        let s = prompt(&params(), &off, None, &skills);
+        assert!(s.contains("reply with kind `command`"), "{s}");
     }
 }

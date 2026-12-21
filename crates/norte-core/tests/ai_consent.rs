@@ -186,6 +186,101 @@ fn a_broken_store_is_empty_not_fatal() {
     assert!(store(&dir).covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
 }
 
+/// A store written before command grants existed (ADR 0200's shape, only
+/// `grants`) still loads, and covers no command.
+#[test]
+fn a_store_from_plan_4a_still_loads() {
+    let dir = tempfile::tempdir().expect("tmp");
+    std::fs::write(
+        dir.path().join("ai-consent.json"),
+        br#"{"grants":[{"skill":"read","skill_hash":"h1","provider":"claude","root":"file:///casa","granted_ms":1}]}"#,
+    )
+    .expect("write");
+    let s = store(&dir);
+    assert!(s.covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
+    assert!(!s.covers_command("ls", "claude", &vp("file:///casa")));
+}
+
+#[test]
+fn a_command_grant_covers_subfolders_not_siblings() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = store(&dir);
+    s.grant_command("img2pdf", "claude", &vp("file:///casa/docs"), 1)
+        .expect("grant");
+    assert!(s.covers_command("img2pdf", "claude", &vp("file:///casa/docs")));
+    assert!(s.covers_command("img2pdf", "claude", &vp("file:///casa/docs/2025")));
+    assert!(!s.covers_command("img2pdf", "claude", &vp("file:///casa/docsx")));
+    assert!(!s.covers_command("img2pdf", "claude", &vp("file:///casa")));
+    assert!(!s.covers_command("convert", "claude", &vp("file:///casa/docs")));
+    // A command grant is not a content grant.
+    assert!(!s.covers("img2pdf", "", "claude", &vp("file:///casa/docs/a.pdf")));
+}
+
+#[test]
+fn another_provider_is_not_covered() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = store(&dir);
+    s.grant_command("git status", "claude", &vp("file:///casa"), 1)
+        .expect("grant");
+    assert!(!s.covers_command("git status", "openai", &vp("file:///casa")));
+}
+
+#[test]
+fn revoke_removes_only_the_named_kind() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = store(&dir);
+    s.grant(key("h1", "claude", "file:///casa"), 1)
+        .expect("grant");
+    s.grant_command("read", "claude", &vp("file:///casa"), 2)
+        .expect("grant");
+    assert_eq!(s.list(|_| Some("h1".to_owned())).len(), 2);
+    assert!(
+        s.revoke_command("read", "claude", &vp("file:///casa"))
+            .expect("revoke")
+    );
+    assert!(s.covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
+    assert!(!s.covers_command("read", "claude", &vp("file:///casa")));
+    let left = s.list(|_| Some("h1".to_owned()));
+    assert_eq!(left.len(), 1);
+    assert!(left[0].kind.is_content());
+    // And the other way round.
+    s.grant_command("read", "claude", &vp("file:///casa"), 3)
+        .expect("grant");
+    assert!(
+        s.revoke("read", "claude", &vp("file:///casa"))
+            .expect("revoke")
+    );
+    assert!(s.covers_command("read", "claude", &vp("file:///casa")));
+}
+
+#[test]
+fn command_grants_are_listed_with_their_program() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = store(&dir);
+    s.grant_command("img2pdf", "claude", &vp("file:///casa"), 7)
+        .expect("grant");
+    // A command grant has no skill hash to go stale.
+    let all = s.list(|_| None);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].program, "img2pdf");
+    assert_eq!(all[0].kind, norte_proto::methods::AiConsentKind::Command);
+    assert_eq!(all[0].granted_ms, 7);
+}
+
+#[test]
+fn command_grants_survive_reopen() {
+    let dir = tempfile::tempdir().expect("tmp");
+    store(&dir)
+        .grant_command("img2pdf", "claude", &vp("file:///casa"), 1)
+        .expect("grant");
+    store(&dir)
+        .grant(key("h1", "claude", "file:///casa"), 2)
+        .expect("grant");
+    let s = store(&dir);
+    assert!(s.covers_command("img2pdf", "claude", &vp("file:///casa/x")));
+    assert!(s.covers("read", "h1", "claude", &vp("file:///casa/a.pdf")));
+}
+
 #[test]
 fn a_non_utf8_root_round_trips() {
     let dir = tempfile::tempdir().expect("tmp");

@@ -8,12 +8,12 @@
 
 use std::collections::BTreeSet;
 
-use norte_proto::VPath;
 use norte_proto::methods::{
-    AI_CHAT_MAX_MESSAGES, AI_CHAT_MAX_TEXT_BYTES, AI_SKILL_NAME_MAX, AiChatMessage, AiChatRole,
-    AiChatTurn, AiConsentHow, AiFindQuery, AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent,
-    AiRunParams, AiSkillInfo,
+    AI_ANSWER_NOTE_MAX, AI_CHAT_MAX_MESSAGES, AI_CHAT_MAX_TEXT_BYTES, AI_SKILL_NAME_MAX,
+    AiChatMessage, AiChatRole, AiChatTurn, AiCommandKill, AiConsentHow, AiFindQuery, AiRunAnswer,
+    AiRunAsk, AiRunCap, AiRunEvent, AiRunParams, AiSkillInfo,
 };
+use norte_proto::{TaskId, VPath};
 
 /// What a run is waiting for the reader to say (ADR 0200).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +42,23 @@ pub enum Asking {
         /// Files or bytes sent so far.
         done: u64,
     },
+    /// May this shell line run (ADR 0201)?
+    Command {
+        /// The line, verbatim: the card shows every byte of it.
+        line: String,
+        /// The folder it runs in.
+        cwd: VPath,
+        /// Why, in the model's words.
+        why: String,
+        /// Where its output goes.
+        provider: String,
+        /// Isolated by a sandbox; `false` = it can reach what the reader can.
+        sandboxed: bool,
+        /// "Always" is an answer: every part needing one is a plain program.
+        offers_always: bool,
+        /// What "always" would let run here without asking.
+        programs: Vec<String>,
+    },
 }
 
 /// How long a card is up before a key answers it, in ms: a key typed
@@ -49,13 +66,16 @@ pub enum Asking {
 pub static ANSWER_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(500);
 
 impl Asking {
-    /// "Always" is one of its answers: only a consent for a skill the
-    /// reader named; never a cap.
+    /// "Always" is one of its answers: a consent for a skill the reader
+    /// named, or a command with no dangerous or content part; never a cap.
     #[must_use]
     pub fn offers_always(&self) -> bool {
         matches!(
             self,
             Self::Consent {
+                offers_always: true,
+                ..
+            } | Self::Command {
                 offers_always: true,
                 ..
             }
@@ -77,7 +97,7 @@ pub struct Egress {
 }
 
 /// One tool call of a run, as the panel lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StepRow {
     /// The tool (`list`, `find`, `skill`…).
     pub tool: String,
@@ -93,6 +113,18 @@ pub struct StepRow {
     pub ms: u64,
     /// The skill a `skill` step followed.
     pub skill: Option<String>,
+    /// The shell line a `run` step ran or handed over (ADR 0201).
+    pub line: Option<String>,
+    /// Its command's task while it runs: what the stop key cancels.
+    pub task: Option<TaskId>,
+    /// The last lines it printed, while it runs.
+    pub tail: Vec<String>,
+    /// How it ended: its exit code…
+    pub exit: Option<i32>,
+    /// …or that it was killed.
+    pub killed: Option<AiCommandKill>,
+    /// It needed a terminal: it went to a new tab, not run here.
+    pub handed: bool,
 }
 
 /// A run's `find` with hits: its query, the count and whether it is a floor.
@@ -186,6 +218,12 @@ pub struct Assistant {
     asking: Option<Box<(u32, Asking, std::time::Instant)>>,
     /// What the run in flight said it sent.
     live_egress: Option<Box<Egress>>,
+    /// "3" on a command card: the input is the note to the model, and this
+    /// is the draft it replaced, given back after.
+    noting: Option<String>,
+    /// A line the run handed to a terminal tab, `(shell, line)`, until the
+    /// frontend opens it.
+    handover: Option<(String, String)>,
 }
 
 /// `/name rest` → the name and the rest, when the name could be a skill's
@@ -420,12 +458,36 @@ impl Assistant {
                 AiRunEvent::Step { tool, path, .. } => self.live.push(StepRow {
                     tool: tool.clone(),
                     path: path.clone(),
-                    count: None,
-                    at_least: false,
-                    refused: false,
-                    ms: 0,
-                    skill: None,
+                    ..StepRow::default()
                 }),
+                AiRunEvent::CommandStarted {
+                    step, task, line, ..
+                } => {
+                    if let Some(row) = self.live_row(*step) {
+                        row.task = Some(*task);
+                        row.line = Some(line.clone());
+                    }
+                }
+                AiRunEvent::Output { step, lines } => {
+                    if let Some(row) = self.live_row(*step) {
+                        row.tail.clone_from(lines);
+                    }
+                }
+                AiRunEvent::CommandDone { step, exit, killed } => {
+                    if let Some(row) = self.live_row(*step) {
+                        row.task = None;
+                        row.tail.clear();
+                        row.exit = *exit;
+                        row.killed = *killed;
+                    }
+                }
+                AiRunEvent::Handover { line, shell, .. } => {
+                    if let Some(row) = self.live.iter_mut().rev().find(|r| r.tool == "run") {
+                        row.line = Some(line.clone());
+                        row.handed = true;
+                    }
+                    self.handover = Some((shell.clone(), line.clone()));
+                }
                 AiRunEvent::StepDone {
                     step,
                     count,
@@ -435,8 +497,7 @@ impl Assistant {
                     find,
                     ..
                 } => {
-                    let index = usize::try_from(*step).unwrap_or(usize::MAX).wrapping_sub(1);
-                    if let Some(row) = self.live.get_mut(index) {
+                    if let Some(row) = self.live_row(*step) {
                         row.count = *count;
                         row.at_least = *at_least;
                         row.refused = *refused;
@@ -454,33 +515,11 @@ impl Assistant {
                     }
                 }
                 AiRunEvent::Ask { id, ask } => {
-                    let asking = match ask {
-                        AiRunAsk::Consent {
-                            skill,
-                            provider,
-                            root,
-                            offers_always,
-                            files,
-                            bytes,
-                            first,
-                        } => Asking::Consent {
-                            skill: skill.clone(),
-                            provider: provider.clone(),
-                            root: root.clone(),
-                            offers_always: *offers_always,
-                            files: *files,
-                            bytes: *bytes,
-                            first: first.clone(),
-                        },
-                        AiRunAsk::Cap { cap, done } => Asking::Cap {
-                            cap: *cap,
-                            done: *done,
-                        },
-                        // A newer question: the run waits until it is
-                        // cancelled, which the reader can always do.
-                        _ => continue,
-                    };
-                    self.asking = Some(Box::new((*id, asking, std::time::Instant::now())));
+                    // A newer question: the run waits until it is
+                    // cancelled, which the reader can always do.
+                    if let Some(asking) = asking_of(ask) {
+                        self.asking = Some(Box::new((*id, asking, std::time::Instant::now())));
+                    }
                 }
                 AiRunEvent::Egress {
                     provider,
@@ -521,16 +560,71 @@ impl Assistant {
     }
 
     /// Answers the question: the card goes, and the id and answer to send
-    /// come back. `None` when nothing asks, or for "always" where it is
-    /// not offered.
+    /// come back. `None` when nothing asks, for "always" where it is not
+    /// offered, and for "no" to a command: that opens the note
+    /// ([`Self::noting`]), and [`Self::answer_with_note`] sends it.
     pub fn answer(&mut self, answer: AiRunAnswer) -> Option<(u32, AiRunAnswer)> {
         let (id, asking, _) = self.asking.as_deref()?;
         if answer == AiRunAnswer::Always && !asking.offers_always() {
             return None;
         }
+        if answer == AiRunAnswer::No
+            && matches!(asking, Asking::Command { .. })
+            && self.noting.is_none()
+        {
+            self.noting = Some(std::mem::take(&mut self.input));
+            return None;
+        }
         let id = *id;
-        self.asking = None;
+        self.end_card();
         Some((id, answer))
+    }
+
+    /// "No" to a command, with what the reader told the model (blank = no
+    /// note), cut to [`AI_ANSWER_NOTE_MAX`] characters. The draft the note
+    /// replaced comes back to the input.
+    pub fn answer_with_note(&mut self, note: &str) -> Option<(u32, AiRunAnswer, Option<String>)> {
+        let (id, asking, _) = self.asking.as_deref()?;
+        if !matches!(asking, Asking::Command { .. }) {
+            return None;
+        }
+        let id = *id;
+        self.end_card();
+        let note = note.trim();
+        let note = (!note.is_empty()).then(|| note.chars().take(AI_ANSWER_NOTE_MAX).collect());
+        Some((id, AiRunAnswer::No, note))
+    }
+
+    /// The card goes; a note being written gives the input back its draft.
+    fn end_card(&mut self) {
+        self.asking = None;
+        if let Some(draft) = self.noting.take() {
+            self.input = draft;
+        }
+    }
+
+    /// "3" was pressed on a command card: the input is the note.
+    #[must_use]
+    pub fn noting(&self) -> bool {
+        self.noting.is_some()
+    }
+
+    /// The line the run handed over, `(shell, line)`, once: the frontend
+    /// opens it in a new terminal tab, typed and not run (ADR 0198's path).
+    pub fn take_handover(&mut self) -> Option<(String, String)> {
+        self.handover.take()
+    }
+
+    /// The command running now: what the stop key cancels.
+    #[must_use]
+    pub fn running_command(&self) -> Option<TaskId> {
+        self.live.iter().rev().find_map(|r| r.task)
+    }
+
+    /// The live row of step `step` (counted from 1).
+    fn live_row(&mut self, step: u32) -> Option<&mut StepRow> {
+        let index = usize::try_from(step).ok()?.checked_sub(1)?;
+        self.live.get_mut(index)
     }
 
     /// The run in flight's steps so far.
@@ -568,7 +662,7 @@ impl Assistant {
         let rows = std::mem::take(&mut self.live);
         let find = self.live_find.take();
         let egress = self.live_egress.take().map(|e| *e);
-        self.asking = None;
+        self.end_card();
         if !rows.is_empty() {
             let ms = rows.iter().map(|r| r.ms).sum();
             self.push(Turn::Steps {
@@ -618,7 +712,7 @@ impl Assistant {
         self.generation += 1;
         self.live.clear();
         self.live_find = None;
-        self.asking = None;
+        self.end_card();
         // A cancelled run may still have sent: the egress line says so even
         // with no turn to carry it.
         if let Some(e) = self.live_egress.take() {
@@ -772,11 +866,33 @@ pub fn step_line(row: &StepRow, lang: norte_i18n::Lang) -> String {
     if let Some(skill) = &row.skill {
         s.push(' ');
         s.push_str(skill);
+    } else if let Some(line) = &row.line {
+        s.push(' ');
+        s.push_str(line);
     } else if let Some(p) = &row.path {
         s.push(' ');
         s.push_str(&crate::path_display(p).0);
     }
-    if row.refused {
+    let ended = if row.handed {
+        Some(norte_i18n::t_in(lang, "assistant-handover"))
+    } else if let Some(kill) = row.killed {
+        Some(norte_i18n::t_in(
+            lang,
+            if kill == AiCommandKill::Timeout {
+                "assistant-step-killed-timeout"
+            } else {
+                "assistant-step-killed-cancel"
+            },
+        ))
+    } else {
+        row.exit.map(|code| {
+            norte_i18n::ta_in(lang, "assistant-step-exit", &[("code", &code.to_string())])
+        })
+    };
+    if let Some(ended) = ended {
+        s.push_str(" … ");
+        s.push_str(&ended);
+    } else if row.refused {
         s.push_str(" … ");
         s.push_str(&norte_i18n::t_in(lang, "assistant-step-refused"));
     } else if let Some(n) = row.count {
@@ -784,6 +900,103 @@ pub fn step_line(row: &StepRow, lang: norte_i18n::Lang) -> String {
         s.push_str(&count_text(n, row.at_least, lang));
     }
     s
+}
+
+/// The question a run asks, as the panel keeps it; `None` for a kind of
+/// question a later daemon added.
+fn asking_of(ask: &AiRunAsk) -> Option<Asking> {
+    Some(match ask {
+        AiRunAsk::Consent {
+            skill,
+            provider,
+            root,
+            offers_always,
+            files,
+            bytes,
+            first,
+        } => Asking::Consent {
+            skill: skill.clone(),
+            provider: provider.clone(),
+            root: root.clone(),
+            offers_always: *offers_always,
+            files: *files,
+            bytes: *bytes,
+            first: first.clone(),
+        },
+        AiRunAsk::Cap { cap, done } => Asking::Cap {
+            cap: *cap,
+            done: *done,
+        },
+        AiRunAsk::Command {
+            line,
+            cwd,
+            why,
+            provider,
+            sandboxed,
+            offers_always,
+            programs,
+        } => Asking::Command {
+            line: line.clone(),
+            cwd: cwd.clone(),
+            why: why.clone(),
+            provider: provider.clone(),
+            sandboxed: *sandboxed,
+            offers_always: *offers_always,
+            programs: programs.clone(),
+        },
+        _ => return None,
+    })
+}
+
+/// A command card: where, how isolated, for which provider; every line of
+/// the command; why; and the answers.
+fn command_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
+    let Asking::Command {
+        line,
+        cwd,
+        why,
+        provider,
+        sandboxed,
+        offers_always,
+        programs,
+    } = asking
+    else {
+        return Vec::new();
+    };
+    let t = |id: &str| norte_i18n::t_in(lang, id);
+    let isolation = t(if *sandboxed {
+        "assistant-ask-command-sandboxed"
+    } else {
+        "assistant-ask-command-not-isolated"
+    });
+    let mut lines = vec![norte_i18n::ta_in(
+        lang,
+        "assistant-ask-command",
+        &[
+            ("cwd", &crate::path_display(cwd).0),
+            ("isolation", &isolation),
+            ("provider", provider),
+        ],
+    )];
+    // Every byte of it, a row per line of it.
+    lines.extend(line.split('\n').map(|l| format!("  {l}")));
+    lines.push(norte_i18n::ta_in(
+        lang,
+        "assistant-ask-command-why",
+        &[("why", why)],
+    ));
+    let always = norte_i18n::ta_in(
+        lang,
+        "assistant-ask-command-always",
+        &[("programs", &programs.join(" "))],
+    );
+    let no = t("assistant-ask-no-note");
+    lines.push(if *offers_always {
+        format!("1 {} · 2 {always} · 3 {no}", t("assistant-ask-once"))
+    } else {
+        format!("1 {} · 3 {no}", t("assistant-ask-once"))
+    });
+    lines
 }
 
 /// The card for a question, translated: what would leave and where, the
@@ -848,6 +1061,7 @@ pub fn ask_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
             });
             lines
         }
+        Asking::Command { .. } => command_lines(asking, lang),
         Asking::Cap { cap, done } => {
             let line = match cap {
                 AiRunCap::Bytes => norte_i18n::ta_in(
@@ -1659,5 +1873,170 @@ mod tests {
         a.on_events(a.generation(), &[consent_ask(1)]);
         assert!(a.cancel(norte_i18n::Lang::En));
         assert!(a.asking().is_none(), "cancelling takes the card away");
+    }
+
+    // ---------- run (ADR 0201) ----------
+
+    const EN: norte_i18n::Lang = norte_i18n::Lang::En;
+
+    fn command_card(sandboxed: bool, offers_always: bool) -> Assistant {
+        let mut a = Assistant::default();
+        a.ask("junta las capturas", &here(), None).expect("request");
+        let ask = AiRunEvent::Ask {
+            id: 7,
+            ask: AiRunAsk::Command {
+                line: "img2pdf a.png -o b.pdf".into(),
+                cwd: VPath::parse("file:///home/d").expect("wire"),
+                why: "one PDF".into(),
+                provider: "claude".into(),
+                sandboxed,
+                offers_always,
+                programs: vec!["img2pdf".into()],
+            },
+        };
+        a.on_events(a.generation(), &[step(1, "run"), ask]);
+        a
+    }
+
+    fn card(a: &Assistant) -> Vec<String> {
+        ask_lines(a.asking().expect("asking"), EN)
+    }
+
+    #[test]
+    fn a_command_card_shows_the_whole_line_cwd_sandbox_and_provider() {
+        for (sandboxed, says) in [
+            (true, "assistant-ask-command-sandboxed"),
+            (false, "assistant-ask-command-not-isolated"),
+        ] {
+            let lines = card(&command_card(sandboxed, true)).join("\n");
+            for want in [
+                "img2pdf a.png -o b.pdf",
+                "/home/d",
+                "claude",
+                "one PDF",
+                &norte_i18n::t_in(EN, says),
+            ] {
+                assert!(lines.contains(want), "{want:?} in {lines}");
+            }
+        }
+    }
+
+    #[test]
+    fn always_names_the_programs() {
+        let lines = card(&command_card(true, true));
+        let last = lines.last().expect("answers");
+        assert!(last.contains("2 always img2pdf here"), "{last}");
+        let lines = card(&command_card(true, false));
+        let last = lines.last().expect("answers");
+        assert!(!last.contains("2 "), "{last}");
+        assert!(
+            command_card(true, true)
+                .asking()
+                .expect("asking")
+                .offers_always()
+        );
+    }
+
+    #[test]
+    fn three_on_a_command_card_opens_the_note() {
+        let mut a = command_card(true, true);
+        typed(&mut a, "draft");
+        assert_eq!(a.answer(AiRunAnswer::No), None, "nothing sent yet");
+        assert!(a.noting());
+        assert!(a.asking().is_some(), "the card stays");
+        assert_eq!(a.input(), "", "the input is the note now");
+    }
+
+    #[test]
+    fn the_note_goes_with_no() {
+        let mut a = command_card(true, true);
+        typed(&mut a, "draft");
+        a.answer(AiRunAnswer::No);
+        typed(&mut a, "  use pdfunite ");
+        let note = a.input().to_owned();
+        assert_eq!(
+            a.answer_with_note(&note),
+            Some((7, AiRunAnswer::No, Some("use pdfunite".into())))
+        );
+        assert!(!a.noting() && a.asking().is_none());
+        assert_eq!(a.input(), "draft", "the draft comes back");
+        // Enter on an empty note is a plain no.
+        let mut a = command_card(true, true);
+        a.answer(AiRunAnswer::No);
+        assert_eq!(a.answer_with_note(""), Some((7, AiRunAnswer::No, None)));
+    }
+
+    #[test]
+    fn a_handover_is_taken_once() {
+        let mut a = Assistant::default();
+        a.ask("instala", &here(), None).expect("request");
+        let handover = AiRunEvent::Handover {
+            line: "sudo apt install img2pdf".into(),
+            shell: "sh".into(),
+            cwd: here(),
+        };
+        a.on_events(a.generation(), &[step(1, "run"), handover]);
+        assert_eq!(
+            a.take_handover(),
+            Some(("sh".into(), "sudo apt install img2pdf".into()))
+        );
+        assert_eq!(a.take_handover(), None);
+        let row = step_line(&a.live_steps()[0], EN);
+        assert!(row.contains("sudo apt install img2pdf"), "{row}");
+        assert!(
+            row.contains(&norte_i18n::t_in(EN, "assistant-handover")),
+            "{row}"
+        );
+    }
+
+    #[test]
+    fn output_updates_the_live_step_tail() {
+        let mut a = Assistant::default();
+        a.ask("cuánto ocupa", &here(), None).expect("request");
+        let started = AiRunEvent::CommandStarted {
+            step: 1,
+            task: norte_proto::TaskId::new(9),
+            line: "du -sh *".into(),
+            sandboxed: true,
+        };
+        let out = |lines: &[&str]| AiRunEvent::Output {
+            step: 1,
+            lines: lines.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        a.on_events(a.generation(), &[step(1, "run"), started, out(&["a", "b"])]);
+        assert_eq!(a.live_steps()[0].tail, ["a", "b"]);
+        assert_eq!(a.running_command(), Some(norte_proto::TaskId::new(9)));
+        assert!(step_line(&a.live_steps()[0], EN).contains("du -sh *"));
+        a.on_events(a.generation(), &[out(&["c"])]);
+        assert_eq!(a.live_steps()[0].tail, ["c"]);
+        let finished = AiRunEvent::CommandDone {
+            step: 1,
+            exit: Some(0),
+            killed: None,
+        };
+        a.on_events(a.generation(), &[finished]);
+        assert_eq!(a.running_command(), None);
+        let row = step_line(&a.live_steps()[0], EN);
+        let exit = norte_i18n::ta_in(EN, "assistant-step-exit", &[("code", "0")]);
+        assert!(row.contains(&exit), "{row}");
+    }
+
+    #[test]
+    fn a_killed_step_says_so() {
+        for (kill, says) in [
+            (AiCommandKill::Timeout, "assistant-step-killed-timeout"),
+            (AiCommandKill::Cancel, "assistant-step-killed-cancel"),
+        ] {
+            let mut a = Assistant::default();
+            a.ask("x", &here(), None).expect("request");
+            let killed = AiRunEvent::CommandDone {
+                step: 1,
+                exit: None,
+                killed: Some(kill),
+            };
+            a.on_events(a.generation(), &[step(1, "run"), killed]);
+            let row = step_line(&a.live_steps()[0], EN);
+            assert!(row.contains(&norte_i18n::t_in(EN, says)), "{row}");
+        }
     }
 }

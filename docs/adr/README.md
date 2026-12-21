@@ -198,6 +198,7 @@ edits.
 | [0195](0195-a-dragged-column-width-is-a-width-not-a-promise-to-stay.md) | A dragged column width is a width, not a promise to stay | accepted |
 | [0196](0196-files-are-dragged-out-of-the-window-by-the-desktops-own-drag.md) | Files are dragged out of the window by the desktop's own drag | accepted |
 | [0197](0197-more-ai-providers-vertex-by-gcloud-and-keyless-local-servers.md) | More AI providers: Vertex AI by gcloud, keyless local servers | accepted |
-| [0198](0198-the-assistant-proposes-system-commands-the-reader-runs-in-a-new-tab.md) | The assistant proposes system commands; the reader runs them in a new tab | accepted |
+| [0198](0198-the-assistant-proposes-system-commands-the-reader-runs-in-a-new-tab.md) | The assistant proposes system commands; the reader runs them in a new tab | accepted, partly superseded by 0201 |
 | [0199](0199-the-assistant-runs-as-a-task-and-follows-skills.md) | The assistant runs as a task and follows skills | accepted |
 | [0200](0200-file-content-leaves-only-with-consent-per-skill-provider-and-folder.md) | File content leaves only with consent, per skill, provider and folder | accepted |
+| [0201](0201-the-assistant-runs-commands-with-permission.md) | The assistant runs commands, with the reader's permission | accepted |

@@ -41,6 +41,26 @@ const painted = new WeakMap<SlotDom, string>();
 /** The last press on the panel landed on the turns: the reader is
  *  selecting, and the field must not take the focus (and the selection). */
 const pressedTurns = new WeakMap<SlotDom, boolean>();
+/** A "no" to a command is being explained (ADR 0201): the field takes the
+ *  note, Enter sends it with the no, Esc sends a plain no. */
+const noting = new WeakMap<SlotDom, boolean>();
+
+/** A command card is up: its "no" asks why first. */
+const commandAsked = (slot: AssistantSlotView | undefined): boolean =>
+  (slot?.ask?.command ?? "") !== "";
+
+/** Turn the field into the note of a "no" to the command on the card. */
+function startNoting(this: Screen, dom: SlotDom): void {
+  const composer = composers.get(dom);
+  if (composer === undefined) {
+    return;
+  }
+  noting.set(dom, true);
+  composer.input.value = "";
+  composer.input.readOnly = false;
+  composer.input.placeholder = this.t("assistant-note-prompt");
+  composer.input.focus();
+}
 
 /** Whether Apply acts on `turn`: an order, a system command, or steps whose
  *  find counted something (bridge 127). */
@@ -172,6 +192,7 @@ function keyAnswer(key: string, offersAlways: boolean): Answer | null {
 /** The run's question: what would leave, and the answers as buttons. */
 function paintAsk(
   this: Screen,
+  dom: SlotDom,
   slot: AssistantSlotView,
   ask: AssistantAskView,
 ): HTMLElement {
@@ -185,23 +206,44 @@ function paintAsk(
   title.append(promptMark("?"), head ?? "");
   card.setAttribute("aria-labelledby", title.id);
   card.append(title);
+  // The command, whole: what runs is read before the yes, never a summary.
+  const command = ask.command ?? "";
+  if (command !== "") {
+    const pre = document.createElement("pre");
+    pre.className = "assistant-ask-command";
+    const code = document.createElement("code");
+    code.append(...markNonAscii(command));
+    pre.append(promptMark("$"), code);
+    card.append(pre);
+  }
   for (const line of rest) {
     const row = document.createElement("div");
     row.className = "assistant-ask-line";
     row.textContent = line;
     card.append(row);
   }
+  const always = command !== "" && (ask.always ?? "") !== "" ? (ask.always ?? "") : null;
   const answers: [string, Answer, string][] = ask.cap
     ? [
-        ["1", "once", "assistant-ask-continue"],
-        ["3", "no", "assistant-ask-stop"],
+        ["1", "once", this.t("assistant-ask-continue")],
+        ["3", "no", this.t("assistant-ask-stop")],
       ]
     : [
-        ["1", "once", "assistant-ask-once"],
+        ["1", "once", this.t("assistant-ask-once")],
         ...(ask.offers_always
-          ? [["2", "always", "assistant-ask-always"] as [string, Answer, string]]
+          ? [
+              ["2", "always", always ?? this.t("assistant-ask-always")] as [
+                string,
+                Answer,
+                string,
+              ],
+            ]
           : []),
-        ["3", "no", "assistant-ask-no"],
+        [
+          "3",
+          "no",
+          this.t(command !== "" ? "assistant-ask-no-note" : "assistant-ask-no"),
+        ],
       ];
   const bar = document.createElement("div");
   bar.className = "assistant-ask-answers";
@@ -210,14 +252,41 @@ function paintAsk(
     b.type = "button";
     b.className = "assistant-ask-answer";
     b.dataset["answer"] = answer;
-    b.append(kbd(k), " ", this.t(label));
+    b.append(kbd(k), " ", label);
     b.addEventListener("click", () => {
+      if (answer === "no" && command !== "") {
+        startNoting.call(this, dom);
+        return;
+      }
       this.send({ action: "assistant_answer", slot_id: slot.slot_id, answer });
     });
     bar.append(b);
   }
   card.append(bar);
   return card;
+}
+
+/** The note of a "no" to a command: Enter sends it, Esc a plain no; true
+ *  once sent. Every other key is the note's. */
+function noteKey(
+  this: Screen,
+  e: KeyboardEvent,
+  field: HTMLInputElement,
+  slot: number,
+): boolean {
+  if (e.key !== "Enter" && e.key !== "Escape") {
+    return false;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  const note = e.key === "Enter" ? field.value.trim() : "";
+  field.value = "";
+  this.send(
+    note === ""
+      ? { action: "assistant_answer", slot_id: slot, answer: "no" }
+      : { action: "assistant_answer", slot_id: slot, answer: "no", note },
+  );
+  return true;
 }
 
 function buildComposer(this: Screen, dom: SlotDom): Composer {
@@ -248,6 +317,12 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
     // swallowed. The host drops an answer to a card just painted.
     const ask = now.ask;
     if (ask) {
+      if (noting.get(dom) === true && commandAsked(now)) {
+        if (noteKey.call(this, e, field, now.slot_id)) {
+          noting.delete(dom);
+        }
+        return;
+      }
       if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
@@ -258,8 +333,21 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
       if (answer !== null) {
         e.preventDefault();
         e.stopPropagation();
+        // 3 on a command asks why first; Esc stays a plain no.
+        if (e.key === "3" && commandAsked(now)) {
+          startNoting.call(this, dom);
+          return;
+        }
         this.send({ action: "assistant_answer", slot_id: now.slot_id, answer });
       }
+      return;
+    }
+    // Esc while one of the run's commands runs stops the command; the run
+    // goes on and hears it was stopped.
+    if (e.key === "Escape" && now.running === true) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.send({ action: "assistant_stop_command", slot_id: now.slot_id });
       return;
     }
     // Esc while a turn is in flight cancels it; otherwise it goes on and
@@ -349,7 +437,9 @@ function markNonAscii(line: string): (string | HTMLElement)[] {
 /** The keys that apply right now, under the prompt line. */
 function paintHint(this: Screen, hint: HTMLElement, slot: AssistantSlotView): void {
   const parts: (string | HTMLElement)[] = [];
-  if (slot.pending) {
+  if (slot.pending && slot.running === true) {
+    parts.push(kbd("Esc"), " ", this.t("assistant-hint-stop-command"));
+  } else if (slot.pending) {
     parts.push(kbd("Esc"), " ", this.t("assistant-hint-cancel"));
   } else {
     parts.push(kbd("Enter"), " ", this.t("assistant-hint-send"));
@@ -534,8 +624,29 @@ export function paintAssistant(
       list.append(live);
     }
   }
+  if (slot.pending && slot.running === true) {
+    // The command running: its last lines, as they come, and the way to
+    // stop it — which stops the command, not the run.
+    const tail = document.createElement("li");
+    tail.className = "assistant-tail";
+    for (const l of slot.tail ?? []) {
+      const row = document.createElement("div");
+      row.className = "assistant-tail-line";
+      row.textContent = l;
+      tail.append(row);
+    }
+    const stop = document.createElement("button");
+    stop.type = "button";
+    stop.className = "assistant-stop-command";
+    stop.textContent = this.t("assistant-stop-command");
+    stop.addEventListener("click", () => {
+      this.send({ action: "assistant_stop_command", slot_id: slot.slot_id });
+    });
+    tail.append(stop);
+    list.append(tail);
+  }
   if (slot.ask) {
-    list.append(paintAsk.call(this, slot, slot.ask));
+    list.append(paintAsk.call(this, dom, slot, slot.ask));
   } else if (slot.pending) {
     const thinking = document.createElement("li");
     thinking.className = "assistant-thinking";
@@ -575,9 +686,15 @@ export function paintAssistant(
   }
   // Read-only, not disabled, while a turn is in flight: a disabled field
   // drops the caret and hears no Esc.
-  input.readOnly = slot.pending;
-  input.placeholder = this.t("assistant-placeholder");
-  input.setAttribute("aria-label", this.t("assistant-placeholder"));
+  // Except for the note of a "no" to a command, while that card is up.
+  if (!commandAsked(slot)) {
+    noting.delete(dom);
+  }
+  const explaining = noting.get(dom) === true;
+  input.readOnly = slot.pending && !explaining;
+  const prompt = this.t(explaining ? "assistant-note-prompt" : "assistant-placeholder");
+  input.placeholder = prompt;
+  input.setAttribute("aria-label", prompt);
   composer.root.dataset["pending"] = String(slot.pending);
   paintHint.call(this, composer.hint, slot);
   // The skills may arrive after the `/` was typed.
@@ -593,6 +710,8 @@ export function paintAssistant(
     slot.empty,
     slot.first,
     slot.ask,
+    slot.running,
+    slot.tail,
     this.t("assistant-thinking"),
   ]);
   const old = dom.scroller.querySelector(":scope > .assistant-turns");

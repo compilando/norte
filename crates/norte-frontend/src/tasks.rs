@@ -65,6 +65,7 @@ pub fn class(kind: norte_proto::TaskKind) -> &'static str {
         K::Checksum => "checksum",
         K::SetMode => "set-mode",
         K::AiRun => "ai-run",
+        K::AiCommand => "ai-command",
         K::Unknown | _ => "unknown",
     }
 }
@@ -355,6 +356,7 @@ mod tests {
             K::SyncPlan,
             K::Sync,
             K::AiRun,
+            K::AiCommand,
         ] {
             assert_ne!(class(kind), "unknown", "{kind:?} has no class of its own");
             for lang in [Lang::En, Lang::Es] {
@@ -384,6 +386,7 @@ mod tests {
             K::Index,
             K::RenameBatch,
             K::AiRun,
+            K::AiCommand,
             K::Unknown,
         ] {
             let (en, es) = (kind_label(Lang::En, kind), kind_label(Lang::Es, kind));
@@ -437,6 +440,7 @@ mod tests {
             K::SyncPlan,
             K::Sync,
             K::AiRun,
+            K::AiCommand,
         ] {
             let expected = match kind {
                 // WORK: moves bytes or changes the disk, and stops from the
@@ -453,7 +457,10 @@ mod tests {
                 | K::TestArchive
                 | K::Split
                 | K::Combine
-                | K::Sync => true,
+                | K::Sync
+                // A shell command may change anything, and Esc in the
+                // processes panel is one way to stop it (ADR 0201).
+                | K::AiCommand => true,
                 // OBSERVATION: each has its own surface — the findings list,
                 // the checksum sheet, the plan — and covering it with the
                 // panel would say the same thing twice.

@@ -1088,6 +1088,19 @@ impl Daemon {
                 previo,
             })
         });
+        // ADR 0201: an assistant's command is a task the engine starts on
+        // its own; registered here it shows in `task.list` and stops with
+        // `task.cancel`, like any other. `Weak` for the same cycle.
+        let tasks_of = Arc::downgrade(&shared);
+        shared
+            .engine
+            .set_task_sink(Arc::new(move |handle, owner| match tasks_of.upgrade() {
+                // Over the live-task cap it is cancelled, never a phantom.
+                Some(shared) => {
+                    let _ = register_task_id(&shared, handle, owner);
+                }
+                None => handle.cancel(),
+            }));
         // ADR 0100: the hooks. The dispatcher lives as long as the daemon;
         // its notices — a plugin's sentence, or "I turned off its hooks" —
         // go ONLY to humans via `plugin.notice`, with the same `Weak` that
@@ -6196,7 +6209,8 @@ fn handle_ai_answer(
         methods::AiRunAnswer::Once | methods::AiRunAnswer::Always => p.answer,
         _ => methods::AiRunAnswer::No,
     };
-    match shared.engine.ai_answer(p.task_id, p.ask, answer) {
+    // An over-long note is invalid params, and the question stays pending.
+    match shared.engine.ai_answer(p.task_id, p.ask, answer, p.note) {
         Ok(()) => {
             // The clock starts again NOW, not at the run's next event:
             // what follows the answer (a read over SFTP) is bounded too.
@@ -6280,7 +6294,7 @@ async fn handle_ai_run(
         let deadline = tokio::time::sleep(run_max);
         tokio::pin!(deadline);
         let mut expired = false;
-        let mut paused: Option<std::time::Duration> = None;
+        let mut clock = norte_client::ai_clock::RunClock::default();
         loop {
             let events = tokio::select! {
                 // The owner left while the model thinks: nobody would read
@@ -6294,24 +6308,14 @@ async fn handle_ai_run(
                     token.cancel();
                     continue;
                 }
-                () = resumed.notified(), if paused.is_some() => {
-                    let left = paused.take().unwrap_or_default();
-                    deadline.as_mut().reset(tokio::time::Instant::now() + left);
+                () = resumed.notified(), if clock.is_paused() => {
+                    clock.on_answer(deadline.as_mut());
                     continue;
                 }
                 e = rx.recv() => e,
             };
             let Some(events) = events else { break };
-            if paused.is_none()
-                && events
-                    .events
-                    .iter()
-                    .any(|e| matches!(e, methods::AiRunEvent::Ask { .. }))
-            {
-                let now = tokio::time::Instant::now();
-                paused = Some(deadline.deadline().saturating_duration_since(now));
-                deadline.as_mut().reset(now + ask_max);
-            }
+            clock.on_events(&events.events, ask_max, deadline.as_mut());
             let notif = Notification {
                 jsonrpc: norte_proto::wire::JsonRpcVersion,
                 method: methods::AI_EVENTS.into(),

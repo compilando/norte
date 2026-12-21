@@ -72,9 +72,13 @@ pub enum RunMsg {
 pub struct RunJob {
     generation: u64,
     rx: mpsc::UnboundedReceiver<RunMsg>,
-    answers: mpsc::UnboundedSender<(u32, AiRunAnswer)>,
+    answers: mpsc::UnboundedSender<Answer>,
     _stop: DropGuard,
 }
+
+/// The reader's answer to question `.0`, with the note a "no" to a command
+/// carries.
+type Answer = (u32, AiRunAnswer, Option<String>);
 
 impl RunJob {
     /// The driver's next message; `None` once it is done.
@@ -84,8 +88,8 @@ impl RunJob {
 
     /// Hands the reader's answer to question `ask` to the driver, which
     /// owns the run.
-    pub fn answer(&self, ask: u32, answer: AiRunAnswer) {
-        let _ = self.answers.send((ask, answer));
+    pub fn answer(&self, ask: u32, answer: AiRunAnswer, note: Option<String>) {
+        let _ = self.answers.send((ask, answer, note));
     }
 }
 
@@ -129,7 +133,7 @@ fn send(app: &App, backend: &Backend, work: &mut InFlight, params: AiRunParams) 
 /// The driver's two ends: what it tells the loop, and the reader's answers.
 struct Channels {
     tx: mpsc::UnboundedSender<RunMsg>,
-    answers_rx: mpsc::UnboundedReceiver<(u32, AiRunAnswer)>,
+    answers_rx: mpsc::UnboundedReceiver<Answer>,
 }
 
 /// Starts the run and forwards its events until its turn. The start is
@@ -144,12 +148,12 @@ async fn drive(backend: Backend, params: AiRunParams, ch: Channels, stop: Cancel
             return;
         }
     };
-    // While a card waits, the run's clock stops and the question's own
-    // ceiling (three deadlines) runs instead, as in the daemon (ADR 0200).
+    // While a card waits or a command runs, the run's clock stops and the
+    // wait's own ceiling runs instead, as in the daemon (ADR 0200, 0201).
     let run_max = run_max();
     let deadline = tokio::time::sleep(run_max);
     tokio::pin!(deadline);
-    let mut paused: Option<Duration> = None;
+    let mut clock = norte_core::ai_clock::RunClock::default();
     loop {
         tokio::select! {
             biased;
@@ -162,13 +166,11 @@ async fn drive(backend: Backend, params: AiRunParams, ch: Channels, stop: Cancel
                 let _ = tx.send(RunMsg::Ended(Error::ProviderUnavailable { retryable: true }));
                 return;
             }
-            Some((ask, answer)) = answers_rx.recv() => {
+            Some((ask, answer, note)) = answers_rx.recv() => {
                 // A card the run already moved past is a normal race: its
                 // refusal says nothing the reader needs.
-                let _ = backend.ai_answer(task.id(), ask, answer).await;
-                if let Some(left) = paused.take() {
-                    deadline.as_mut().reset(tokio::time::Instant::now() + left);
-                }
+                let _ = backend.ai_answer(task.id(), ask, answer, note).await;
+                clock.on_answer(deadline.as_mut());
             }
             batch = rx.recv() => {
                 let Some(batch) = batch else { break };
@@ -176,11 +178,7 @@ async fn drive(backend: Backend, params: AiRunParams, ch: Channels, stop: Cancel
                     .events
                     .iter()
                     .any(|e| matches!(e, AiRunEvent::Turn { .. }));
-                if paused.is_none() && batch.events.iter().any(|e| matches!(e, AiRunEvent::Ask { .. })) {
-                    let now = tokio::time::Instant::now();
-                    paused = Some(deadline.deadline().saturating_duration_since(now));
-                    deadline.as_mut().reset(now + run_max.saturating_mul(3));
-                }
+                clock.on_events(&batch.events, run_max.saturating_mul(3), deadline.as_mut());
                 if tx.send(RunMsg::Events(batch.events)).is_err() {
                     task.cancel();
                     return;
@@ -201,15 +199,24 @@ async fn drive(backend: Backend, params: AiRunParams, ch: Channels, stop: Cancel
     let _ = tx.send(RunMsg::Ended(why));
 }
 
-/// A message of the run's driver; `None` is the driver gone.
-pub fn harvest(app: &mut App, work: &mut InFlight, msg: Option<RunMsg>) {
+/// A message of the run's driver; `None` is the driver gone. A line the
+/// run handed over (ADR 0201) opens in a new terminal tab from `shell`,
+/// typed and not run.
+pub fn harvest(app: &mut App, work: &mut InFlight, msg: Option<RunMsg>, shell: &ShellProfile) {
     app.needs_frame = true;
     let Some(generation) = work.assistant.as_ref().map(|j| j.generation) else {
         return;
     };
     let lang = norte_i18n::active();
     match msg {
-        Some(RunMsg::Events(events)) => app.assistant.on_events(generation, &events),
+        Some(RunMsg::Events(events)) => {
+            app.assistant.on_events(generation, &events);
+            if let Some((_shell, line)) = app.assistant.take_handover()
+                && let Err(msg) = crate::termpanel::start_pasted(app, shell, &line)
+            {
+                app.message = Some(msg);
+            }
+        }
         Some(RunMsg::Ended(e)) => {
             work.assistant = None;
             let why = norte_frontend::assistant::failure_text(&e, lang);
@@ -279,10 +286,13 @@ pub async fn on_key(
         KeyCode::Backspace if plain => app.assistant.backspace(),
         KeyCode::Up if plain => app.assistant.up(),
         KeyCode::Down if plain => app.assistant.down(),
-        // Esc first stops a turn in flight; with none, it gives the keys
-        // back.
+        // Esc first stops a command the run is running (the run goes on),
+        // then a turn in flight; with none, it gives the keys back.
         KeyCode::Esc if plain => {
-            if app.assistant.cancel(norte_i18n::active()) {
+            if let Some(task) = app.assistant.running_command() {
+                // Already ended is a normal race: nothing to say.
+                let _ = backend.ai_stop_command(task).await;
+            } else if app.assistant.cancel(norte_i18n::active()) {
                 // Dropping the job stops the run.
                 work.assistant = None;
             } else {
@@ -306,7 +316,27 @@ pub async fn on_key(
 /// A yes is never a key typed ahead: Enter answers nothing, and a digit
 /// counts only on an empty line once the card has been up a moment;
 /// otherwise it is typed. `false` for a key that keeps its usual meaning.
+///
+/// On a command card (ADR 0201) `3` opens a note instead: the input is
+/// what the model will read, Enter sends the no with it, Esc a plain no.
 fn answer_card(app: &mut App, work: &InFlight, code: KeyCode) -> bool {
+    let command = matches!(
+        app.assistant.asking(),
+        Some(norte_frontend::assistant::Asking::Command { .. })
+    );
+    if command && (app.assistant.noting() || code == KeyCode::Esc) {
+        let note = match code {
+            KeyCode::Enter => app.assistant.input().to_owned(),
+            KeyCode::Esc => String::new(),
+            _ => return false,
+        };
+        if let Some((ask, answer, note)) = app.assistant.answer_with_note(&note)
+            && let Some(job) = &work.assistant
+        {
+            job.answer(ask, answer, note);
+        }
+        return true;
+    }
     let answer = match code {
         KeyCode::Esc => AiRunAnswer::No,
         // Swallowed: with a run in flight it would send nothing anyway.
@@ -328,7 +358,7 @@ fn answer_card(app: &mut App, work: &InFlight, code: KeyCode) -> bool {
     if let Some((ask, answer)) = app.assistant.answer(answer)
         && let Some(job) = &work.assistant
     {
-        job.answer(ask, answer);
+        job.answer(ask, answer, None);
     }
     true
 }

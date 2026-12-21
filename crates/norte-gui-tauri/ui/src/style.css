@@ -2191,6 +2191,58 @@ button.status-item:hover {
   color: var(--muted, var(--fg));
   overflow-wrap: anywhere;
 }
+/* The command a run asks to run (ADR 0201): whole, never wrapped — a wrap
+   hides whether a space stood at the break — in the warning colour a
+   command the reader runs wears. */
+.assistant-ask-command {
+  display: flex;
+  gap: 0.5em;
+  margin: 0.45em 0 0.3em 1.1em;
+  padding: 0.35em 0.6em;
+  border: 1px solid color-mix(in srgb, var(--warning-fg) 55%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--warning-fg) 7%, var(--panel-bg));
+  color: var(--warning-fg);
+  font: inherit;
+  white-space: pre;
+  overflow-x: auto;
+}
+.assistant-ask-command code {
+  font: inherit;
+  min-width: 0;
+}
+/* A command running: its last lines, as a terminal would show them. */
+.assistant-tail {
+  display: flex;
+  flex-direction: column;
+  margin-left: var(--assistant-gutter);
+  padding: 0.35em 0.6em;
+  border-left: 2px solid var(--separator, var(--border));
+  color: var(--muted, var(--info-fg));
+  font-size: 0.92em;
+}
+.assistant-tail-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.assistant-stop-command {
+  align-self: flex-start;
+  margin-top: 0.4em;
+  padding: 0.1em 0.6em;
+  border: 1px solid var(--separator, var(--border));
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.assistant-stop-command:hover {
+  background: var(--hover);
+}
+.assistant-stop-command:focus-visible {
+  outline: 2px solid var(--focus-border, var(--border-focus));
+  outline-offset: 2px;
+}
 .assistant-ask-answers {
   display: flex;
   flex-wrap: wrap;
