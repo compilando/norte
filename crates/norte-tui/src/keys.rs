@@ -52,7 +52,7 @@ use norte_proto::VPath;
 /// paint over the panel, so they must win over it — the box opened over the
 /// terminal panel used to paint while every key went to the shell, which
 /// ran the reader's order as a command.
-fn panel_keys(app: &App) -> bool {
+pub(crate) fn panel_keys(app: &App) -> bool {
     !modal_wins(app)
         && app.viewer.is_none()
         && app.goto.is_none()

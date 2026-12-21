@@ -565,6 +565,10 @@
     "action": "terminal_new",
     "profile": "bash"
   },
+  "terminal_paste": {
+    "action": "terminal_paste",
+    "text": "ls\nrm x"
+  },
   "terminal_rename": {
     "action": "terminal_rename",
     "id": 2,

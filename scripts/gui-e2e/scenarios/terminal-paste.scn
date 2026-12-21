@@ -1,0 +1,14 @@
+# The clipboard INTO the terminal panel (2026-12-21: nothing could be
+# pasted there). Ctrl+Shift+V and Shift+Insert reach the shell whole, as a
+# `terminal_paste` the host types, never runs.
+file a/notas.txt
+start a
+key ctrl+alt+s
+wait 2
+clip-set echo norte$((6*7))
+key ctrl+shift+v
+expect-jq any(.[]; .kind == "action" and .value.action == "terminal_paste" and .value.text == "echo norte$((6*7))")
+clip-set uno dos
+key shift+Insert
+expect-jq any(.[]; .kind == "action" and .value.action == "terminal_paste" and .value.text == "uno dos")
+shot pasted

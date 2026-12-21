@@ -264,6 +264,7 @@ fn action_tag(a: &UiAction) -> &'static str {
         UiAction::ContextMenuClose => "context_menu_close",
         UiAction::CommandBarFocus => "command_bar_focus",
         UiAction::CommandBarPaste { .. } => "command_bar_paste",
+        UiAction::TerminalPaste { .. } => "terminal_paste",
         UiAction::PathEditCommit { .. } => "path_edit_commit",
         UiAction::PathEditCancel { .. } => "path_edit_cancel",
         UiAction::PathEditComplete { .. } => "path_edit_complete",
@@ -894,6 +895,12 @@ fn context_menu_actions() -> Vec<(&'static str, UiAction)> {
             "command_bar_paste",
             UiAction::CommandBarPaste {
                 text: "make test".to_owned(),
+            },
+        ),
+        (
+            "terminal_paste",
+            UiAction::TerminalPaste {
+                text: "ls\nrm x".to_owned(),
             },
         ),
         (

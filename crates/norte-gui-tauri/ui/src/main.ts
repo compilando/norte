@@ -20,6 +20,7 @@ import {
   isCopyOfSelection,
   isForTheField,
   isPasteIntoTheBox,
+  isPasteIntoTheTerminal,
   keyAction,
   keyInputOf,
 } from "./keys";
@@ -400,6 +401,45 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
   });
   (doc.defaultView ?? window).addEventListener("blur", () => altSolo.release());
 
+  // The terminal panel holds the keyboard: the host marks the slot it gave
+  // the keys to as `active`, and the slot says its kind.
+  const terminalHasKeys = (): boolean =>
+    doc.querySelector('[data-role="active"][data-kind="terminal"]') !== null;
+  // The reader's paste into the shell: the whole text, the host brackets it.
+  // A field, the search box and the command bar keep their own pastes.
+  doc.addEventListener(
+    "paste",
+    (e) => {
+      const barFocused = doc.getElementById("commandbar")?.dataset["focused"] === "true";
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        gotoEl.dataset["open"] === "true" ||
+        barFocused ||
+        !terminalHasKeys()
+      ) {
+        return;
+      }
+      e.preventDefault();
+      send({
+        action: "terminal_paste",
+        text: e.clipboardData?.getData("text/plain") ?? "",
+      });
+    },
+    true,
+  );
+  // WebKit's Paste is disabled with nothing editable focused; cancelling
+  // `beforepaste` enables it (as the search box does).
+  doc.addEventListener(
+    "beforepaste",
+    (e) => {
+      if (terminalHasKeys()) {
+        e.preventDefault();
+      }
+    },
+    true,
+  );
+
   doc.addEventListener("keydown", (e) => {
     altSolo.down(e);
     const k = keyInputOf(e);
@@ -414,6 +454,10 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
     // The open search box's paste chord: its text comes by the `paste` event.
     const barFocused = doc.getElementById("commandbar")?.dataset["focused"] === "true";
     if (isPasteIntoTheBox(k, gotoEl.dataset["open"] === "true" || barFocused)) {
+      return;
+    }
+    // The terminal's paste chords: its text comes by the `paste` event below.
+    if (isPasteIntoTheTerminal(k, terminalHasKeys())) {
       return;
     }
     // Text selected on the page (the assistant's turns): the native copy.

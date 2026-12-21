@@ -87,6 +87,11 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **Pasting into the terminal panel works**, in the window (Ctrl+Shift+V,
+  Shift+Insert, Cmd+V) and in the terminal (your terminal's paste). The
+  whole text reaches the shell, bracketed when the shell asks, so a pasted
+  newline does not run anything there; Ctrl+V stays the shell's. Bridge 129
+  (`terminal_paste`).
 - **The assistant works with OpenAI's current models.** They refuse
   `max_tokens`, so every question ended in "internal error"; norte now
   sends `max_completion_tokens` to OpenAI's own API (other compatible

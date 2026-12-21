@@ -667,7 +667,9 @@ use serde::{Deserialize, Serialize};
 ///   `assistant_answer { slot_id, answer }`; a `steps` turn's `note` says
 ///   what file content left; Settings → AI rows of kind `consent`
 ///   (`label`, `hint`), which `settings_activate` takes back.
-pub const BRIDGE_VERSION: u32 = 128;
+/// - **129**: the action `terminal_paste { text }` — the reader's paste
+///   into the shell in front.
+pub const BRIDGE_VERSION: u32 = 129;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

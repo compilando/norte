@@ -4311,6 +4311,7 @@ impl State {
             UiAction::ContextMenuClose => self.close_context_menu(),
             UiAction::CommandBarFocus => self.focus_command_bar(),
             UiAction::CommandBarPaste { text } => self.paste_in_command_bar(text),
+            UiAction::TerminalPaste { text } => self.paste_in_terminal(text),
             UiAction::PathEditCommit {
                 slot_id,
                 revision,

@@ -94,6 +94,23 @@ export function isPasteIntoTheBox(k: KeyInput, boxOpen: boolean): boolean {
 }
 
 /**
+ * Is this a terminal's paste chord, pressed with the terminal panel holding
+ * the keyboard? Let through unsent, as for the box: the text comes by the
+ * `paste` event (`terminal_paste`). Ctrl+Shift+V, Shift+Insert and Cmd+V —
+ * never a bare Ctrl+V, which a shell reads as "insert the next key as is".
+ */
+export function isPasteIntoTheTerminal(k: KeyInput, terminalHasKeys: boolean): boolean {
+  if (!terminalHasKeys || k.alt) {
+    return false;
+  }
+  const v = k.key === "v" || k.key === "V";
+  const ctrlShiftV = k.ctrl && k.shift && !k.meta && v;
+  const cmdV = k.meta && !k.ctrl && !k.shift && v;
+  const shiftInsert = k.shift && !k.ctrl && !k.meta && k.key === "Insert";
+  return ctrlShiftV || cmdV || shiftInsert;
+}
+
+/**
  * Is this the clipboard's copy chord, pressed with text selected on the
  * page (the assistant's conversation, a viewer)?
  *

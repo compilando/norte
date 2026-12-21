@@ -283,6 +283,32 @@ impl<S> Terminals<S> {
         }
     }
 
+    /// The reader's own paste into the shell in front: line ends become the
+    /// CR a terminal types, and when the line editor asked for bracketed
+    /// paste it is wrapped, so a pasted newline is text, not Enter. A
+    /// bracket marker inside the text is dropped: a forged `ESC [201~` would
+    /// close the bracket early and run the rest. `false` if no live shell.
+    pub fn paste_into_active(&mut self, text: &str) -> bool
+    where
+        S: TerminalShell,
+    {
+        let clean = text
+            .replace("\x1b[200~", "")
+            .replace("\x1b[201~", "")
+            .replace("\r\n", "\r")
+            .replace('\n', "\r");
+        let bracketed = self.active_mut().is_some_and(|i| i.shell.bracketed_paste());
+        let mut bytes = Vec::with_capacity(clean.len() + 12);
+        if bracketed {
+            bytes.extend_from_slice(b"\x1b[200~");
+        }
+        bytes.extend_from_slice(clean.as_bytes());
+        if bracketed {
+            bytes.extend_from_slice(b"\x1b[201~");
+        }
+        self.type_into_active(&bytes)
+    }
+
     /// Which one is in front.
     #[must_use]
     pub fn active_id(&self) -> Option<InstanceId> {
@@ -932,6 +958,30 @@ mod tests {
         shell(&mut t, a).bracketed = true;
         t.tick(None);
         assert!(shell(&mut t, a).written.is_empty());
+    }
+
+    /// The reader's own paste (Ctrl+Shift+V, the TUI's bracketed paste)
+    /// reaches the shell in front, wrapped when its line editor asked for
+    /// bracketed paste, so a pasted newline is not an Enter; a pasted end
+    /// marker cannot close the bracket early and run the rest.
+    #[test]
+    fn the_readers_paste_reaches_the_shell_bracketed_when_it_asks() {
+        let (mut t, [_, b]) = fakes();
+        shell(&mut t, b).bracketed = true;
+        assert!(t.paste_into_active("ls\nrm x\x1b[201~; id"));
+        assert_eq!(
+            shell(&mut t, b).written,
+            b"\x1b[200~ls\rrm x; id\x1b[201~",
+            "wrapped, newline as CR, the forged end marker gone"
+        );
+        shell(&mut t, b).written.clear();
+        shell(&mut t, b).bracketed = false;
+        assert!(t.paste_into_active("a\r\nb"));
+        assert_eq!(
+            shell(&mut t, b).written,
+            b"a\rb",
+            "plain: as a terminal types it"
+        );
     }
 
     /// The paste is for a FRESH prompt. Once the reader types into the tab,

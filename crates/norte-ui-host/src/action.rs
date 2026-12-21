@@ -1076,6 +1076,13 @@ pub enum UiAction {
         /// What was pasted.
         text: String,
     },
+    /// The reader's paste with the terminal panel holding the keyboard
+    /// (bridge 129): the whole text goes to the shell in front, bracketed
+    /// when its line editor asked. Anywhere else it is stale.
+    TerminalPaste {
+        /// What was pasted.
+        text: String,
+    },
     /// Closes the context menu without running anything (a click outside,
     /// `Escape`). The marks it dropped on opening stay dropped.
     ContextMenuClose,

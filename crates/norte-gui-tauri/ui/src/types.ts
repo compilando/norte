@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 128;
+export const BRIDGE_VERSION = 129;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -2306,6 +2306,7 @@ export type UiAction =
   | { action: "command_bar_focus" }
   /** A paste into the focused command bar (bridge 113). */
   | { action: "command_bar_paste"; text: string }
+  | { action: "terminal_paste"; text: string }
   | { action: "path_edit_commit"; slot_id: number; revision: number; text: string }
   | { action: "path_edit_cancel"; slot_id: number; revision: number }
   | {

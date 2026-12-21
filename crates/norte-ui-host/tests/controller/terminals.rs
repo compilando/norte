@@ -187,6 +187,47 @@ async fn an_empty_panel_closes_with_its_close_button() {
 
 /// `alt+x` inside the panel is the shell's (Emacs's `M-x`), NOT
 /// `layout.close-slot`: closing the slot would kill every shell in it.
+/// The reader's paste reaches the shell in front: typed, not run
+/// (2026-12-21: the window had no way to paste into the terminal).
+#[tokio::test]
+async fn a_paste_reaches_the_shell_in_front() {
+    let (h, mut sub, _tmp) = local_host(None).await;
+    open_panel(&h, &mut sub).await;
+    let ack = h
+        .dispatch(UiAction::TerminalPaste {
+            text: "echo norte$((6*7))".to_owned(),
+        })
+        .await
+        .expect("host alive");
+    assert!(matches!(ack, ActionAck::Applied { .. }), "{ack:?}");
+    let text = |t: &TerminalSlotView| -> String {
+        t.rows
+            .iter()
+            .map(|r| r.iter().map(|s| s.text.as_str()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let t = terminal_until(&mut sub, |t| text(t).contains("6*7")).await;
+    assert!(
+        !text(&t).contains("norte42"),
+        "typed, not run:\n{}",
+        text(&t)
+    );
+}
+
+/// With the listing holding the keyboard a paste is not the shell's.
+#[tokio::test]
+async fn a_paste_with_the_terminal_not_focused_is_refused() {
+    let (h, _sub, _tmp) = local_host(None).await;
+    let ack = h
+        .dispatch(UiAction::TerminalPaste {
+            text: "rm -rf x".to_owned(),
+        })
+        .await
+        .expect("host alive");
+    assert!(!matches!(ack, ActionAck::Applied { .. }), "{ack:?}");
+}
+
 #[tokio::test]
 async fn alt_x_inside_reaches_the_shell_and_closes_nothing() {
     let (h, mut sub, _tmp) = local_host(None).await;

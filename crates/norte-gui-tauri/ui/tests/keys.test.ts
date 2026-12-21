@@ -5,6 +5,7 @@ import {
   isCopyOfSelection,
   isForTheField,
   isPasteIntoTheBox,
+  isPasteIntoTheTerminal,
   keyInputOf,
 } from "../src/keys";
 
@@ -169,6 +170,37 @@ describe("the open search box", () => {
   it("and with the box closed, a paste chord is a key like any other", () => {
     expect(isPasteIntoTheBox(k("v", { ctrl: true }), false)).toBe(false);
     expect(isPasteIntoTheBox(k("Insert", { shift: true }), false)).toBe(false);
+  });
+});
+
+describe("pasting into the terminal panel", () => {
+  const k = (
+    key: string,
+    mods: Partial<Record<"ctrl" | "alt" | "meta" | "shift", boolean>> = {},
+  ) => ({
+    key,
+    ctrl: mods.ctrl ?? false,
+    alt: mods.alt ?? false,
+    shift: mods.shift ?? false,
+    meta: mods.meta ?? false,
+  });
+
+  it("lets a terminal's paste chords through, so the native paste fires", () => {
+    expect(isPasteIntoTheTerminal(k("V", { ctrl: true, shift: true }), true)).toBe(true);
+    expect(isPasteIntoTheTerminal(k("Insert", { shift: true }), true)).toBe(true);
+    expect(isPasteIntoTheTerminal(k("v", { meta: true }), true)).toBe(true);
+  });
+
+  it("but Ctrl+V is the shell's (insert the next key literally)", () => {
+    expect(isPasteIntoTheTerminal(k("v", { ctrl: true }), true)).toBe(false);
+    expect(isPasteIntoTheTerminal(k("a"), true)).toBe(false);
+  });
+
+  it("and without the terminal holding the keys, they are keys", () => {
+    expect(isPasteIntoTheTerminal(k("V", { ctrl: true, shift: true }), false)).toBe(
+      false,
+    );
+    expect(isPasteIntoTheTerminal(k("Insert", { shift: true }), false)).toBe(false);
   });
 });
 
