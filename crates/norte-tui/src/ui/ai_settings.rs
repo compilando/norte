@@ -74,21 +74,14 @@ fn row_line(row: &AiRow) -> Line<'static> {
             ))
         }
         AiRow::AddProvider => Line::raw(format!(" + {}", t("ai-row-add-provider"))),
-        AiRow::Consent(c) => {
-            let (root, _) = norte_frontend::path_display(&c.root);
-            Line::raw(format!(
-                " ✓ {}  ({})",
-                norte_i18n::ta(
-                    "ai-row-consent",
-                    &[
-                        ("skill", &shown(&c.skill)),
-                        ("provider", &shown(&c.provider)),
-                        ("root", &norte_encoding::mask_terminal_hazards(&root)),
-                    ]
-                ),
-                t("ai-consent-revoke-hint")
-            ))
-        }
+        AiRow::Consent(c) => Line::raw(format!(
+            " ✓ {}  ({})",
+            shown(&norte_frontend::ai_settings::consent_label(
+                c,
+                norte_i18n::active()
+            )),
+            t("ai-consent-revoke-hint")
+        )),
     }
 }
 

@@ -217,6 +217,33 @@ pub enum AiEffect {
     None,
 }
 
+/// A standing grant's row, translated: what it lets leave or run, where
+/// to, and in which folder. Not masked: each frontend masks as it paints.
+#[must_use]
+pub fn consent_label(c: &AiConsentInfo, lang: norte_i18n::Lang) -> String {
+    let (root, _) = crate::path_display(&c.root);
+    if c.kind == norte_proto::methods::AiConsentKind::Command {
+        return norte_i18n::ta_in(
+            lang,
+            "ai-row-consent-command",
+            &[
+                ("program", &c.program),
+                ("provider", &c.provider),
+                ("root", &root),
+            ],
+        );
+    }
+    norte_i18n::ta_in(
+        lang,
+        "ai-row-consent",
+        &[
+            ("skill", &c.skill),
+            ("provider", &c.provider),
+            ("root", &root),
+        ],
+    )
+}
+
 /// The AI section, from `ai.status` and `ai.consents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiSection {
@@ -959,6 +986,48 @@ mod tests {
         let mut d = ProviderDialog::new(preset);
         d.model = "m".into();
         d
+    }
+
+    /// ADR 0201: a command grant says which program it lets run, and
+    /// revoking it names its kind and program.
+    #[test]
+    fn a_command_grant_row_names_the_program() {
+        let mut s = AiSection::from_status(&status(&["work"]));
+        let grant = norte_proto::methods::AiConsentInfo {
+            skill: String::new(),
+            provider: "work".into(),
+            root: norte_proto::VPath::parse("file:///casa").expect("vpath"),
+            granted_ms: 1,
+            kind: norte_proto::methods::AiConsentKind::Command,
+            program: "img2pdf".into(),
+        };
+        let label = consent_label(&grant, norte_i18n::Lang::En);
+        for want in ["img2pdf", "work", "/casa"] {
+            assert!(label.contains(want), "{want} in {label}");
+        }
+        assert_ne!(
+            label,
+            consent_label(
+                &norte_proto::methods::AiConsentInfo {
+                    kind: norte_proto::methods::AiConsentKind::Content,
+                    ..grant.clone()
+                },
+                norte_i18n::Lang::En
+            )
+        );
+        s.set_consents(vec![grant.clone()]);
+        let at = s
+            .rows()
+            .iter()
+            .position(|r| matches!(r, AiRow::Consent(_)))
+            .expect("listed");
+        match s.activate(at) {
+            AiEffect::Revoke(p) => assert_eq!(
+                (p.kind, p.program.as_str()),
+                (norte_proto::methods::AiConsentKind::Command, "img2pdf")
+            ),
+            other => panic!("expected Revoke, got {other:?}"),
+        }
     }
 
     /// ADR 0200: the standing grants are rows after the providers, they
