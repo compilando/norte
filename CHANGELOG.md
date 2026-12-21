@@ -9,6 +9,24 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **The assistant runs commands, asking first** (ADR 0201). While it works
+  it may ask to run a shell line in the active pane's folder: a card shows
+  the whole line, the folder, whether it is sandboxed and why. Answer once
+  (1), always that program in this folder (2) or no (3, then type why and
+  Enter; Esc is a plain no). Listing and measuring inside your panes runs
+  without asking; a line that deletes, overwrites, redirects, kills, uses
+  `sudo` or prints file content asks every time and never offers "always".
+  While it runs its last lines show, and Esc (Stop in the window) stops the
+  command, not the assistant. Ten minutes at most, output kept to its first
+  and last 15 000 bytes, every command journaled (not undoable). On Linux
+  with `bwrap` it runs with your files read-only except that folder and
+  `/tmp`, denied folders and norte's settings hidden; elsewhere the card
+  says "not isolated". Settings → AI lists the command grants beside the
+  file ones; `[ai] commands = "off"` turns running off. Protocol 1.1.0
+  gains the `Command` ask, `ai.answer`'s `note`, the `CommandStarted`,
+  `Output`, `CommandDone` and `Handover` run events, and
+  `TaskKind::AiCommand`; bridge 130.
+
 - **Copy on select in the window**: text you select with the mouse in the
   assistant or terminal panel goes to the clipboard when you let go, as in
   a terminal emulator. On from the factory; turn it off in Settings →
@@ -79,6 +97,10 @@ independently through `PROTOCOL_VERSION`.
 
 ### Changed
 
+- A command the assistant proposes while it works (`@`, ADR 0199) is now
+  run after asking (ADR 0201). The terminal tab of ADR 0198, typed and not
+  run, is kept for lines that need you at the keyboard (`sudo`, `ssh host`,
+  an editor) and for the one-shot `ai.chat`.
 - **Protocol 1.1.0**, additive: `ai.status`, `ai.provider_test`,
   `ai.secret_set`, `ai.secret_forget` and `ai.reload`, all refused to
   agents and plugins; and `fs.list { sized }`, a listing with every

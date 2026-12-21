@@ -217,10 +217,10 @@ modern line editor (`dash`, `cmd`) gets an empty tab, and so does one whose
 start-up runs a full-screen program such as tmux; copy the line instead.
 
 It is off until you turn it on in `norte.toml` (`[ai] enabled = true` and a
-provider). It never changes anything itself. To answer, it reads names, sizes,
-dates and your recent operations, and only under the folders of your two
-panes, minus the paths you deny in `[ai]`. It reads what a file SAYS only
-after you agree, as below.
+provider). It changes nothing without asking you first. To answer, it reads
+names, sizes, dates and your recent operations, and only under the folders of
+your two panes, minus the paths you deny in `[ai]`. It reads what a file SAYS
+only after you agree, and runs a command only after you agree, as below.
 
 ### Steps and skills
 
@@ -259,6 +259,37 @@ Past 20 files or 20 MB in one question it asks again whether to go on.
 Under the answer a line says what left: "↗ content sent to work: 3 files ·
 1.2 MB (you said yes)". Settings → AI lists every "always" you gave; Enter
 (or the button) takes one back.
+
+### Running commands
+
+While it looks, the assistant may ask to RUN a command — `img2pdf *.png -o
+all.pdf` in the folder of the active pane. A card shows the whole line, the
+folder, whether it runs in a sandbox, that its output goes to the provider,
+and why. Answer **1** (once), **2** (always that program in this folder and
+below) or **3** (no). After 3 you may type why — "use pdfunite" — and Enter
+sends it with the no, so the assistant can try another way; Esc is a plain
+no. Enter on the card answers nothing.
+
+Listing and measuring inside your panes (`ls`, `du`, `df`, `stat`…) runs
+without asking, as the assistant's own looking does. A line that deletes,
+overwrites, redirects into a file, kills or uses `sudo`, or one norte cannot
+read through, asks every time and never offers "always"; so does one that
+prints what files say (`cat`, `grep`, a script), since that is file content
+leaving. Settings → AI lists the "always" you gave, beside the file ones;
+`[ai] commands = "off"` turns running off altogether.
+
+While it runs, its last lines show under the steps. Esc (or Stop the command
+in the window) stops the COMMAND; the assistant goes on and is told. It is
+stopped anyway after 10 minutes, and its output is kept to the first and last
+15 000 bytes. Every command run is written to the journal, with its line and
+folder; it cannot be undone.
+
+On Linux with `bwrap` installed, the command sees your files read-only except
+the pane's folder and a private `/tmp`; the folders you deny and norte's own
+settings are hidden from it. Without `bwrap`, and on Windows and macOS, the
+card says "not isolated". A command that needs you at the keyboard (`sudo`,
+`ssh host`, an editor) is not run: a new terminal tab opens with it typed, for
+you to press Enter.
 
 Your own skills are Markdown files in `<config>/skills/*.md`; one with the
 name of a built-in replaces it. A file starts with TOML between `+++` lines:

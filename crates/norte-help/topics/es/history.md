@@ -226,10 +226,11 @@ recibe una pestaña vacía, y también una cuyo arranque abre un programa a
 pantalla completa como tmux; copia la línea entonces.
 
 Está apagado hasta que lo enciendes en `norte.toml` (`[ai] enabled = true` y
-un proveedor). Nunca cambia nada por sí mismo. Para responder lee nombres,
-tamaños, fechas y tus operaciones recientes, y solo bajo las carpetas de tus
-dos paneles, menos las rutas que vetes en `[ai]`. Lo que un fichero DICE solo
-lo lee si aceptas, como se explica abajo.
+un proveedor). No cambia nada sin preguntarte antes. Para responder lee
+nombres, tamaños, fechas y tus operaciones recientes, y solo bajo las carpetas
+de tus dos paneles, menos las rutas que vetes en `[ai]`. Lo que un fichero
+DICE solo lo lee si aceptas, y un comando solo lo ejecuta si aceptas, como se
+explica abajo.
 
 ### Pasos y habilidades
 
@@ -270,6 +271,37 @@ Pasados 20 ficheros o 20 MB en una pregunta, vuelve a preguntar si sigue.
 Bajo la respuesta, una línea dice qué salió: «↗ contenido enviado a work: 3
 ficheros · 1.2 MB (dijiste que sí)». Ajustes → IA lista cada «siempre» que
 diste; Intro (o el botón) lo retira.
+
+### Ejecutar comandos
+
+Mientras mira, el asistente puede pedir EJECUTAR un comando — `img2pdf *.png
+-o todo.pdf` en la carpeta del panel activo. Una tarjeta muestra la línea
+entera, la carpeta, si corre en un sandbox, que su salida va al proveedor, y
+por qué. Responde **1** (una vez), **2** (siempre ese programa en esta carpeta
+y lo que cuelga de ella) o **3** (no). Tras el 3 puedes escribir por qué —
+«usa pdfunite» — e Intro lo envía con el no, para que el asistente pruebe de
+otra forma; Esc es un no a secas. Intro en la tarjeta no responde nada.
+
+Listar y medir dentro de tus paneles (`ls`, `du`, `df`, `stat`…) corre sin
+preguntar, como el mirar del propio asistente. Una línea que borra,
+sobrescribe, redirige a un fichero, mata procesos o usa `sudo`, o una que
+norte no sabe leer entera, pregunta siempre y nunca ofrece «siempre»; igual
+una que imprime lo que dicen los ficheros (`cat`, `grep`, un script), porque
+eso es contenido que sale. Ajustes → IA lista los «siempre» que diste, junto a
+los de ficheros; `[ai] commands = "off"` apaga la ejecución del todo.
+
+Mientras corre, sus últimas líneas aparecen bajo los pasos. Esc (o Parar el
+comando en la ventana) para el COMANDO; el asistente sigue y se entera. Se
+para de todas formas a los 10 minutos, y de su salida se guardan los primeros
+y los últimos 15 000 bytes. Cada comando ejecutado queda en el journal, con su
+línea y su carpeta; no se puede deshacer.
+
+En Linux con `bwrap` instalado, el comando ve tus ficheros en solo lectura
+salvo la carpeta del panel y un `/tmp` privado; las carpetas que vetas y los
+ajustes de norte quedan ocultos. Sin `bwrap`, y en Windows y macOS, la tarjeta
+dice «sin aislar». Un comando que te necesita al teclado (`sudo`, `ssh host`,
+un editor) no se ejecuta: se abre una pestaña de terminal con él escrito, para
+que pulses Intro tú.
 
 Las tuyas son ficheros Markdown en `<config>/skills/*.md`; una con el nombre
 de una incorporada la sustituye. El fichero empieza con TOML entre líneas
