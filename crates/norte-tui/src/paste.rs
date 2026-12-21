@@ -92,6 +92,12 @@ pub fn route_paste(app: &mut App, text: &str) {
         // The assistant's input: prose is what gets pasted there.
         app.assistant.push_str(first_line);
         PasteOutcome::Inserted
+    } else if app.key_owner() == crate::app::KeyOwner::Terminal && crate::keys::panel_keys(app) {
+        // The terminal panel: the WHOLE paste goes to the shell, as any
+        // terminal does; bracketed when its line editor asked, so a pasted
+        // newline is text there and not Enter (`paste_into_active`).
+        app.terminals.paste_into_active(text);
+        PasteOutcome::Inserted
     } else if (app.theme_picker.is_some()
         || app.layout_picker.is_some()
         || app.connections_picker.is_some()

@@ -264,6 +264,8 @@ fn action_tag(a: &UiAction) -> &'static str {
         UiAction::ContextMenuClose => "context_menu_close",
         UiAction::CommandBarFocus => "command_bar_focus",
         UiAction::CommandBarPaste { .. } => "command_bar_paste",
+        UiAction::TerminalPaste { .. } => "terminal_paste",
+        UiAction::CopyText { .. } => "copy_text",
         UiAction::PathEditCommit { .. } => "path_edit_commit",
         UiAction::PathEditCancel { .. } => "path_edit_cancel",
         UiAction::PathEditComplete { .. } => "path_edit_complete",
@@ -833,6 +835,7 @@ fn chrome_actions() -> Vec<(&'static str, UiAction)> {
 /// The RIGHT-CLICK menu's (bridge 107), apart from the chrome's for the
 /// lint's line cap. Every wire name nailed down on the bump, including the
 /// three wired in later tasks.
+#[expect(clippy::too_many_lines, reason = "list of literals, no logic")]
 fn context_menu_actions() -> Vec<(&'static str, UiAction)> {
     vec![
         (
@@ -894,6 +897,18 @@ fn context_menu_actions() -> Vec<(&'static str, UiAction)> {
             "command_bar_paste",
             UiAction::CommandBarPaste {
                 text: "make test".to_owned(),
+            },
+        ),
+        (
+            "terminal_paste",
+            UiAction::TerminalPaste {
+                text: "ls\nrm x".to_owned(),
+            },
+        ),
+        (
+            "copy_text",
+            UiAction::CopyText {
+                text: "línea".to_owned(),
             },
         ),
         (
@@ -2207,6 +2222,7 @@ fn reference_snapshot() -> ViewSnapshot {
         // golden pins to `false` does not distinguish "it commands it" from
         // "it does not exist".
         row_stripes: true,
+        copy_on_select: true,
         profiles: Some(reference_profiles()),
         wizard: Some(reference_wizard()),
         goto: Some(reference_goto()),

@@ -92,6 +92,18 @@ newline in what you paste does not submit. Check the line and press Enter.
 norte while it has handed the terminal over is not something it recovers from
 cleanly, so avoid it.
 
+# Copy and paste in the terminal panel
+
+In the window, paste with **Ctrl+Shift+V**, **Shift+Insert** or Cmd+V: the
+whole text goes to the shell, and a shell that asks for bracketed paste gets
+it as text, so a pasted newline does not run anything. A bare Ctrl+V stays
+the shell's. Select with the mouse and copy with **Ctrl+Shift+C** or
+Ctrl+Insert; inside the terminal a bare Ctrl+C is always the interrupt.
+With `copy_on_select` (on from the factory, in Settings → Keyboard and mouse) letting go
+of the mouse already copies, in the terminal and in the assistant panel.
+In the terminal frontend, paste is your terminal's own, and selection
+belongs to it too.
+
 # Not every pane has a shell
 
 All three need a real directory on

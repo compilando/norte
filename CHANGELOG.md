@@ -9,6 +9,11 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **Copy on select in the window**: text you select with the mouse in the
+  assistant or terminal panel goes to the clipboard when you let go, as in
+  a terminal emulator. On from the factory; turn it off in Settings →
+  Keyboard and mouse (`[ui] copy_on_select = false`). Bridge 129
+  (`View.copy_on_select`).
 - **The assistant reads files, asking first** (ADR 0200). `/read` answers
   about what files say and `/summarise` sums them up: PDF, DOCX, ODT, plain
   text, Markdown and CSV, and images for a model that sees them. Before any
@@ -87,6 +92,16 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **Pasting into the terminal panel works**, in the window (Ctrl+Shift+V,
+  Shift+Insert, Cmd+V) and in the terminal (your terminal's paste). The
+  whole text reaches the shell, bracketed when the shell asks, so a pasted
+  newline does not run anything there; Ctrl+V stays the shell's. Bridge 129
+  (`terminal_paste`).
+- **Copying works in the window's terminal panel**: select with the mouse
+  and press Ctrl+Shift+C (or Ctrl+Insert; Ctrl+C elsewhere). It goes
+  through the system clipboard helper, which says when there is none.
+  Inside the terminal a bare Ctrl+C is always the shell's interrupt, even
+  with text selected elsewhere. Bridge 129 (`copy_text`).
 - **The assistant works with OpenAI's current models.** They refuse
   `max_tokens`, so every question ended in "internal error"; norte now
   sends `max_completion_tokens` to OpenAI's own API (other compatible

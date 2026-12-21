@@ -522,6 +522,14 @@
             "null"
           ]
         },
+        "copy_on_select": {
+          "default": null,
+          "description": "Copy on select (default `true`): in the window, text selected with\nthe mouse in the assistant or terminal panel goes to the clipboard as\nthe button is let go, as in a terminal emulator. The terminal frontend\nleaves selection to the terminal it runs in.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "date_format": {
           "default": null,
           "description": "Default format of the `mtime` column when `[ui.columns]` does not fix\none: `\"smart\"` (default — the time today, day and time this year,\nthe date before that), `\"relative\"` (`11h ago`) or `\"iso\"`\n(`2026-09-10 14:02`). All three print LOCAL time.\n\n[`crate::load::load`] rejects other values (same pattern as\n`quick_search`) so its diagnostic can include the source path.",

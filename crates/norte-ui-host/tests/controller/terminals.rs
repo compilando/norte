@@ -187,6 +187,82 @@ async fn an_empty_panel_closes_with_its_close_button() {
 
 /// `alt+x` inside the panel is the shell's (Emacs's `M-x`), NOT
 /// `layout.close-slot`: closing the slot would kill every shell in it.
+/// The reader's paste reaches the shell in front: typed, not run
+/// (2026-12-21: the window had no way to paste into the terminal).
+#[tokio::test]
+async fn a_paste_reaches_the_shell_in_front() {
+    let (h, mut sub, _tmp) = local_host(None).await;
+    open_panel(&h, &mut sub).await;
+    let ack = h
+        .dispatch(UiAction::TerminalPaste {
+            text: "echo norte$((6*7))".to_owned(),
+        })
+        .await
+        .expect("host alive");
+    assert!(matches!(ack, ActionAck::Applied { .. }), "{ack:?}");
+    let text = |t: &TerminalSlotView| -> String {
+        t.rows
+            .iter()
+            .map(|r| r.iter().map(|s| s.text.as_str()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let t = terminal_until(&mut sub, |t| text(t).contains("6*7")).await;
+    assert!(
+        !text(&t).contains("norte42"),
+        "typed, not run:\n{}",
+        text(&t)
+    );
+}
+
+/// Selected text (the terminal's grid, the assistant's turns) goes to the
+/// clipboard through the host's native effect: `WebKitGTK` copies only on
+/// Ctrl+C, and the terminal's Ctrl+Shift+C copied nothing (2026-12-21).
+#[tokio::test]
+async fn copy_text_puts_the_selection_on_the_clipboard() {
+    let (h, _sub, _tmp) = local_host(None).await;
+    let mut native = h.native_effects();
+    let ack = h
+        .dispatch(UiAction::CopyText {
+            text: "línea 1\nlínea 2".to_owned(),
+        })
+        .await
+        .expect("host alive");
+    assert!(matches!(ack, ActionAck::Applied { .. }), "{ack:?}");
+    let effect = tokio::time::timeout(std::time::Duration::from_secs(2), native.recv())
+        .await
+        .expect("an effect")
+        .expect("channel alive");
+    match effect {
+        norte_ui_host::dto::NativeEffect::CopyBytes { bytes, count } => {
+            assert_eq!(bytes, "línea 1\nlínea 2".as_bytes());
+            assert_eq!(count, 1);
+        }
+        other => panic!("{other:?}"),
+    }
+    // Nothing selected copies nothing (it would empty the clipboard).
+    let ack = h
+        .dispatch(UiAction::CopyText {
+            text: String::new(),
+        })
+        .await
+        .expect("host alive");
+    assert!(!matches!(ack, ActionAck::Applied { .. }), "{ack:?}");
+}
+
+/// With the listing holding the keyboard a paste is not the shell's.
+#[tokio::test]
+async fn a_paste_with_the_terminal_not_focused_is_refused() {
+    let (h, _sub, _tmp) = local_host(None).await;
+    let ack = h
+        .dispatch(UiAction::TerminalPaste {
+            text: "rm -rf x".to_owned(),
+        })
+        .await
+        .expect("host alive");
+    assert!(!matches!(ack, ActionAck::Applied { .. }), "{ack:?}");
+}
+
 #[tokio::test]
 async fn alt_x_inside_reaches_the_shell_and_closes_nothing() {
     let (h, mut sub, _tmp) = local_host(None).await;

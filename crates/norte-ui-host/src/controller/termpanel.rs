@@ -852,6 +852,26 @@ impl State {
         self.effective.lone_chord(COMMAND)
     }
 
+    /// The reader's paste: the shell in front gets it only while the panel
+    /// holds the keyboard, the same condition its keys go by.
+    pub(super) fn paste_in_terminal(
+        &mut self,
+        text: &str,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let focused = self
+            .roles
+            .get(norte_frontend::layout::RoleId::Active)
+            .and_then(|focus| super::kind_de(&self.tree, focus))
+            .is_some_and(|k| k.as_str() == KIND);
+        if !focused || !self.terminals.paste_into_active(text) {
+            return (
+                Self::stale(crate::bridge::StaleAction::Instance),
+                Vec::new(),
+            );
+        }
+        (self.applied(), Vec::new())
+    }
+
     /// Sends bytes to the shell in front, if it is alive. An exited one is a
     /// still picture: its keys go nowhere.
     pub(super) fn terminal_write(&mut self, bytes: &[u8]) {

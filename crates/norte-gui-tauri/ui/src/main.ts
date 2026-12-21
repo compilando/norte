@@ -17,9 +17,11 @@ import { invokeMetrics, invokeTraceDom, tauriPort } from "./bridge";
 import type { HostPort } from "./bridge";
 import {
   AltSolo,
+  copiesOnSelect,
   isCopyOfSelection,
   isForTheField,
   isPasteIntoTheBox,
+  isPasteIntoTheTerminal,
   keyAction,
   keyInputOf,
 } from "./keys";
@@ -400,6 +402,64 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
   });
   (doc.defaultView ?? window).addEventListener("blur", () => altSolo.release());
 
+  // The terminal panel holds the keyboard: the host marks the slot it gave
+  // the keys to as `active`, and the slot says its kind.
+  const terminalHasKeys = (): boolean =>
+    doc.querySelector('[data-role="active"][data-kind="terminal"]') !== null;
+  // The reader's paste into the shell: the whole text, the host brackets it.
+  // A field, the search box and the command bar keep their own pastes.
+  doc.addEventListener(
+    "paste",
+    (e) => {
+      const barFocused = doc.getElementById("commandbar")?.dataset["focused"] === "true";
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        gotoEl.dataset["open"] === "true" ||
+        barFocused ||
+        !terminalHasKeys()
+      ) {
+        return;
+      }
+      e.preventDefault();
+      send({
+        action: "terminal_paste",
+        text: e.clipboardData?.getData("text/plain") ?? "",
+      });
+    },
+    true,
+  );
+  // Copy on select (`[ui] copy_on_select`): letting go of the mouse over a
+  // selection in the assistant or terminal panel copies it, as a terminal
+  // emulator does.
+  doc.addEventListener("mouseup", (e) => {
+    if (e.button !== 0) {
+      return;
+    }
+    const sel = doc.getSelection();
+    const text = sel?.toString() ?? "";
+    if (
+      copiesOnSelect(
+        screen.lastView?.copy_on_select ?? false,
+        text,
+        sel?.anchorNode ?? null,
+      )
+    ) {
+      send({ action: "copy_text", text });
+    }
+  });
+  // WebKit's Paste is disabled with nothing editable focused; cancelling
+  // `beforepaste` enables it (as the search box does).
+  doc.addEventListener(
+    "beforepaste",
+    (e) => {
+      if (terminalHasKeys()) {
+        e.preventDefault();
+      }
+    },
+    true,
+  );
+
   doc.addEventListener("keydown", (e) => {
     altSolo.down(e);
     const k = keyInputOf(e);
@@ -416,9 +476,16 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
     if (isPasteIntoTheBox(k, gotoEl.dataset["open"] === "true" || barFocused)) {
       return;
     }
-    // Text selected on the page (the assistant's turns): the native copy.
-    const selection = doc.getSelection();
-    if (isCopyOfSelection(k, selection !== null && selection.toString() !== "")) {
+    // The terminal's paste chords: its text comes by the `paste` event below.
+    if (isPasteIntoTheTerminal(k, terminalHasKeys())) {
+      return;
+    }
+    // Text selected on the page (the terminal, the assistant's turns): copied
+    // through the host, which says whether a clipboard helper took it.
+    const selected = doc.getSelection()?.toString() ?? "";
+    if (isCopyOfSelection(k, selected !== "", terminalHasKeys())) {
+      e.preventDefault();
+      send({ action: "copy_text", text: selected });
       return;
     }
     // The keys that scroll help also go to the host (bridge 76): it resolves

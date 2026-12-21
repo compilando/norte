@@ -81,6 +81,10 @@ pub struct ViewSnapshot {
     /// painted where.
     #[serde(default)]
     pub row_stripes: bool,
+    /// `[ui] copy_on_select`: the renderer copies a mouse selection in the
+    /// assistant or terminal panel as the button is let go (bridge 129).
+    #[serde(default)]
+    pub copy_on_select: bool,
     /// The profile picker, if open.
     pub profiles: Option<ProfilePickerView>,
     /// "Go to anywhere", if open (#357). Bridge 77.

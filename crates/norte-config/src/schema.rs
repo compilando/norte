@@ -485,6 +485,12 @@ pub struct UiSection {
     /// and the pointer are painted over it.
     #[serde(default)]
     pub row_stripes: Option<bool>,
+    /// Copy on select (default `true`): in the window, text selected with
+    /// the mouse in the assistant or terminal panel goes to the clipboard as
+    /// the button is let go, as in a terminal emulator. The terminal frontend
+    /// leaves selection to the terminal it runs in.
+    #[serde(default)]
+    pub copy_on_select: Option<bool>,
     /// Default format of the `mtime` column when `[ui.columns]` does not fix
     /// one: `"smart"` (default — the time today, day and time this year,
     /// the date before that), `"relative"` (`11h ago`) or `"iso"`

@@ -1822,6 +1822,9 @@ pub struct UiChrome {
     pub pane_footer: Option<bool>,
     /// `[ui] row_stripes` (None = off): the listing's «pyjama».
     pub row_stripes: Option<bool>,
+    /// `[ui] copy_on_select` (None = on): the window copies text selected
+    /// in the assistant and terminal panels as the mouse lets go.
+    pub copy_on_select: Option<bool>,
     /// `[ui] date_format` (None = smart), validated.
     pub date_format: Option<DateFormat>,
     /// `[ui] notice_seconds` (None = 8; 0 = until the next key), at most 600.
@@ -1952,6 +1955,11 @@ impl UiChrome {
     #[must_use]
     pub fn row_stripes(self) -> bool {
         self.row_stripes.unwrap_or(false)
+    }
+    /// Effective `copy_on_select` (absent = on).
+    #[must_use]
+    pub fn copy_on_select(self) -> bool {
+        self.copy_on_select.unwrap_or(true)
     }
     /// Effective `date_format` (absent = smart).
     #[must_use]
@@ -2513,6 +2521,7 @@ fn merge_ui_chrome(
     acc.command_bar = ui.command_bar.or(acc.command_bar);
     acc.pane_footer = ui.pane_footer.or(acc.pane_footer);
     acc.row_stripes = ui.row_stripes.or(acc.row_stripes);
+    acc.copy_on_select = ui.copy_on_select.or(acc.copy_on_select);
     acc.dialog_buttons = ui.dialog_buttons.or(acc.dialog_buttons);
     merge_panel_bar(acc, ui).map_err(bad)?;
     if let Some(ids) = &ui.status_items {
@@ -4197,7 +4206,7 @@ format = "exact"
         let project = tempfile::tempdir().unwrap();
         std::fs::write(
             project.path().join("norte.toml"),
-            "[ui]\npane_footer = false\ndialog_buttons = false\ndate_format = \"relative\"\n",
+            "[ui]\npane_footer = false\ndialog_buttons = false\ndate_format = \"relative\"\ncopy_on_select = false\n",
         )
         .unwrap();
         let layers = Layers {
@@ -4221,10 +4230,12 @@ format = "exact"
         assert_eq!(c.dir_indicator(), DirIndicator::Slash);
         assert!(!c.pane_footer());
         assert!(!c.dialog_buttons());
+        assert!(!c.copy_on_select());
 
         let empty = load(&Layers { dirs: vec![] }).expect("loads").ui_chrome;
         assert_eq!(empty, UiChrome::default());
         assert!(empty.key_bar() && empty.pane_footer() && empty.dialog_buttons());
+        assert!(empty.copy_on_select(), "on from the factory");
         assert_eq!(empty.panel_bar_style(), PanelBarStyle::Names);
         assert_eq!(empty.panel_bar_position(), PanelBarPosition::Auto);
         assert_eq!(

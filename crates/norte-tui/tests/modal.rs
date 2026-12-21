@@ -173,6 +173,79 @@ fn pasting_fills_the_password_field() {
     assert!(matches!(app.modal, Some(Modal::AskSecret { .. })));
 }
 
+/// A paste with the terminal panel holding the keyboard reaches its shell,
+/// whole and bracketed: typed at the prompt, not run (2026-12-21: the
+/// router had no arm for the panel and the paste went nowhere).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_paste_into_the_terminal_panel_reaches_the_shell() {
+    let bash = std::path::Path::new("/usr/bin/bash");
+    if !bash.exists() {
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("tmp");
+    let dir = vp(&format!("file://{}", tmp.path().display()));
+    let mut app = norte_tui::app::App::new(
+        norte_tui::app::Pane::new(dir.clone(), Vec::new()),
+        norte_tui::app::Pane::new(dir, Vec::new()),
+    );
+    app.terminal_chord = norte_frontend::keymap::parse_chord("ctrl+alt+s").ok();
+    app.toggle_terminal();
+    let profile = norte_frontend::shell_profiles::ShellProfile {
+        name: "bash".to_owned(),
+        program: bash.to_path_buf(),
+        args: ["--norc", "--noprofile", "-i"]
+            .iter()
+            .map(std::ffi::OsString::from)
+            .collect(),
+        icon: None,
+        color: None,
+    };
+    norte_tui::termpanel::start_instance_in(&mut app, &profile, tmp.path()).expect("bash");
+    assert_eq!(app.key_owner(), norte_tui::app::KeyOwner::Terminal);
+    let screen = |app: &norte_tui::app::App| -> String {
+        let i = app.terminals.active().expect("tab");
+        (0..24)
+            .map(|r| i.shell.0.screen().row_text(r))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    // Until its line editor reads (bracketed paste on).
+    while !app
+        .terminals
+        .active()
+        .expect("tab")
+        .shell
+        .0
+        .screen()
+        .bracketed_paste()
+    {
+        assert!(std::time::Instant::now() < deadline, "bash never read");
+        app.terminals.tick(Some((80, 24)));
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    norte_tui::paste::route_paste(&mut app, "echo norte$((6*7))");
+    while !screen(&app).contains("6*7") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "never typed:\n{}",
+            screen(&app)
+        );
+        app.terminals.tick(Some((80, 24)));
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    for _ in 0..25 {
+        app.terminals.tick(Some((80, 24)));
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(
+        !screen(&app).contains("norte42"),
+        "ran it:\n{}",
+        screen(&app)
+    );
+}
+
 /// #325: the modal's `Debug` does NOT carry the password. It is where it
 /// would leak silently — `tracing`, a panic message, an `assert_eq!`'s diff
 /// — and the wrapper exists exactly for that (rule 10).

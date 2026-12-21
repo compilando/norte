@@ -94,23 +94,63 @@ export function isPasteIntoTheBox(k: KeyInput, boxOpen: boolean): boolean {
 }
 
 /**
+ * Is this a terminal's paste chord, pressed with the terminal panel holding
+ * the keyboard? Let through unsent, as for the box: the text comes by the
+ * `paste` event (`terminal_paste`). Ctrl+Shift+V, Shift+Insert and Cmd+V —
+ * never a bare Ctrl+V, which a shell reads as "insert the next key as is".
+ */
+export function isPasteIntoTheTerminal(k: KeyInput, terminalHasKeys: boolean): boolean {
+  if (!terminalHasKeys || k.alt) {
+    return false;
+  }
+  const v = k.key === "v" || k.key === "V";
+  const ctrlShiftV = k.ctrl && k.shift && !k.meta && v;
+  const cmdV = k.meta && !k.ctrl && !k.shift && v;
+  const shiftInsert = k.shift && !k.ctrl && !k.meta && k.key === "Insert";
+  return ctrlShiftV || cmdV || shiftInsert;
+}
+
+/**
  * Is this the clipboard's copy chord, pressed with text selected on the
  * page (the assistant's conversation, a viewer)?
  *
- * Outside a field every key goes to the host with `preventDefault`, which
- * cancelled the copy itself: selected text could never be copied. So the
- * chord is let through, unsent, while there is a selection. Ctrl+C (with or
- * without Shift, the terminal habit), Ctrl+Insert and Cmd+C.
+ * Then the selection is copied through the host (`copy_text`): WebKitGTK's
+ * own copy fires only on Ctrl+C, so the terminal habit Ctrl+Shift+C copied
+ * nothing. Ctrl+C (with or without Shift), Ctrl+Insert and Cmd+C — but with
+ * the terminal holding the keys a bare Ctrl+C is the shell's interrupt, even
+ * with a selection left elsewhere.
  */
-export function isCopyOfSelection(k: KeyInput, hasSelection: boolean): boolean {
+export function isCopyOfSelection(
+  k: KeyInput,
+  hasSelection: boolean,
+  terminalHasKeys = false,
+): boolean {
   if (!hasSelection || k.alt) {
     return false;
   }
   const c = k.key === "c" || k.key === "C";
-  const ctrlC = k.ctrl && !k.meta && c;
+  const ctrlC = k.ctrl && !k.meta && c && (k.shift || !terminalHasKeys);
   const cmdC = k.meta && !k.ctrl && !k.shift && c;
   const ctrlInsert = k.ctrl && !k.meta && !k.shift && k.key === "Insert";
   return ctrlC || cmdC || ctrlInsert;
+}
+
+/**
+ * Does letting go of the mouse copy this selection (`[ui] copy_on_select`)?
+ * Only text selected in the assistant or the terminal panel, the two that
+ * read as a terminal: a listing's rows are not selected as text.
+ */
+export function copiesOnSelect(
+  enabled: boolean,
+  text: string,
+  anchor: Node | null,
+): boolean {
+  if (!enabled || text === "" || anchor === null) {
+    return false;
+  }
+  const el = anchor instanceof Element ? anchor : anchor.parentElement;
+  const kind = el?.closest<HTMLElement>("[data-kind]")?.dataset["kind"];
+  return kind === "assistant" || kind === "terminal";
 }
 
 export function keyAction(k: KeyInput): UiAction {

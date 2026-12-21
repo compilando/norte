@@ -140,6 +140,10 @@
     "x": 120,
     "y": 48
   },
+  "copy_text": {
+    "action": "copy_text",
+    "text": "línea"
+  },
   "dialog": {
     "action": "dialog",
     "choice": "confirm",
@@ -564,6 +568,10 @@
   "terminal_new": {
     "action": "terminal_new",
     "profile": "bash"
+  },
+  "terminal_paste": {
+    "action": "terminal_paste",
+    "text": "ls\nrm x"
   },
   "terminal_rename": {
     "action": "terminal_rename",
