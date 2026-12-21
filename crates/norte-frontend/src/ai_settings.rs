@@ -10,8 +10,8 @@
 use std::path::Path;
 
 use norte_proto::methods::{
-    AiProviderSpec, AiProviderStatus, AiProviderTestResult, AiStatusResult, AiTestReason,
-    ai_provider_name_ok,
+    AiConsentInfo, AiConsentRevokeParams, AiProviderSpec, AiProviderStatus, AiProviderTestResult,
+    AiStatusResult, AiTestReason, ai_provider_name_ok,
 };
 
 /// The two switches of `[ai]`.
@@ -97,6 +97,9 @@ pub enum AiRow {
     Provider(AiProviderStatus),
     /// "Add a provider…".
     AddProvider,
+    /// A standing "always" grant for file content (ADR 0200); activating
+    /// it takes it back.
+    Consent(AiConsentInfo),
 }
 
 /// The output caps a row cycles through; `None` is "unset".
@@ -208,14 +211,19 @@ pub enum AiEffect {
     },
     /// Open the provider dialog.
     OpenDialog(Box<ProviderDialog>),
+    /// `ai.consent_revoke`, then list the grants again.
+    Revoke(AiConsentRevokeParams),
     /// Nothing.
     None,
 }
 
-/// The AI section, from `ai.status`.
+/// The AI section, from `ai.status` and `ai.consents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiSection {
-    status: AiStatusResult,
+    // Boxed: the section rides in the window host's futures, which clippy
+    // bounds (`large_futures`).
+    status: Box<AiStatusResult>,
+    consents: Vec<AiConsentInfo>,
 }
 
 impl AiSection {
@@ -223,8 +231,19 @@ impl AiSection {
     #[must_use]
     pub fn from_status(status: &AiStatusResult) -> Self {
         Self {
-            status: status.clone(),
+            status: Box::new(status.clone()),
+            consents: Vec::new(),
         }
+    }
+
+    /// A newer `ai.status`; the grants listed stay.
+    pub fn set_status(&mut self, status: &AiStatusResult) {
+        *self.status = status.clone();
+    }
+
+    /// What `ai.consents` answered.
+    pub fn set_consents(&mut self, consents: Vec<AiConsentInfo>) {
+        self.consents = consents;
     }
 
     /// The status it was built from.
@@ -262,6 +281,7 @@ impl AiSection {
         ];
         rows.extend(s.providers.iter().cloned().map(AiRow::Provider));
         rows.push(AiRow::AddProvider);
+        rows.extend(self.consents.iter().cloned().map(AiRow::Consent));
         rows
     }
 
@@ -307,6 +327,11 @@ impl AiSection {
             Some(AiRow::AddProvider) => {
                 AiEffect::OpenDialog(Box::new(ProviderDialog::new(Preset::Anthropic)))
             }
+            Some(AiRow::Consent(c)) => AiEffect::Revoke(AiConsentRevokeParams {
+                skill: c.skill,
+                provider: c.provider,
+                root: c.root,
+            }),
             None => AiEffect::None,
         }
     }
@@ -932,6 +957,41 @@ mod tests {
         let mut d = ProviderDialog::new(preset);
         d.model = "m".into();
         d
+    }
+
+    /// ADR 0200: the standing grants are rows after the providers, they
+    /// survive a status refresh, and Enter on one takes it back.
+    #[test]
+    fn a_consent_is_a_row_and_enter_revokes_it() {
+        let mut s = AiSection::from_status(&status(&["work"]));
+        let grant = norte_proto::methods::AiConsentInfo {
+            skill: "read".into(),
+            provider: "work".into(),
+            root: norte_proto::VPath::parse("file:///casa").expect("vpath"),
+            granted_ms: 1,
+        };
+        s.set_consents(vec![grant.clone()]);
+        s.set_status(&status(&["work", "home"]));
+        let rows = s.rows();
+        let at = rows
+            .iter()
+            .position(|r| matches!(r, AiRow::Consent(c) if *c == grant))
+            .expect("listed");
+        assert!(
+            at > rows
+                .iter()
+                .position(|r| *r == AiRow::AddProvider)
+                .expect("add")
+        );
+        match s.activate(at) {
+            AiEffect::Revoke(p) => {
+                assert_eq!(
+                    (p.skill, p.provider, p.root),
+                    (grant.skill, grant.provider, grant.root)
+                );
+            }
+            other => panic!("expected Revoke, got {other:?}"),
+        }
     }
 
     #[test]

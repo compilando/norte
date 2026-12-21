@@ -17,7 +17,8 @@ use norte_frontend::ai_settings::{
 };
 use norte_proto::Error;
 use norte_proto::methods::{
-    AiKeyOrigin, AiProviderSpec, AiProviderTestResult, AiStatusResult, AiTestReason,
+    AiConsentInfo, AiConsentRevokeParams, AiKeyOrigin, AiProviderSpec, AiProviderTestResult,
+    AiStatusResult, AiTestReason,
 };
 
 use crate::app::App;
@@ -44,6 +45,10 @@ pub trait AiOps: Send + Sync {
     fn secret_forget(&self, name: String) -> BoxFuture<'static, Result<bool, Error>>;
     /// `ai.reload`.
     fn reload(&self) -> BoxFuture<'static, Result<Vec<String>, Error>>;
+    /// `ai.consents` (ADR 0200).
+    fn consents(&self) -> BoxFuture<'static, Result<Vec<AiConsentInfo>, Error>>;
+    /// `ai.consent_revoke`.
+    fn consent_revoke(&self, p: AiConsentRevokeParams) -> BoxFuture<'static, Result<bool, Error>>;
 }
 
 impl AiOps for Backend {
@@ -74,6 +79,14 @@ impl AiOps for Backend {
     fn reload(&self) -> BoxFuture<'static, Result<Vec<String>, Error>> {
         let b = self.clone();
         Box::pin(async move { b.ai_reload().await })
+    }
+    fn consents(&self) -> BoxFuture<'static, Result<Vec<AiConsentInfo>, Error>> {
+        let b = self.clone();
+        Box::pin(async move { b.ai_consents().await })
+    }
+    fn consent_revoke(&self, p: AiConsentRevokeParams) -> BoxFuture<'static, Result<bool, Error>> {
+        let b = self.clone();
+        Box::pin(async move { b.ai_consent_revoke(&p).await })
     }
 }
 
@@ -106,6 +119,15 @@ pub enum AiOutcome {
     Tested(Result<AiProviderTestResult, Error>),
     /// A change landed.
     Applied(Box<Applied>),
+    /// `ai.consents` answered.
+    Consents(Result<Vec<AiConsentInfo>, Error>),
+    /// A grant taken back (or not), and the grants listed again.
+    Revoked {
+        /// What `ai.consent_revoke` answered.
+        removed: Result<bool, Error>,
+        /// `ai.consents` afterwards.
+        consents: Result<Vec<AiConsentInfo>, Error>,
+    },
 }
 
 /// What a key asks the event loop to do.
@@ -120,6 +142,8 @@ pub enum Act {
     Test(AiProviderSpec, Option<String>),
     /// Withdraw what is in flight (the dialog closed).
     Abort,
+    /// Take a standing grant back.
+    Revoke(AiConsentRevokeParams),
 }
 
 /// The dialog's fields, in Tab order.
@@ -203,6 +227,9 @@ pub struct AiScreen {
     pub dialog: Option<AiDialogScreen>,
     /// What the last save asks of the reader, as a Fluent key.
     pub notice: Option<&'static str>,
+    /// The standing grants (ADR 0200), kept apart because they may land
+    /// before the status does.
+    consents: Vec<AiConsentInfo>,
 }
 
 impl AiScreen {
@@ -215,6 +242,7 @@ impl AiScreen {
             cursor: 0,
             dialog: None,
             notice: None,
+            consents: Vec::new(),
         }
     }
 
@@ -224,6 +252,23 @@ impl AiScreen {
         let mut s = Self::new();
         s.section = Some(AiSection::from_status(status));
         s
+    }
+
+    /// A newer status, keeping the grants listed.
+    fn set_status(&mut self, status: &AiStatusResult) {
+        let mut section = AiSection::from_status(status);
+        section.set_consents(self.consents.clone());
+        self.section = Some(section);
+        self.cursor = self.cursor.min(self.rows().len().saturating_sub(1));
+    }
+
+    /// `ai.consents` answered; a daemon without it lists none.
+    pub fn land_consents(&mut self, res: Result<Vec<AiConsentInfo>, Error>) {
+        self.consents = res.unwrap_or_default();
+        if let Some(s) = self.section.as_mut() {
+            s.set_consents(self.consents.clone());
+        }
+        self.cursor = self.cursor.min(self.rows().len().saturating_sub(1));
     }
 
     fn rows(&self) -> Vec<AiRow> {
@@ -320,6 +365,7 @@ impl AiScreen {
                 ask_enable: false,
                 from_dialog: false,
             })),
+            AiEffect::Revoke(p) => Act::Revoke(p),
         }
     }
 
@@ -413,10 +459,7 @@ impl AiScreen {
     /// `ai.status` answered.
     pub fn land_status(&mut self, res: Result<AiStatusResult, Error>) {
         match res {
-            Ok(s) => {
-                self.section = Some(AiSection::from_status(&s));
-                self.cursor = self.cursor.min(self.rows().len().saturating_sub(1));
-            }
+            Ok(s) => self.set_status(&s),
             Err(e) => {
                 tracing::debug!(error = %e, "ai.status unavailable");
                 self.unavailable = true;
@@ -441,8 +484,7 @@ impl AiScreen {
     /// A change landed; what the bar says.
     pub fn land_applied(&mut self, a: &Applied) -> String {
         if let Some(s) = &a.status {
-            self.section = Some(AiSection::from_status(s));
-            self.cursor = self.cursor.min(self.rows().len().saturating_sub(1));
+            self.set_status(s);
         }
         match &a.result {
             Ok(_) => {
@@ -590,9 +632,12 @@ pub async fn run_job(ops: Arc<dyn AiOps>, job: AiJob, dir: PathBuf) -> Applied {
 /// `ctrl+a` from settings: opens the screen and asks `ai.status`.
 pub fn open(app: &mut App, ops: &Arc<dyn AiOps>, work: &mut InFlight) {
     app.ai_screen = Some(AiScreen::new());
-    let ops = Arc::clone(ops);
+    let status = Arc::clone(ops);
     work.ai_settings
-        .spawn(async move { AiOutcome::Status(ops.status().await) });
+        .spawn(async move { AiOutcome::Status(status.status().await) });
+    let consents = Arc::clone(ops);
+    work.ai_settings
+        .spawn(async move { AiOutcome::Consents(consents.consents().await) });
 }
 
 /// Withdraws the provider test in flight, if any.
@@ -625,6 +670,16 @@ pub fn on_key(
             abort_test(work);
         }
         Act::Abort => abort_test(work),
+        Act::Revoke(p) => {
+            let ops = Arc::clone(ops);
+            work.ai_settings.spawn(async move {
+                let removed = ops.consent_revoke(p).await;
+                AiOutcome::Revoked {
+                    removed,
+                    consents: ops.consents().await,
+                }
+            });
+        }
         Act::Test(spec, key) => {
             abort_test(work);
             let ops = Arc::clone(ops);
@@ -669,6 +724,24 @@ pub fn harvest(app: &mut App, res: Result<AiOutcome, tokio::task::JoinError>) {
         Ok(AiOutcome::Tested(r)) => {
             if let Some(screen) = app.ai_screen.as_mut() {
                 screen.land_tested(r);
+            }
+        }
+        Ok(AiOutcome::Consents(r)) => {
+            if let Some(screen) = app.ai_screen.as_mut() {
+                screen.land_consents(r);
+            }
+        }
+        // Said even with the screen since closed: it is a change.
+        Ok(AiOutcome::Revoked { removed, consents }) => {
+            app.message = Some(match removed {
+                Ok(_) => norte_i18n::t("ai-consent-revoked"),
+                Err(e) => norte_i18n::ta(
+                    "ai-consent-revoke-failed",
+                    &[("why", &norte_i18n::t(norte_frontend::error::error_key(&e)))],
+                ),
+            });
+            if let Some(screen) = app.ai_screen.as_mut() {
+                screen.land_consents(consents);
             }
         }
         // Aborted on purpose (a test), or died.

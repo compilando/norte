@@ -215,3 +215,305 @@ async fn an_unknown_or_broken_skill_is_refused_before_the_task() {
         .expect("task.list");
     assert!(list.tasks.is_empty(), "{:?}", list.tasks);
 }
+
+// ---------- ai.answer, ai.consents, ai.consent_revoke (ADR 0200) ----------
+
+/// A remote provider that answers from a script, one reply per request.
+struct Scripted(std::sync::Mutex<Vec<String>>);
+
+#[async_trait]
+impl norte_ai::AiProvider for Scripted {
+    #[expect(clippy::unnecessary_literal_bound, reason = "the trait's signature")]
+    fn id(&self) -> &str {
+        "remote"
+    }
+    fn capabilities(&self) -> norte_ai::AiCaps {
+        norte_ai::AiCaps::STREAMING
+    }
+    fn is_local(&self) -> bool {
+        false
+    }
+    async fn chat(
+        &self,
+        _req: norte_ai::ChatRequest,
+    ) -> Result<norte_ai::ChatStream, norte_ai::AiError> {
+        use futures::StreamExt as _;
+        let mut script = self.0.lock().expect("script");
+        let reply = if script.is_empty() {
+            ANSWER.to_owned()
+        } else {
+            script.remove(0)
+        };
+        if reply == STALL {
+            return Ok(futures::stream::pending().boxed());
+        }
+        Ok(futures::stream::iter(vec![Ok(reply)]).boxed())
+    }
+    async fn list_models(&self) -> Result<Vec<norte_ai::ModelInfo>, norte_ai::AiError> {
+        Ok(Vec::new())
+    }
+}
+
+const READ: &str = r#"{"kind":"tool","text":"","note":"","tool":"read","path":".","n":0,"name":"*.txt","min_bytes":0,"max_bytes":0,"days":0,"recursive":true,"type":"file"}"#;
+
+/// A reply that never comes: the provider stalls.
+const STALL: &str = "<stall>";
+
+/// A daemon whose provider is remote and reads first, with `a.txt` under
+/// `mem:///`; `run_max` shortens the run's deadline.
+async fn spawn_reader(run_max: Option<Duration>) -> TestDaemon {
+    spawn_reader_with(run_max, &[READ, ANSWER, READ, ANSWER]).await
+}
+
+async fn spawn_reader_with(run_max: Option<Duration>, script: &[&str]) -> TestDaemon {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let socket = dir.path().join("d.sock");
+    let engine = Arc::new(Engine::new());
+    let mem = Arc::new(MemProvider::new());
+    engine.register_provider(Arc::clone(&mem) as Arc<dyn Provider>);
+    engine.set_ai_provider(Arc::new(Scripted(std::sync::Mutex::new(
+        script.iter().map(|s| (*s).to_owned()).collect(),
+    ))));
+    engine.set_ai_config(norte_core::ai::AiConfig {
+        enabled: true,
+        ..Default::default()
+    });
+    if let Some(d) = run_max {
+        engine.set_ai_run_max(d);
+    }
+    write_file(&mem, "mem:///a.txt", b"alpha").await;
+    let daemon = Daemon::bind(
+        engine,
+        DaemonConfig {
+            socket_path: Some(socket.clone()),
+            idle_timeout: None,
+            listing_ttl: Duration::from_mins(2),
+            plugins_dir: Some(dir.path().to_path_buf()),
+            state_dir: None,
+        },
+    )
+    .await
+    .expect("bind");
+    let run = tokio::spawn(daemon.run());
+    TestDaemon {
+        socket,
+        run,
+        dir,
+        mem,
+    }
+}
+
+/// Starts a `read` run and waits for its first question.
+async fn until_ask(c: &mut Client) -> (u64, u32) {
+    let task: FsTaskResult = c
+        .call(methods::AI_RUN, &run(Some("read")))
+        .await
+        .expect("ai.run");
+    let task_id = task.task_id.get();
+    loop {
+        let n = tokio::time::timeout(Duration::from_secs(5), c.notification())
+            .await
+            .expect("an ask within seconds")
+            .expect("alive");
+        if n.method != methods::AI_EVENTS {
+            continue;
+        }
+        let batch: methods::AiRunEvents =
+            serde_json::from_value(n.params.expect("params")).expect("events");
+        for e in batch.events {
+            if let methods::AiRunEvent::Ask { id, .. } = e {
+                return (task_id, id);
+            }
+        }
+    }
+}
+
+fn answer(task_id: u64, ask: u32, answer: methods::AiRunAnswer) -> methods::AiAnswerParams {
+    methods::AiAnswerParams {
+        task_id: norte_proto::TaskId::new(task_id),
+        ask,
+        answer,
+    }
+}
+
+#[tokio::test]
+async fn answer_reaches_the_run() {
+    let d = spawn_reader(None).await;
+    let mut c = connected_client(&d).await;
+    let (task_id, ask) = until_ask(&mut c).await;
+    let _: methods::AiAnswerResult = c
+        .call(
+            methods::AI_ANSWER,
+            &answer(task_id, ask, methods::AiRunAnswer::Once),
+        )
+        .await
+        .expect("ai.answer");
+    let (events, terminal) = drain_run(&mut c, task_id).await;
+    assert_eq!(terminal.state, TaskState::Completed);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, methods::AiRunEvent::Egress { files: 1, .. })),
+        "{events:?}"
+    );
+}
+
+/// The run does not exist for anyone but its owner.
+#[tokio::test]
+async fn another_connection_cannot_answer() {
+    let d = spawn_reader(None).await;
+    let mut c = connected_client(&d).await;
+    let other = connected_client(&d).await;
+    let (task_id, ask) = until_ask(&mut c).await;
+    let err = other
+        .call::<_, methods::AiAnswerResult>(
+            methods::AI_ANSWER,
+            &answer(task_id, ask, methods::AiRunAnswer::Once),
+        )
+        .await
+        .expect_err("not the owner");
+    match err {
+        ClientError::Rpc(rpc) => {
+            assert!(matches!(rpc.data, Some(Error::NotFound)), "{:?}", rpc.data);
+        }
+        other => panic!("expected Rpc, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_answer_without_an_ask_is_invalid() {
+    let d = spawn_reader(None).await;
+    let mut c = connected_client(&d).await;
+    let (task_id, ask) = until_ask(&mut c).await;
+    let err = c
+        .call::<_, methods::AiAnswerResult>(
+            methods::AI_ANSWER,
+            &answer(task_id, ask + 1, methods::AiRunAnswer::Once),
+        )
+        .await
+        .expect_err("not the pending ask");
+    assert_eq!(rpc_code(err).0, codes::INVALID_PARAMS);
+    let _: methods::AiAnswerResult = c
+        .call(
+            methods::AI_ANSWER,
+            &answer(task_id, ask, methods::AiRunAnswer::No),
+        )
+        .await
+        .expect("the pending one");
+}
+
+/// Review Focus 1: the reader thinking over the card is not the provider
+/// stalling. The wait below is longer than the run's deadline on purpose,
+/// and shorter than a question's own ceiling (three deadlines).
+#[tokio::test]
+async fn an_ask_does_not_spend_the_deadline() {
+    let d = spawn_reader(Some(Duration::from_millis(400))).await;
+    let mut c = connected_client(&d).await;
+    let (task_id, ask) = until_ask(&mut c).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let _: methods::AiAnswerResult = c
+        .call(
+            methods::AI_ANSWER,
+            &answer(task_id, ask, methods::AiRunAnswer::Once),
+        )
+        .await
+        .expect("still waiting");
+    let (_, terminal) = drain_run(&mut c, task_id).await;
+    assert_eq!(terminal.state, TaskState::Completed);
+}
+
+/// The clock starts again when the answer is TAKEN, not at the run's next
+/// event: a provider that stalls after the answer still runs out.
+#[tokio::test]
+async fn a_stall_after_the_answer_still_runs_out() {
+    let d = spawn_reader_with(Some(Duration::from_millis(300)), &[READ, STALL]).await;
+    let mut c = connected_client(&d).await;
+    let (task_id, ask) = until_ask(&mut c).await;
+    let _: methods::AiAnswerResult = c
+        .call(
+            methods::AI_ANSWER,
+            &answer(task_id, ask, methods::AiRunAnswer::Once),
+        )
+        .await
+        .expect("ai.answer");
+    let (_, terminal) = drain_run(&mut c, task_id).await;
+    assert_ne!(terminal.state, TaskState::Completed);
+}
+
+/// A card nobody answers (a frozen window, a client that cannot show it)
+/// does not hold the run forever: a question has its own ceiling.
+#[tokio::test]
+async fn an_unanswered_question_ends_the_run() {
+    let d = spawn_reader(Some(Duration::from_millis(100))).await;
+    let mut c = connected_client(&d).await;
+    let (task_id, _) = until_ask(&mut c).await;
+    let (_, terminal) = drain_run(&mut c, task_id).await;
+    assert_ne!(terminal.state, TaskState::Completed);
+}
+
+#[tokio::test]
+async fn consents_list_and_revoke() {
+    let d = spawn_reader(None).await;
+    let mut c = connected_client(&d).await;
+    let (task_id, ask) = until_ask(&mut c).await;
+    let _: methods::AiAnswerResult = c
+        .call(
+            methods::AI_ANSWER,
+            &answer(task_id, ask, methods::AiRunAnswer::Always),
+        )
+        .await
+        .expect("ai.answer");
+    drain_run(&mut c, task_id).await;
+    let list: methods::AiConsentsResult = c
+        .call(methods::AI_CONSENTS, &methods::AiConsentsParams {})
+        .await
+        .expect("ai.consents");
+    assert_eq!(list.consents.len(), 1, "{list:?}");
+    let g = &list.consents[0];
+    assert_eq!((g.skill.as_str(), g.provider.as_str()), ("read", "remote"));
+    assert_eq!(g.root, vp("mem:///"));
+    let revoke = methods::AiConsentRevokeParams {
+        skill: g.skill.clone(),
+        provider: g.provider.clone(),
+        root: g.root.clone(),
+    };
+    let r: methods::AiConsentRevokeResult = c
+        .call(methods::AI_CONSENT_REVOKE, &revoke)
+        .await
+        .expect("revoke");
+    assert!(r.removed);
+    let r: methods::AiConsentRevokeResult = c
+        .call(methods::AI_CONSENT_REVOKE, &revoke)
+        .await
+        .expect("revoke again");
+    assert!(!r.removed);
+    let list: methods::AiConsentsResult = c
+        .call(methods::AI_CONSENTS, &methods::AiConsentsParams {})
+        .await
+        .expect("ai.consents");
+    assert!(list.consents.is_empty());
+}
+
+#[tokio::test]
+async fn an_agent_may_not_see_or_change_consents() {
+    let d = spawn_daemon_policy().await;
+    let agent = connected_agent(&d, "s1").await;
+    let err = agent
+        .call::<_, methods::AiConsentsResult>(methods::AI_CONSENTS, &methods::AiConsentsParams {})
+        .await
+        .expect_err("denied");
+    assert!(
+        matches!(&err, ClientError::Rpc(rpc) if matches!(rpc.data, Some(Error::PolicyDenied { .. }))),
+        "{err:?}"
+    );
+    let revoke = methods::AiConsentRevokeParams {
+        skill: "read".into(),
+        provider: "remote".into(),
+        root: vp("mem:///"),
+    };
+    let err = agent
+        .call::<_, methods::AiConsentRevokeResult>(methods::AI_CONSENT_REVOKE, &revoke)
+        .await
+        .expect_err("denied");
+    assert!(matches!(err, ClientError::Rpc(_)));
+}

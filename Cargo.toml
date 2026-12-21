@@ -176,6 +176,16 @@ suppaftp = "10"
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls"] }
 opendal = { version = "0.58", default-features = false, features = ["services-s3", "http-transport-reqwest", "executors-tokio"] }
 sha2 = "0.10"
+# Text out of a PDF for the assistant (ADR 0200). Pure Rust, MIT; its
+# `extract_text` decodes through the fonts' ToUnicode maps. Called only
+# inside `catch_unwind` in `spawn_blocking`: a hostile file is unreadable,
+# never a dead daemon. Rejected: `pdf-extract` (pins lopdf 0.42, which pulls
+# the unmaintained `ttf-parser`, RUSTSEC-2026-0192); an external
+# `pdftotext` (not on Windows). No default features: no rayon, no chrono.
+lopdf = { version = "0.48", default-features = false }
+# DOCX/ODT text (ADR 0200): the XML inside the zip, read through the archive
+# provider. Already in the tree (Cargo.lock), same version.
+quick-xml = "0.41"
 # Lector de la sección de imports de un componente WASM sin compilarlo (ADR
 # 0094): el catálogo de plugins dice contra qué `norte:*@versión` se compiló
 # un guest antes de que wasmtime falle al instanciarlo. Es la MISMA versión

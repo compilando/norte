@@ -167,6 +167,16 @@ pub struct Engine {
     /// `[ai]` config (opt-in/local-only/denied-paths). Default disabled → the
     /// gate rejects every AI operation.
     ai_config: RwLock<crate::ai::AiConfig>,
+    /// The standing "always" grants for file content (ADR 0200). In memory
+    /// until [`Self::set_ai_consent`] gives it the daemon's file.
+    ai_consent: Arc<std::sync::Mutex<crate::ai_consent::ConsentStore>>,
+    /// The answer side of every `ai.run` alive, by task (ADR 0200). Who may
+    /// answer is the caller's to check: the daemon, by connection.
+    ai_answers:
+        Arc<std::sync::Mutex<std::collections::HashMap<TaskId, crate::ai_read::AiRunAnswers>>>,
+    /// How long a run may go without the reader being asked anything
+    /// (`ai.run`'s deadline, in ms); shortened by tests.
+    ai_run_max_ms: std::sync::atomic::AtomicU64,
     /// Search index (M4, ADR 0034). `None` = no index (`index.*` →
     /// `Unsupported`, fail-closed like AI). Injected with
     /// [`Self::with_index`]; the daemon installs it.
@@ -337,6 +347,31 @@ impl PolicyChecker {
     }
 }
 
+type AnswerMap = std::sync::Mutex<std::collections::HashMap<TaskId, crate::ai_read::AiRunAnswers>>;
+
+/// A run's answer handle in the engine's map, for as long as this lives.
+struct AnswerRegistration<'a> {
+    map: &'a AnswerMap,
+    id: TaskId,
+}
+
+impl<'a> AnswerRegistration<'a> {
+    fn new(map: &'a AnswerMap, id: TaskId, answers: crate::ai_read::AiRunAnswers) -> Self {
+        map.lock()
+            .expect("ai_answers lock is sound")
+            .insert(id, answers);
+        Self { map, id }
+    }
+}
+
+impl Drop for AnswerRegistration<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut m) = self.map.lock() {
+            m.remove(&self.id);
+        }
+    }
+}
+
 impl Engine {
     /// Engine with the no-op observer (the journal arrives in M3).
     #[must_use]
@@ -376,6 +411,11 @@ impl Engine {
             ai_embed: RwLock::new(None),
             ai_source: RwLock::new(None),
             ai_config: RwLock::new(crate::ai::AiConfig::default()),
+            ai_consent: Arc::new(std::sync::Mutex::new(
+                crate::ai_consent::ConsentStore::in_memory(),
+            )),
+            ai_answers: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            ai_run_max_ms: std::sync::atomic::AtomicU64::new(5 * 60 * 1000),
             index: None,
             spool: RwLock::new(None),
             batch_reports: std::sync::Mutex::new(std::collections::VecDeque::new()),
@@ -1384,6 +1424,105 @@ impl Engine {
             .clone()
     }
 
+    /// The store the "always" answers go to and are read from (ADR 0200);
+    /// the daemon opens it in its state directory.
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub fn set_ai_consent(&self, store: crate::ai_consent::ConsentStore) {
+        *self.ai_consent.lock().expect("ai_consent lock is sound") = store;
+    }
+
+    /// See [`Self::set_ai_consent`].
+    pub(crate) fn ai_consent(&self) -> Arc<std::sync::Mutex<crate::ai_consent::ConsentStore>> {
+        Arc::clone(&self.ai_consent)
+    }
+
+    /// The reader's answer to question `ask` of run `task`.
+    ///
+    /// # Errors
+    /// [`crate::ai_read::AnswerError::NoRun`] for a task that is no live
+    /// run; the others as [`crate::ai_read::AiRunAnswers::answer`].
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub fn ai_answer(
+        &self,
+        task: TaskId,
+        ask: u32,
+        answer: norte_proto::methods::AiRunAnswer,
+    ) -> Result<(), crate::ai_read::AnswerError> {
+        let answers = self
+            .ai_answers
+            .lock()
+            .expect("ai_answers lock is sound")
+            .get(&task)
+            .cloned()
+            .ok_or(crate::ai_read::AnswerError::NoRun)?;
+        answers.answer(ask, answer)
+    }
+
+    /// The standing grants that still apply to a skill of `skills` as its
+    /// file is now (ADR 0200).
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    #[must_use]
+    pub fn ai_consents(
+        &self,
+        skills: &crate::ai_skills::Catalogue,
+    ) -> Vec<norte_proto::methods::AiConsentInfo> {
+        self.ai_consent
+            .lock()
+            .expect("ai_consent lock is sound")
+            .list(|name| skills.get(name).map(|s| s.hash.clone()))
+    }
+
+    /// Forgets a standing grant; `false` when there was none.
+    ///
+    /// # Errors
+    /// [`Error::Io`] writing the store.
+    ///
+    /// # Panics
+    /// Only from poisoning of the internal lock.
+    pub async fn ai_consent_revoke(
+        &self,
+        p: &norte_proto::methods::AiConsentRevokeParams,
+    ) -> Result<bool, Error> {
+        let store = Arc::clone(&self.ai_consent);
+        let (skill, provider, root) = (p.skill.clone(), p.provider.clone(), p.root.clone());
+        crate::blocking::spawn_blocking(move || {
+            store
+                .lock()
+                .expect("ai_consent lock is sound")
+                .revoke(&skill, &provider, &root)
+        })
+        .await
+        .map_err(|_| Error::Internal { panic: true })?
+        .map_err(|e| {
+            tracing::warn!(error = %e, "ai consent: the revoke was not saved");
+            Error::Io { retryable: true }
+        })
+    }
+
+    /// `ai.run`'s deadline: how long a run may go without asking the
+    /// reader anything.
+    pub(crate) fn ai_run_max(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(
+            self.ai_run_max_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    /// Shortens [`Self::ai_run_max`], for tests.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_ai_run_max(&self, d: std::time::Duration) {
+        self.ai_run_max_ms.store(
+            u64::try_from(d.as_millis()).unwrap_or(u64::MAX),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
     /// Sets the `[ai]` config (opt-in/local-only/denied-paths). Without it
     /// the gate rejects every AI operation (default disabled).
     ///
@@ -1808,6 +1947,7 @@ impl Engine {
         (
             TaskHandle,
             tokio::sync::mpsc::Receiver<norte_proto::methods::AiRunEvents>,
+            crate::ai_read::AiRunAnswers,
         ),
         Error,
     > {
@@ -1822,7 +1962,19 @@ impl Engine {
             return Err(Error::Unsupported);
         }
         let (tx, rx) = tokio::sync::mpsc::channel(32);
+        // The name the reader configured: two entries of one kind are two
+        // providers to a consent (ADR 0200).
+        let name = config
+            .chat_provider_config()
+            .map_or_else(|| provider.id().to_owned(), |c| c.name.clone());
+        let (reading, answers) = crate::ai_read::Reading::new(limits, name, provider.is_local());
+        let parts = crate::ai_run::RunParts {
+            provider,
+            config,
+            consent: self.ai_consent(),
+        };
         let engine = Arc::clone(self);
+        let registered = answers.clone();
         let handle = self.sched.submit(
             "ai",
             TaskKind::AiRun,
@@ -1830,11 +1982,15 @@ impl Engine {
             actor,
             Box::new(move |ctx| {
                 Box::pin(async move {
-                    crate::ai_run::run(&engine, p, skills, limits, provider, config, tx, &ctx).await
+                    // Registered while the task lives, whichever way it
+                    // ends: no question can exist before it starts.
+                    let id = ctx.progress.snapshot().task_id;
+                    let _registration = AnswerRegistration::new(&engine.ai_answers, id, registered);
+                    crate::ai_run::run(&engine, p, skills, limits, parts, reading, tx, &ctx).await
                 })
             }),
         );
-        Ok((handle, rx))
+        Ok((handle, rx, answers))
     }
 
     /// Live search under a subtree (spec §17.1a, M4): cancelable Task

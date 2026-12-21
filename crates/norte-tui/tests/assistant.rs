@@ -12,7 +12,8 @@ use norte_proto::{Entry, EntryKind, Segment, VPath};
 use norte_tui::app::{App, KeyOwner, Modal, Pane};
 use norte_tui::jobs::InFlight;
 
-struct Scripted(Mutex<Vec<String>>);
+/// Replies from a script; the `bool` says whether the model is local.
+struct Scripted(Mutex<Vec<String>>, bool);
 
 /// A reply that never comes: the run stays in flight.
 const PENDING: &str = "<pending>";
@@ -38,7 +39,7 @@ impl AiProvider for Scripted {
         AiCaps::STREAMING
     }
     fn is_local(&self) -> bool {
-        true
+        self.1
     }
     async fn chat(&self, _req: ChatRequest) -> Result<ChatStream, AiError> {
         let next = self.0.lock().expect("script").remove(0);
@@ -92,12 +93,26 @@ async fn rig_with_files(script: &[&str]) -> (App, Backend) {
     rig_on(script, true, mem)
 }
 
+/// [`rig_with_files`] with a REMOTE model: reading asks first.
+async fn rig_remote(script: &[&str]) -> (App, Backend) {
+    let (app, backend) = rig_with_files(&[]).await;
+    let Backend::Embedded(engine) = &backend else {
+        unreachable!("embedded")
+    };
+    engine.set_ai_provider(Arc::new(Scripted(
+        Mutex::new(script.iter().map(|s| (*s).to_owned()).collect()),
+        false,
+    )));
+    (app, backend)
+}
+
 fn rig_on(script: &[&str], enabled: bool, mem: Arc<norte_testkit::MemProvider>) -> (App, Backend) {
     let engine = norte_core::Engine::new();
     engine.register_provider(mem);
-    engine.set_ai_provider(Arc::new(Scripted(Mutex::new(
-        script.iter().map(|s| (*s).to_owned()).collect(),
-    ))));
+    engine.set_ai_provider(Arc::new(Scripted(
+        Mutex::new(script.iter().map(|s| (*s).to_owned()).collect()),
+        true,
+    )));
     engine.set_ai_config(norte_core::ai::AiConfig {
         enabled,
         ..norte_core::ai::AiConfig::default()
@@ -685,4 +700,133 @@ fn tab_and_f_keys_do_not_type() {
     assert!(types(KeyCode::Char('a')));
     assert!(!types(KeyCode::Tab));
     assert!(!types(KeyCode::F(5)));
+}
+
+// ---------- reading asks first (ADR 0200) ----------
+
+const READ_TXT: &str = r#"{"kind":"tool","text":"","note":"","tool":"read","path":".","n":0,"name":"*.txt","min_bytes":0,"max_bytes":0,"days":0,"recursive":true,"type":"file"}"#;
+
+/// Starts `/read` and pumps until its card shows.
+async fn until_asked(app: &mut App, backend: &Backend, work: &mut InFlight) {
+    app.open_assistant();
+    app.assistant.push_str("/read what does b say");
+    norte_tui::assistant::submit(app, backend, work);
+    while app.assistant.asking().is_none() {
+        pump_once(app, work).await;
+    }
+}
+
+#[tokio::test]
+async fn a_consent_card_paints_and_1_sends_once() {
+    use crossterm::event::KeyCode;
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    let (mut app, backend) = rig_remote(&[READ_TXT, ANSWER]).await;
+    let mut work = InFlight::default();
+    until_asked(&mut app, &backend, &mut work).await;
+    let screen = painted(&app, 160, 40);
+    assert!(screen.contains("1 Once"), "{screen}");
+    assert!(
+        screen.contains("b.txt"),
+        "the first file is named: {screen}"
+    );
+    press(&mut app, &backend, &mut work, KeyCode::Char('1')).await;
+    assert!(app.assistant.asking().is_none(), "the card is answered");
+    while work.assistant.is_some() {
+        pump_once(&mut app, &mut work).await;
+    }
+    assert!(
+        app.assistant
+            .turns()
+            .iter()
+            .any(|t| matches!(t, Turn::Steps { egress: Some(e), .. } if e.files == 1)),
+        "{:?}",
+        app.assistant.turns()
+    );
+    let screen = painted(&app, 160, 40);
+    assert!(screen.contains("scripted"), "the egress line: {screen}");
+}
+
+/// A yes is never a key typed ahead: Enter answers nothing, a digit that
+/// comes as the card appears is dropped, and one on a line being typed is
+/// typed. Only once the card has been up does `2` answer.
+#[tokio::test]
+async fn a_key_typed_ahead_is_no_answer() {
+    use crossterm::event::KeyCode;
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(60_000, std::sync::atomic::Ordering::Relaxed);
+    let (mut app, backend) = rig_remote(&[READ_TXT, ANSWER]).await;
+    let mut work = InFlight::default();
+    until_asked(&mut app, &backend, &mut work).await;
+    for k in [KeyCode::Enter, KeyCode::Char('2'), KeyCode::Char('1')] {
+        press(&mut app, &backend, &mut work, k).await;
+    }
+    assert!(app.assistant.asking().is_some(), "still asking");
+    assert_eq!(app.assistant.input(), "", "dropped, not typed");
+    press(&mut app, &backend, &mut work, KeyCode::Char('x')).await;
+    press(&mut app, &backend, &mut work, KeyCode::Char('2')).await;
+    assert!(app.assistant.asking().is_some(), "typed on the line");
+    assert_eq!(app.assistant.input(), "x2");
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    press(&mut app, &backend, &mut work, KeyCode::Char('3')).await;
+    assert!(
+        app.assistant.asking().is_some(),
+        "a line being typed takes it"
+    );
+    press(&mut app, &backend, &mut work, KeyCode::Esc).await;
+    assert!(app.assistant.asking().is_none(), "Esc answers no");
+}
+
+/// Esc on a card is "no", not "stop the run": the run goes on and ends
+/// with what it could do without the files.
+#[tokio::test]
+async fn esc_on_a_card_answers_no_not_cancel() {
+    use crossterm::event::KeyCode;
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend) = rig_remote(&[READ_TXT, ANSWER]).await;
+    let mut work = InFlight::default();
+    until_asked(&mut app, &backend, &mut work).await;
+    press(&mut app, &backend, &mut work, KeyCode::Esc).await;
+    assert!(work.assistant.is_some(), "the run goes on");
+    assert!(app.assistant.pending());
+    while work.assistant.is_some() {
+        pump_once(&mut app, &mut work).await;
+    }
+    assert!(
+        matches!(app.assistant.turns().last(), Some(Turn::Answer(s)) if s == "one pdf"),
+        "{:?}",
+        app.assistant.turns()
+    );
+    assert!(
+        !app.assistant.turns().iter().any(|t| matches!(
+            t,
+            Turn::Steps {
+                egress: Some(_),
+                ..
+            }
+        )),
+        "nothing left"
+    );
+}
+
+/// The reader thinking over a card is not the model stalling: the panel's
+/// own deadline stops while it waits. The wait is longer than it on purpose.
+#[tokio::test]
+async fn the_clock_stops_while_asking() {
+    use crossterm::event::KeyCode;
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    norte_tui::assistant::set_run_max(std::time::Duration::from_millis(300));
+    let (mut app, backend) = rig_remote(&[READ_TXT, ANSWER]).await;
+    let mut work = InFlight::default();
+    until_asked(&mut app, &backend, &mut work).await;
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    press(&mut app, &backend, &mut work, KeyCode::Char('1')).await;
+    while work.assistant.is_some() {
+        pump_once(&mut app, &mut work).await;
+    }
+    assert!(
+        matches!(app.assistant.turns().last(), Some(Turn::Answer(s)) if s == "one pdf"),
+        "{:?}",
+        app.assistant.turns()
+    );
 }

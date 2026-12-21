@@ -212,7 +212,24 @@ impl OpenAiCompatProvider {
                 ChatRole::User => "user",
                 ChatRole::Assistant => "assistant",
             };
-            messages.push(json!({"role": role, "content": m.content}));
+            if m.attachments.is_empty() {
+                messages.push(json!({"role": role, "content": m.content}));
+                continue;
+            }
+            let mut content: Vec<Value> = m
+                .attachments
+                .iter()
+                .map(|a| {
+                    let url = format!("data:{};base64,{}", a.mime, a.base64());
+                    if a.is_document() {
+                        json!({"type": "file", "file": {"filename": a.name, "file_data": url}})
+                    } else {
+                        json!({"type": "image_url", "image_url": {"url": url}})
+                    }
+                })
+                .collect();
+            content.push(json!({"type": "text", "text": m.content}));
+            messages.push(json!({"role": role, "content": content}));
         }
         let mut body = json!({
             "model": self.model,
@@ -895,5 +912,49 @@ mod tests {
             std::path::PathBuf::from("/nonexistent/gcloud"),
         );
         assert!(matches!(p.list_models().await.unwrap_err(), AiError::Auth));
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use bytes::Bytes;
+    use serde_json::json;
+
+    use super::OpenAiCompatProvider;
+    use crate::provider::{Attachment, ChatMessage, ChatRequest};
+
+    fn body(attachments: Vec<Attachment>) -> serde_json::Value {
+        let p = OpenAiCompatProvider::new("http://127.0.0.1:1".into(), "gpt-test".into(), None);
+        let req = ChatRequest::new(vec![ChatMessage::user_with("léelo", attachments)]);
+        p.build_body(&req).expect("builds")
+    }
+
+    #[test]
+    fn openai_sends_a_pdf_as_a_file_part() {
+        let b = body(vec![Attachment::new(
+            "application/pdf",
+            "a.pdf",
+            Bytes::from_static(b"%PDF-1.7"),
+        )]);
+        assert_eq!(
+            b["messages"][0]["content"],
+            json!([
+                {"type": "file", "file": {"filename": "a.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjc="}},
+                {"type": "text", "text": "léelo"}
+            ])
+        );
+    }
+
+    #[test]
+    fn openai_sends_an_image_url() {
+        let b = body(vec![Attachment::new(
+            "image/png",
+            "f.png",
+            Bytes::from_static(b"png!"),
+        )]);
+        assert_eq!(
+            b["messages"][0]["content"][0],
+            json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,cG5nIQ=="}})
+        );
     }
 }

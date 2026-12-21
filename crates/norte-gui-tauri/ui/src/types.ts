@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 127;
+export const BRIDGE_VERSION = 128;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -661,6 +661,20 @@ export interface AssistantSlotView {
   live?: string[];
   /** The usable skills, for the `/` picker this renderer filters (127). */
   skills?: AssistantSkillView[];
+  /** The run's question while it waits (bridge 128): file content leaves
+   *  only after an answer. Absent when nothing is asked. */
+  ask?: AssistantAskView | null;
+}
+
+/** A run's question (bridge 128): translated, masked, no answers — the
+ *  renderer paints those as buttons. */
+export interface AssistantAskView {
+  lines: string[];
+  /** A consent that offers once / always / no; `false` for one whose skill
+   *  the model chose (once / no) and for a cap. */
+  offers_always: boolean;
+  /** A cap reached: the answers read go on / stop. */
+  cap?: boolean;
 }
 
 /** A skill `/` offers (bridge 127). */
@@ -1432,7 +1446,9 @@ export type AiRowView =
       key_ok: boolean;
       badges: string[];
     }
-  | { row: "add"; label: string };
+  | { row: "add"; label: string }
+  /** A standing "always" grant (bridge 128); activating it takes it back. */
+  | { row: "consent"; label: string; hint: string };
 
 /** One preset of the provider dialog. */
 export interface AiPresetView {
@@ -2208,6 +2224,7 @@ export type UiAction =
   | { action: "assistant_copy"; slot_id: number; turn: number }
   /** Stop waiting for the turn in flight (bridge 118). */
   | { action: "assistant_cancel"; slot_id: number }
+  | { action: "assistant_answer"; slot_id: number; answer: "once" | "always" | "no" }
   /** Fold or unfold a run's steps (bridge 127). */
   | { action: "assistant_unfold"; slot_id: number; turn: number }
   /** "Search here": the focused listing's folder. */

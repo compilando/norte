@@ -218,8 +218,9 @@ start-up runs a full-screen program such as tmux; copy the line instead.
 
 It is off until you turn it on in `norte.toml` (`[ai] enabled = true` and a
 provider). It never changes anything itself. To answer, it reads names, sizes,
-dates and your recent operations — never the contents of a file — and only
-under the folders of your two panes, minus the paths you deny in `[ai]`.
+dates and your recent operations, and only under the folders of your two
+panes, minus the paths you deny in `[ai]`. It reads what a file SAYS only
+after you agree, as below.
 
 ### Steps and skills
 
@@ -234,7 +235,30 @@ After 12 steps it stops and says it did not finish.
 A **skill** is a written recipe for a recurring question. Type `/` on an
 empty line to list them, Tab to complete a name, then `/largest`, `/count
 pdf` or `/find invoices` and Enter. Without a `/`, the assistant may follow a
-skill on its own, but only one that sends no file content.
+skill on its own.
+
+### Reading files
+
+`/read` reads files and answers about them ("what notice does this contract
+ask for?"); `/summarise` sums them up. They read PDF, Word (DOCX),
+OpenDocument (ODT) and plain text, Markdown and CSV; images too, if the model
+can see them. A scanned PDF with no text is said to have none, never guessed.
+
+Before anything leaves your machine for a remote model, the assistant ASKS: a
+card says which provider, from which folder, how many files and how much, and
+the first names. Answer with **1** (once), **2** (always) or **3** (no) —
+Esc is no — or with the buttons in the window. Enter answers nothing, and a
+key pressed as the card appears is dropped, so nothing typed ahead says yes.
+No sends nothing. "Always" holds for that skill, that provider and that
+folder and below; edit the skill, change provider or read a wider folder and
+it asks again. It is offered only when you name the skill with `/`: one the
+assistant picked by itself asks every time. A model on your own machine
+never asks.
+Past 20 files or 20 MB in one question it asks again whether to go on.
+
+Under the answer a line says what left: "↗ content sent to work: 3 files ·
+1.2 MB (you said yes)". Settings → AI lists every "always" you gave; Enter
+(or the button) takes one back.
 
 Your own skills are Markdown files in `<config>/skills/*.md`; one with the
 name of a built-in replaces it. A file starts with TOML between `+++` lines:
@@ -245,8 +269,8 @@ name = "largest"          # what you type after /: a-z, 0-9 and -
 title = "What takes the most space"
 description = "Finds the biggest folders and files here."
 family = "basic"
-tools = ["list", "sizes", "find", "stat"]   # also "log"
-content = "none"          # "send" runs only when you name it
+tools = ["list", "sizes", "find", "stat"]   # also "log", "read"
+content = "none"          # "send" to use "read": it always asks first
 +++
 ```
 

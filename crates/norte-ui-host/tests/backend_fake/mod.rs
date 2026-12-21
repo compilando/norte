@@ -32,6 +32,8 @@ pub struct AiFake {
     pub test_dropped: Arc<std::sync::atomic::AtomicBool>,
     /// Set when a run's task is cancelled.
     pub run_cancelled: Arc<std::sync::atomic::AtomicBool>,
+    /// `ai.consents`' answer; a revoke removes from it.
+    pub consents: std::sync::Mutex<Vec<norte_proto::methods::AiConsentInfo>>,
 }
 
 /// Flips its flag when dropped: a future that holds it was abandoned.
@@ -1536,6 +1538,43 @@ impl HostBackend for Fake {
             .push("ai_status".to_owned());
         let s = self.ai.status.lock().expect("lock").clone();
         Box::pin(async move { s.ok_or(Error::Unsupported) })
+    }
+
+    fn ai_answer(
+        &self,
+        task: norte_proto::TaskId,
+        ask: u32,
+        answer: norte_proto::methods::AiRunAnswer,
+    ) -> BoxFuture<'static, Result<(), Error>> {
+        self.ai
+            .calls
+            .lock()
+            .expect("lock")
+            .push(format!("ai_answer:{}:{ask}:{answer:?}", task.get()));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn ai_consents(
+        &self,
+    ) -> BoxFuture<'static, Result<Vec<norte_proto::methods::AiConsentInfo>, Error>> {
+        let list = self.ai.consents.lock().expect("lock").clone();
+        Box::pin(async move { Ok(list) })
+    }
+
+    fn ai_consent_revoke(
+        &self,
+        p: norte_proto::methods::AiConsentRevokeParams,
+    ) -> BoxFuture<'static, Result<bool, Error>> {
+        self.ai
+            .calls
+            .lock()
+            .expect("lock")
+            .push(format!("ai_consent_revoke:{}", p.skill));
+        let mut list = self.ai.consents.lock().expect("lock");
+        let before = list.len();
+        list.retain(|c| !(c.skill == p.skill && c.provider == p.provider && c.root == p.root));
+        let removed = list.len() != before;
+        Box::pin(async move { Ok(removed) })
     }
 
     fn ai_provider_test(

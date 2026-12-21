@@ -15,6 +15,6 @@ pub mod openai_compat;
 
 pub use http::sanitize_provider_text;
 pub use provider::{
-    AiCaps, AiError, AiProvider, CapsOverride, ChatMessage, ChatRequest, ChatRole, ChatStream,
-    JsonContract, ModelInfo, SharedAiProvider, with_caps,
+    AiCaps, AiError, AiProvider, Attachment, CapsOverride, ChatMessage, ChatRequest, ChatRole,
+    ChatStream, JsonContract, ModelInfo, SharedAiProvider, with_caps,
 };

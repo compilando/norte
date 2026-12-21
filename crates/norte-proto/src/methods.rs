@@ -1490,6 +1490,10 @@ use crate::{
 /// runs themselves. And the assistant as a task: [`AI_RUN`], its
 /// [`AI_EVENTS`] and [`AI_SKILLS`] (ADR 0199), with
 /// [`TaskKind::AiRun`](crate::TaskKind::AiRun); [`AI_CHAT`] is unchanged.
+/// A run may read file content and ASK first ([`AiRunEvent::Ask`],
+/// answered by [`AI_ANSWER`]), says what left ([`AiRunEvent::Egress`]), and
+/// the standing grants are [`AI_CONSENTS`] and [`AI_CONSENT_REVOKE`]
+/// (ADR 0200).
 ///
 /// A **1.0 client against a 1.1 daemon** never calls them and loses nothing
 /// it had: `[ai]` is still read at start-up — except that `ai.chat` may now
@@ -2650,6 +2654,30 @@ pub const AI_EVENTS: &str = "ai.events";
 /// assert_eq!(norte_proto::methods::AI_SKILLS, "ai.skills");
 /// ```
 pub const AI_SKILLS: &str = "ai.skills";
+/// `ai.answer` — the reader's answer to a run's [`AiRunEvent::Ask`]
+/// (1.1.0). Only the connection that started the run may answer; from any
+/// other the run does not exist (`NOT_FOUND`). An answer to an ask that is
+/// not the pending one, with nothing pending, or `always` to a cap is
+/// `INVALID_PARAMS`. Human connections only.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::AI_ANSWER, "ai.answer");
+/// ```
+pub const AI_ANSWER: &str = "ai.answer";
+/// `ai.consents` — the standing "always" grants for file content
+/// (1.1.0). Human connections only.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::AI_CONSENTS, "ai.consents");
+/// ```
+pub const AI_CONSENTS: &str = "ai.consents";
+/// `ai.consent_revoke` — forget one "always" grant (1.1.0). Human
+/// connections only.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::AI_CONSENT_REVOKE, "ai.consent_revoke");
+/// ```
+pub const AI_CONSENT_REVOKE: &str = "ai.consent_revoke";
 /// `ai.status` — what `[ai]` holds as the daemon loaded it: roles,
 /// providers, what each reads and WHERE its key lives — never the key
 /// (1.1.0). Human connections only.
@@ -3970,9 +3998,269 @@ pub enum AiRunEvent {
         /// As [`AiChatResult::turn`].
         turn: AiChatTurn,
     },
-    /// A kind from a newer daemon: skipped, never emitted.
+    /// The run waits for the reader: content would leave the machine, or a
+    /// cap was reached. Answered with [`AI_ANSWER`] naming this `id`; the
+    /// time spent waiting does not count against any deadline. A client
+    /// that cannot paint it (it reads [`Self::Unknown`]) leaves the run
+    /// waiting until it is cancelled, or until the owner disconnects.
+    // A struct variant on purpose: a newtype `Ask(AiRunAsk)` would flatten
+    // the inner object, and its `kind` would collide with this one's.
+    Ask {
+        /// Which ask of the run, from 1; [`AiAnswerParams::ask`] names it,
+        /// so a late answer never lands on a later ask.
+        id: u32,
+        /// What it asks.
+        ask: AiRunAsk,
+    },
+    /// What this run has sent to the provider, or is about to send with its
+    /// next model call (a run that stops in between over-reports, never
+    /// under-reports) — TOTALS, not a delta:
+    /// the last one received is what left. Said with the step that read,
+    /// before the model call that carries it, and again before the run
+    /// ends if the totals grew, whatever its outcome; so a frontend that
+    /// stops listening at a cancel has already heard it. Absent when
+    /// nothing was sent.
+    Egress {
+        /// The provider's name in `[ai.providers]`.
+        provider: String,
+        /// Files whose content was sent.
+        files: u64,
+        /// Their bytes, as read.
+        bytes: u64,
+        /// Under what the reader allowed it: [`AiConsentHow::Once`] if
+        /// anything was asked in the run, else [`AiConsentHow::Always`];
+        /// [`AiConsentHow::Local`] when the provider is local.
+        how: AiConsentHow,
+    },
+    /// A kind from a newer daemon: skipped, never emitted. A newer daemon
+    /// waits on the reader only through [`Self::Ask`], so skipping an
+    /// unknown kind never leaves a run waiting.
     #[serde(other)]
     Unknown,
+}
+
+/// What an [`AiRunEvent::Ask`] asks (1.1.0).
+///
+/// ```
+/// use norte_proto::methods::{AiRunAsk, AiRunCap};
+/// let a: AiRunAsk = serde_json::from_str(r#"{"kind":"cap","cap":"files","done":20}"#).unwrap();
+/// assert_eq!(a, AiRunAsk::Cap { cap: AiRunCap::Files, done: 20 });
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiRunAsk {
+    /// The content of `files` files would go to a remote `provider`:
+    /// [`AiRunAnswer::Once`], [`AiRunAnswer::Always`] (this skill, this
+    /// provider, under `root`; only when `offers_always`) or
+    /// [`AiRunAnswer::No`].
+    Consent {
+        /// The skill the run follows.
+        skill: String,
+        /// The provider's name.
+        provider: String,
+        /// The folder read, which an "always" would cover with what is
+        /// below it; inside one pane's folder.
+        root: VPath,
+        /// "Always" may be answered: the reader named the skill. One the
+        /// model chose never rides on a standing grant, so it is not
+        /// offered and answering it is refused. Absent = `false`.
+        #[serde(default)]
+        offers_always: bool,
+        /// Files that would be sent.
+        files: u64,
+        /// Their bytes.
+        bytes: u64,
+        /// The first of them (at most 5), for the reader to recognise.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        first: Vec<VPath>,
+    },
+    /// A cap of the run was reached: [`AiRunAnswer::Once`] grants the same
+    /// amount again, [`AiRunAnswer::No`] stops reading.
+    Cap {
+        /// Which cap.
+        cap: AiRunCap,
+        /// How much of it was used.
+        done: u64,
+    },
+    /// A kind from a newer daemon: a client answers [`AiRunAnswer::No`].
+    /// Every ask kind makes `No` the safe answer: it has no side effect.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Which cap an [`AiRunAsk::Cap`] reached.
+///
+/// ```
+/// use norte_proto::methods::AiRunCap;
+/// assert_eq!(serde_json::to_string(&AiRunCap::Bytes).unwrap(), "\"bytes\"");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiRunCap {
+    /// Files sent.
+    Files,
+    /// Bytes sent.
+    Bytes,
+    /// A cap from a newer daemon.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The reader's answer to an [`AiRunAsk`].
+///
+/// ```
+/// use norte_proto::methods::AiRunAnswer;
+/// assert_eq!(serde_json::to_string(&AiRunAnswer::Always).unwrap(), "\"always\"");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiRunAnswer {
+    /// This time (for a cap: continue).
+    Once,
+    /// Always, for this skill, provider and folder. Not for a cap: there it
+    /// is `INVALID_PARAMS`.
+    Always,
+    /// No (for a cap: stop reading).
+    No,
+    /// An answer from a newer client: the daemon takes it as [`Self::No`].
+    #[serde(other)]
+    Unknown,
+}
+
+/// Under what content left, in an [`AiRunEvent::Egress`].
+///
+/// ```
+/// use norte_proto::methods::AiConsentHow;
+/// assert_eq!(serde_json::to_string(&AiConsentHow::Local).unwrap(), "\"local\"");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiConsentHow {
+    /// The reader said yes, this time.
+    Once,
+    /// A standing "always" covered it.
+    Always,
+    /// The provider is local: nothing asked, nothing left the machine.
+    Local,
+    /// A value from a newer daemon.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Params of [`AI_ANSWER`]; the result is [`AiAnswerResult`].
+///
+/// ```
+/// use norte_proto::methods::{AiAnswerParams, AiRunAnswer};
+/// let p = AiAnswerParams {
+///     task_id: norte_proto::TaskId::new(3), ask: 1, answer: AiRunAnswer::No,
+/// };
+/// assert!(serde_json::to_string(&p).unwrap().contains("\"no\""));
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiAnswerParams {
+    /// The run that asked.
+    pub task_id: TaskId,
+    /// The [`AiRunEvent::Ask`]'s `id`. Any ask but the one pending is
+    /// `INVALID_PARAMS`, as is an answer when nothing is pending.
+    pub ask: u32,
+    /// The answer.
+    pub answer: AiRunAnswer,
+}
+
+/// Params of [`AI_CONSENTS`]: none.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConsentsParams {}
+
+/// Result of [`AI_CONSENTS`]: every standing "always".
+///
+/// ```
+/// use norte_proto::methods::AiConsentsResult;
+/// let r: AiConsentsResult = serde_json::from_str(r#"{"consents":[]}"#).unwrap();
+/// assert!(r.consents.is_empty());
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConsentsResult {
+    /// The grants, oldest first.
+    pub consents: Vec<AiConsentInfo>,
+}
+
+/// One standing "always": this skill may send content to this provider
+/// from `root` and below. There is at most one per (skill, provider,
+/// root): a new "always" replaces the old one. A grant given to a version
+/// of the skill that has since been edited no longer covers anything and
+/// is not listed.
+///
+/// ```
+/// use norte_proto::methods::AiConsentInfo;
+/// let c = AiConsentInfo {
+///     skill: "read".into(), provider: "claude".into(),
+///     root: norte_proto::VPath::parse("file:///d").unwrap(), granted_ms: 0,
+/// };
+/// assert_eq!(c.skill, "read");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConsentInfo {
+    /// The skill's `name`.
+    pub skill: String,
+    /// The provider's name.
+    pub provider: String,
+    /// The folder it covers, with what is below it.
+    pub root: VPath,
+    /// When it was given, in Unix milliseconds.
+    pub granted_ms: i64,
+}
+
+/// Result of [`AI_ANSWER`]: the run has the answer.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiAnswerResult {}
+
+/// Result of [`AI_CONSENT_REVOKE`].
+///
+/// ```
+/// use norte_proto::methods::AiConsentRevokeResult;
+/// let r: AiConsentRevokeResult = serde_json::from_str(r#"{"removed":false}"#).unwrap();
+/// assert!(!r.removed);
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConsentRevokeResult {
+    /// Whether such a grant existed; revoking what is not there is not an
+    /// error.
+    pub removed: bool,
+}
+
+/// Params of [`AI_CONSENT_REVOKE`].
+///
+/// ```
+/// use norte_proto::methods::AiConsentRevokeParams;
+/// let p = AiConsentRevokeParams {
+///     skill: "read".into(), provider: "claude".into(),
+///     root: norte_proto::VPath::parse("file:///d").unwrap(),
+/// };
+/// assert_eq!(p.provider, "claude");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConsentRevokeParams {
+    /// As [`AiConsentInfo::skill`].
+    pub skill: String,
+    /// As [`AiConsentInfo::provider`].
+    pub provider: String,
+    /// As [`AiConsentInfo::root`].
+    pub root: VPath,
 }
 
 /// What a `find` step searched (1.1.0): enough to run the same search

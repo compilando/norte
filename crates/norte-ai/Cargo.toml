@@ -20,6 +20,8 @@ tracing.workspace = true
 futures.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "io-util", "time", "process"] }
 bytes.workspace = true
+# Attachments travel base64 (ADR 0200); already a workspace dep.
+base64.workspace = true
 async-trait.workspace = true
 bitflags = { workspace = true }
 # Wipes the raw `gcloud` output that held a Vertex access token.

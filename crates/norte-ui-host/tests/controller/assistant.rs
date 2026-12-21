@@ -647,3 +647,164 @@ async fn the_panel_asks_for_the_skills_when_it_opens() {
             .any(|c| c == "ai_skills")
     );
 }
+
+// ---------------------------------------------------------------------------
+// Reading asks first (ADR 0200).
+// ---------------------------------------------------------------------------
+
+use norte_proto::methods::AiRunAsk;
+
+/// A run that asks to send one file, then waits on `gate` for its turn.
+fn asking(gate: &Arc<backend_fake::Gate>) -> Arc<Fake> {
+    let mut f = Fake {
+        ai_turn: Some(AiChatTurn::Answer {
+            text: "read it".into(),
+        }),
+        ai_steps: vec![AiRunEvent::Ask {
+            id: 1,
+            ask: AiRunAsk::Consent {
+                skill: "read".into(),
+                provider: "work".into(),
+                root: dir(),
+                offers_always: true,
+                files: 1,
+                bytes: 5,
+                first: vec![VPath::parse("mem:///casa/notas.txt").expect("wire")],
+            },
+        }],
+        gate_chat: Some(Arc::clone(gate)),
+        ..Fake::default()
+    };
+    f.put("mem:///casa", vec![(b"notas.txt".to_vec(), false)]);
+    Arc::new(f)
+}
+
+/// Starts a run and waits for its card.
+async fn until_card(
+    h: &UiHost,
+    sub: &mut norte_ui_host::UiSubscription,
+) -> norte_ui_host::ViewSnapshot {
+    h.dispatch(ctrl_g()).await.expect("host alive");
+    for c in "@que dice".chars() {
+        h.dispatch(press(&c.to_string())).await.expect("host alive");
+    }
+    h.dispatch(press("Enter")).await.expect("host alive");
+    wait_snapshot(h, sub, "the card", |s| {
+        assistant_of(s).is_some_and(|a| a.ask.is_some())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_ask_publishes_a_card() {
+    let gate = Arc::new(backend_fake::Gate::default());
+    let (h, _snap) = host_tree(asking(&gate)).await;
+    let mut sub = h.subscribe();
+    let snap = until_card(&h, &mut sub).await;
+    let card = assistant_of(&snap)
+        .and_then(|a| a.ask.as_ref())
+        .expect("a card");
+    assert!(card.offers_always);
+    let all = card.lines.join("\n");
+    assert!(all.contains("work"), "{all}");
+    assert!(all.contains("notas.txt"), "{all}");
+    gate.open();
+}
+
+/// An answer that lands as the card appears was aimed at what was there
+/// before: refused, and the card stays.
+#[tokio::test]
+async fn an_answer_as_the_card_appears_is_refused() {
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(60_000, std::sync::atomic::Ordering::Relaxed);
+    let gate = Arc::new(backend_fake::Gate::default());
+    let fake = asking(&gate);
+    let (h, _snap) = host_tree(Arc::clone(&fake)).await;
+    let mut sub = h.subscribe();
+    let snap = until_card(&h, &mut sub).await;
+    let slot_id = assistant_of(&snap).expect("open").slot_id;
+    let out = h
+        .dispatch(UiAction::AssistantAnswer {
+            slot_id,
+            answer: "once".into(),
+        })
+        .await
+        .expect("host alive");
+    assert!(matches!(out, ActionAck::Stale { .. }), "{out:?}");
+    settle().await;
+    assert!(
+        !fake
+            .ai
+            .calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|c| c.starts_with("ai_answer")),
+        "nothing answered"
+    );
+    gate.open();
+}
+
+#[tokio::test]
+async fn answering_reaches_the_backend_and_clears_the_card() {
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    let gate = Arc::new(backend_fake::Gate::default());
+    let fake = asking(&gate);
+    let (h, _snap) = host_tree(Arc::clone(&fake)).await;
+    let mut sub = h.subscribe();
+    let snap = until_card(&h, &mut sub).await;
+    let slot_id = assistant_of(&snap).expect("open").slot_id;
+    h.dispatch(UiAction::AssistantAnswer {
+        slot_id,
+        answer: "once".into(),
+    })
+    .await
+    .expect("host alive");
+    wait_snapshot(&h, &mut sub, "the card goes", |s| {
+        assistant_of(s).is_some_and(|a| a.ask.is_none() && a.pending)
+    })
+    .await;
+    settle().await;
+    assert!(
+        fake.ai
+            .calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|c| c == "ai_answer:900:1:Once"),
+        "{:?}",
+        fake.ai.calls.lock().expect("lock")
+    );
+    gate.open();
+}
+
+/// The reader thinking over the card is not the model stalling. The wait
+/// is longer than the shortened deadline on purpose.
+#[tokio::test]
+async fn drive_run_does_not_count_an_ask_against_its_deadline() {
+    norte_ui_host::set_assistant_run_max(std::time::Duration::from_millis(300));
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    let gate = Arc::new(backend_fake::Gate::default());
+    let (h, _snap) = host_tree(asking(&gate)).await;
+    let mut sub = h.subscribe();
+    let snap = until_card(&h, &mut sub).await;
+    let slot_id = assistant_of(&snap).expect("open").slot_id;
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    h.dispatch(UiAction::AssistantAnswer {
+        slot_id,
+        answer: "once".into(),
+    })
+    .await
+    .expect("host alive");
+    gate.open();
+    let snap = wait_snapshot(&h, &mut sub, "the turn lands", |s| {
+        assistant_of(s).is_some_and(|a| !a.pending)
+    })
+    .await;
+    let a = assistant_of(&snap).expect("open");
+    assert_eq!(
+        a.turns.last().map(|t| t.text.as_str()),
+        Some("read it"),
+        "{:?}",
+        a.turns
+    );
+}

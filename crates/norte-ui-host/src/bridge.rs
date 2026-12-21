@@ -662,7 +662,12 @@ use serde::{Deserialize, Serialize};
 ///   `.skills` (`AssistantSkillView`); the action
 ///   `assistant_unfold { slot_id, turn }`. `assistant_apply` on a `steps`
 ///   turn opens what its `find` found as a results tab.
-pub const BRIDGE_VERSION: u32 = 127;
+/// - **128**: reading asks first (ADR 0200): `AssistantSlotView.ask`
+///   (`AssistantAskView { lines, offers_always, cap }`) and the action
+///   `assistant_answer { slot_id, answer }`; a `steps` turn's `note` says
+///   what file content left; Settings → AI rows of kind `consent`
+///   (`label`, `hint`), which `settings_activate` takes back.
+pub const BRIDGE_VERSION: u32 = 128;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

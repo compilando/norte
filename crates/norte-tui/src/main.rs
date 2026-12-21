@@ -874,6 +874,11 @@ async fn make_backend(
         for notice in equipped.notices {
             tracing::warn!("{notice}");
         }
+        // The assistant's "always" grants persist here too (ADR 0200),
+        // unless a daemon already holds them.
+        if let Some(state) = norte_config::dirs::state_dir() {
+            norte_core::embedded::open_ai_consent(&engine, &state).await;
+        }
         return Ok(Backend::Embedded(Arc::new(engine)));
     }
     {

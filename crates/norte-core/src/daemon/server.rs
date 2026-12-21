@@ -224,6 +224,10 @@ struct Shared {
     /// `task.list`/`task.cancel` gate for agent connections decides by owner
     /// (#66).
     tasks: Mutex<HashMap<u64, RegisteredTask>>,
+    /// The connection that started each live `ai.run`, by task id: only it
+    /// may answer the run's questions (ADR 0200) — and the run's pump,
+    /// woken when an answer is taken so its clock starts again.
+    ai_run_owners: Mutex<HashMap<u64, (u64, Arc<tokio::sync::Notify>)>>,
     /// Notification outlets for each ALREADY initialized client, by
     /// connection id (the connection removes ITS OWN on death — without this
     /// the writer task would never finish: the broadcast would keep holding
@@ -982,6 +986,22 @@ impl Daemon {
         // get the lock starts WITH the screen and without a writer — clones
         // it and runs detached.
         let (session_lock, session, writable) = open_session(cfg.state_dir.clone()).await?;
+        // The standing "always" grants (ADR 0200) live beside the session,
+        // written by ONE process: whoever takes their lock first, this
+        // daemon or an embedded frontend. Locked out, or without a state
+        // dir (a test), every read asks.
+        if let Some(dir) = cfg.state_dir.clone() {
+            let path = dir.join(crate::ai_consent::CONSENT_FILE);
+            let store = crate::blocking::spawn_blocking(move || {
+                crate::ai_consent::ConsentStore::open_locked(path)
+            })
+            .await
+            .map_err(|e| DaemonError::Io(std::io::Error::other(e)))?;
+            match store {
+                Ok(store) => engine.set_ai_consent(store),
+                Err(e) => tracing::warn!(error = %e, "ai consent: cannot open the grants"),
+            }
+        }
         // Persisting is THREE things at once: there is somewhere to, the
         // right is held, and what is on disk is not from a newer binary.
         // What is computed here is the STARTUP, not the whole lifetime
@@ -1004,6 +1024,7 @@ impl Daemon {
         let shared = Arc::new(Shared {
             engine,
             tasks: Mutex::new(HashMap::new()),
+            ai_run_owners: Mutex::new(HashMap::new()),
             recent: Mutex::new(std::collections::VecDeque::new()),
             subscribers: Mutex::new(HashMap::new()),
             plugin_guests: Arc::new(tokio::sync::Semaphore::new(PLUGIN_GUESTS_MAX)),
@@ -6140,6 +6161,55 @@ async fn load_skills(shared: &Shared) -> Result<crate::ai_skills::Catalogue, Rpc
         .map_err(|_| RpcError::protocol(codes::INTERNAL_ERROR, "skills task panicked"))
 }
 
+/// Forgets a run's owner when its pump ends, however it ends.
+struct RunOwner(Arc<Shared>, u64);
+
+impl Drop for RunOwner {
+    fn drop(&mut self) {
+        if let Ok(mut owners) = self.0.ai_run_owners.lock() {
+            owners.remove(&self.1);
+        }
+    }
+}
+
+/// `ai.answer` (ADR 0200): the owner's answer to its run's question. Any
+/// other connection gets the answer an unknown run gets.
+fn handle_ai_answer(
+    params: Option<serde_json::Value>,
+    conn_id: u64,
+    actor: &Actor,
+    shared: &Shared,
+) -> Reply {
+    human_only(actor)?;
+    let p: methods::AiAnswerParams = parse_params(params)?;
+    let resumed = match shared
+        .ai_run_owners
+        .lock()
+        .expect("ai_run_owners lock is sound")
+        .get(&p.task_id.get())
+    {
+        Some((owner, resumed)) if *owner == conn_id => Arc::clone(resumed),
+        _ => return Err(RpcError::from(norte_proto::Error::NotFound)),
+    };
+    // A newer client's answer this daemon does not know is a no.
+    let answer = match p.answer {
+        methods::AiRunAnswer::Once | methods::AiRunAnswer::Always => p.answer,
+        _ => methods::AiRunAnswer::No,
+    };
+    match shared.engine.ai_answer(p.task_id, p.ask, answer) {
+        Ok(()) => {
+            // The clock starts again NOW, not at the run's next event:
+            // what follows the answer (a read over SFTP) is bounded too.
+            resumed.notify_one();
+            to_value(&methods::AiAnswerResult {})
+        }
+        Err(crate::ai_read::AnswerError::NoRun) => {
+            Err(RpcError::from(norte_proto::Error::NotFound))
+        }
+        Err(e) => Err(invalid_params(e.to_string())),
+    }
+}
+
 /// `ai.run` (1.1.0, ADR 0199): the assistant as a task, its `ai.events`
 /// to the owner only. Human-only BEFORE parsing, as `ai.chat`.
 async fn handle_ai_run(
@@ -6176,7 +6246,8 @@ async fn handle_ai_run(
         )));
     }
     let limits = crate::ai_run::AiRunLimits::default();
-    let (handle, mut rx) = shared
+    // The engine keeps the answer side; the daemon keeps who may use it.
+    let (handle, mut rx, _answers) = shared
         .engine
         .ai_run_as(p, skills, limits, actor.clone())
         .map_err(RpcError::from)?;
@@ -6185,17 +6256,31 @@ async fn handle_ai_run(
     let progress = handle.progress();
     let token = handle.cancel_token();
     let task_id = register_task_id(shared, handle, actor.clone())?;
+    let resumed = Arc::new(tokio::sync::Notify::new());
+    shared
+        .ai_run_owners
+        .lock()
+        .expect("ai_run_owners lock is sound")
+        .insert(task_id.get(), (conn_id, Arc::clone(&resumed)));
 
     let shared_pump = Arc::clone(shared);
     let feed = shared_pump.feed_guard(conn_id);
     let closed = shared_pump.conn_closed(conn_id);
+    let run_max = shared.engine.ai_run_max();
     crate::blocking::spawn(async move {
         let _feed = feed;
+        let _owner = RunOwner(Arc::clone(&shared_pump), task_id.get());
         // Bounded like `ai.chat`'s turn: a provider that stalls without
-        // closing must not hold a scheduler slot forever.
-        let deadline = tokio::time::sleep(AI_CHAT_TURN_MAX);
+        // closing must not hold a scheduler slot forever. The reader
+        // thinking over a card is not the provider stalling: while a
+        // question waits, the run's clock stops (Review Focus 1, ADR
+        // 0200) and the question's own ceiling runs instead, so a card
+        // nobody can answer does not hold the slot for good.
+        let ask_max = run_max.saturating_mul(3);
+        let deadline = tokio::time::sleep(run_max);
         tokio::pin!(deadline);
         let mut expired = false;
+        let mut paused: Option<std::time::Duration> = None;
         loop {
             let events = tokio::select! {
                 // The owner left while the model thinks: nobody would read
@@ -6209,9 +6294,24 @@ async fn handle_ai_run(
                     token.cancel();
                     continue;
                 }
+                () = resumed.notified(), if paused.is_some() => {
+                    let left = paused.take().unwrap_or_default();
+                    deadline.as_mut().reset(tokio::time::Instant::now() + left);
+                    continue;
+                }
                 e = rx.recv() => e,
             };
             let Some(events) = events else { break };
+            if paused.is_none()
+                && events
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, methods::AiRunEvent::Ask { .. }))
+            {
+                let now = tokio::time::Instant::now();
+                paused = Some(deadline.deadline().saturating_duration_since(now));
+                deadline.as_mut().reset(now + ask_max);
+            }
             let notif = Notification {
                 jsonrpc: norte_proto::wire::JsonRpcVersion,
                 method: methods::AI_EVENTS.into(),
@@ -6551,6 +6651,26 @@ async fn dispatch_fs_task(
             human_only(&actor)?;
             let catalogue = load_skills(shared).await?;
             to_value(&catalogue.to_wire())
+        }
+        // ADR 0200: the owner answers its run; the standing grants are the
+        // reader's to see and take back, never an agent's.
+        methods::AI_ANSWER => handle_ai_answer(req.params, conn_id, &actor, shared),
+        methods::AI_CONSENTS => {
+            human_only(&actor)?;
+            let catalogue = load_skills(shared).await?;
+            to_value(&methods::AiConsentsResult {
+                consents: shared.engine.ai_consents(&catalogue),
+            })
+        }
+        methods::AI_CONSENT_REVOKE => {
+            human_only(&actor)?;
+            let p: methods::AiConsentRevokeParams = parse_params(req.params)?;
+            let removed = shared
+                .engine
+                .ai_consent_revoke(&p)
+                .await
+                .map_err(RpcError::from)?;
+            to_value(&methods::AiConsentRevokeResult { removed })
         }
         // Settings → AI (1.1.0, ADR 0194). Human-only and BEFORE parsing:
         // an agent may not learn where keys live, replace one, or point a

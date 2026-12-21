@@ -191,6 +191,24 @@ fn steps_turn(
     }
 }
 
+/// The egress line and its role: a warning when content went to a remote
+/// model.
+fn egress_row(e: &norte_frontend::assistant::Egress) -> (String, Role) {
+    let line = norte_frontend::assistant::egress_line(
+        &e.provider,
+        e.files,
+        e.bytes,
+        e.how,
+        norte_i18n::active(),
+    );
+    let role = if e.how == norte_proto::methods::AiConsentHow::Local {
+        Role::Info
+    } else {
+        Role::Warning
+    };
+    (line, role)
+}
+
 /// Up to five skills `/` could be, under the input: `/count — Counts…`; a
 /// broken one muted, with why.
 fn skill_picker(app: &App, width: usize) -> Vec<Line<'static>> {
@@ -312,9 +330,20 @@ fn conversation(
                 }
             }
             Turn::Failed(s) => push("! ", s, Role::Warning),
-            Turn::Steps { rows, ms, find } => {
+            Turn::Steps {
+                rows,
+                ms,
+                find,
+                egress,
+                ..
+            } => {
                 let unfolded = a.unfolded(a.first() + i);
                 steps_turn(rows, *ms, find.as_ref(), unfolded, selected, &mut push);
+                // What file content left, always in view: never folded.
+                if let Some(e) = egress {
+                    let (line, role) = egress_row(e);
+                    push("  ↗ ", &line, role);
+                }
             }
         }
     }
@@ -331,6 +360,21 @@ fn after_the_turns(app: &App, width: usize, with_keyboard: bool, lines: &mut Vec
             for l in wrapped(&step_text(row), width) {
                 lines.push(Line::styled(format!("· {l}"), info));
             }
+        }
+        // The run's question, above the spinner: paths in it are the
+        // model's choice, masked by `wrapped`.
+        if let Some(asking) = a.asking() {
+            let warn = app.theme.role(Role::Warning);
+            for (k, text) in norte_frontend::assistant::ask_lines(asking, norte_i18n::active())
+                .iter()
+                .enumerate()
+            {
+                for (r, l) in wrapped(text, width).into_iter().enumerate() {
+                    let mark = if k == 0 && r == 0 { "? " } else { "  " };
+                    lines.push(Line::styled(format!("{mark}{l}"), warn));
+                }
+            }
+            return;
         }
         // Esc cancels only from inside the panel: the hint says so only there.
         let hint = if with_keyboard {

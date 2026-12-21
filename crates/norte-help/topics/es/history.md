@@ -227,9 +227,9 @@ pantalla completa como tmux; copia la línea entonces.
 
 Está apagado hasta que lo enciendes en `norte.toml` (`[ai] enabled = true` y
 un proveedor). Nunca cambia nada por sí mismo. Para responder lee nombres,
-tamaños, fechas y tus operaciones recientes — nunca el contenido de un
-fichero — y solo bajo las carpetas de tus dos paneles, menos las rutas que
-vetes en `[ai]`.
+tamaños, fechas y tus operaciones recientes, y solo bajo las carpetas de tus
+dos paneles, menos las rutas que vetes en `[ai]`. Lo que un fichero DICE solo
+lo lee si aceptas, como se explica abajo.
 
 ### Pasos y habilidades
 
@@ -245,8 +245,31 @@ terminó.
 Una **habilidad** es una receta escrita para una pregunta que se repite.
 Teclea `/` con la línea vacía para verlas, Tab para completar un nombre, y
 luego `/largest`, `/count pdf` o `/find facturas` e Intro. Sin `/`, el
-asistente puede seguir una habilidad por su cuenta, pero solo una que no
-envía contenido de ficheros.
+asistente puede seguir una habilidad por su cuenta.
+
+### Leer ficheros
+
+`/read` lee ficheros y responde sobre ellos («¿qué preaviso pide este
+contrato?»); `/summarise` los resume. Lee PDF, Word (DOCX), OpenDocument
+(ODT) y texto plano, Markdown y CSV; también imágenes, si el modelo las ve. Un
+PDF escaneado sin texto se dice que no lo tiene, nunca se adivina.
+
+Antes de que nada salga de tu máquina hacia un modelo remoto, el asistente
+PREGUNTA: una tarjeta dice a qué proveedor, desde qué carpeta, cuántos
+ficheros y cuánto ocupan, y los primeros nombres. Responde con **1** (una
+vez), **2** (siempre) o **3** (no) — Esc es no — o con los botones en la
+ventana. Intro no responde, y una tecla pulsada justo cuando aparece la
+tarjeta se descarta: nada tecleado de antemano dice que sí. No, no envía
+nada. «Siempre» vale para esa habilidad, ese proveedor y esa carpeta y lo
+que cuelga de ella; edita la habilidad, cambia de proveedor o lee una
+carpeta más amplia y vuelve a preguntar. Solo se ofrece cuando nombras la
+habilidad con `/`: una que el asistente eligió por su cuenta pregunta
+siempre. Un modelo en tu propia máquina nunca pregunta.
+Pasados 20 ficheros o 20 MB en una pregunta, vuelve a preguntar si sigue.
+
+Bajo la respuesta, una línea dice qué salió: «↗ contenido enviado a work: 3
+ficheros · 1.2 MB (dijiste que sí)». Ajustes → IA lista cada «siempre» que
+diste; Intro (o el botón) lo retira.
 
 Las tuyas son ficheros Markdown en `<config>/skills/*.md`; una con el nombre
 de una incorporada la sustituye. El fichero empieza con TOML entre líneas
@@ -258,8 +281,8 @@ name = "largest"          # lo que tecleas tras /: a-z, 0-9 y -
 title = "What takes the most space"
 description = "Finds the biggest folders and files here."
 family = "basic"
-tools = ["list", "sizes", "find", "stat"]   # también "log"
-content = "none"          # "send" solo corre cuando la nombras
+tools = ["list", "sizes", "find", "stat"]   # también "log", "read"
+content = "none"          # "send" para usar "read": siempre pregunta antes
 +++
 ```
 

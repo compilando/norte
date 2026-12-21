@@ -5,9 +5,12 @@
 
 pub mod ai;
 pub mod ai_chat;
+pub mod ai_consent;
+pub mod ai_read;
 pub mod ai_run;
 pub mod ai_settings;
 pub mod ai_skills;
+pub mod ai_text;
 pub mod anchor;
 pub mod approval;
 pub mod archive_config;

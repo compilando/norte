@@ -1327,6 +1327,31 @@ pub fn engine_in(state_dir: &Path) -> crate::Engine {
         .with_client_anchors()
 }
 
+/// Opens the standing "always" grants (ADR 0200) of `state_dir` for an
+/// embedded frontend's engine, as the daemon does for its own: this
+/// process writes them if it takes their lock first. `true` when it did.
+pub async fn open_ai_consent(engine: &crate::Engine, state_dir: &Path) -> bool {
+    let path = state_dir.join(crate::ai_consent::CONSENT_FILE);
+    let opened =
+        crate::blocking::spawn_blocking(move || crate::ai_consent::ConsentStore::open_locked(path))
+            .await;
+    match opened {
+        Ok(Ok(store)) => {
+            let persists = store.persists();
+            engine.set_ai_consent(store);
+            persists
+        }
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "ai consent: cannot open the grants");
+            false
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "ai consent: opening the grants crashed");
+            false
+        }
+    }
+}
+
 /// Do these two transitions say the SAME thing to whoever paints them?
 ///
 /// By CLASS and not by value, and the difference is an avenue for spam: the

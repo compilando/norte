@@ -74,7 +74,24 @@ impl OllamaProvider {
                 ChatRole::User => "user",
                 ChatRole::Assistant => "assistant",
             };
-            messages.push(json!({"role": role, "content": m.content}));
+            if m.attachments.is_empty() {
+                messages.push(json!({"role": role, "content": m.content}));
+                continue;
+            }
+            // `/api/chat` carries images only; a PDF would be dropped by
+            // the server without a word, so it is refused here.
+            if m.attachments
+                .iter()
+                .any(crate::provider::Attachment::is_document)
+            {
+                return Err(AiError::Protocol("documents unsupported".into()));
+            }
+            let images: Vec<String> = m
+                .attachments
+                .iter()
+                .map(crate::provider::Attachment::base64)
+                .collect();
+            messages.push(json!({"role": role, "content": m.content, "images": images}));
         }
         let mut body = json!({
             "model": self.model,
@@ -381,5 +398,43 @@ mod tests {
         let srv = serve_once(response(401, "Unauthorized", &[], "{}")).await;
         let p = OllamaProvider::new(Some(srv.base_url.clone()), "m".into());
         assert!(matches!(p.list_models().await.unwrap_err(), AiError::Auth));
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use bytes::Bytes;
+    use serde_json::json;
+
+    use super::OllamaProvider;
+    use crate::provider::{AiError, Attachment, ChatMessage, ChatRequest};
+
+    fn body(attachments: Vec<Attachment>) -> Result<serde_json::Value, AiError> {
+        let p = OllamaProvider::new(None, "llava".into());
+        let req = ChatRequest::new(vec![ChatMessage::user_with("léelo", attachments)]);
+        p.build_body(&req)
+    }
+
+    #[test]
+    fn ollama_sends_images() {
+        let b = body(vec![Attachment::new(
+            "image/png",
+            "f.png",
+            Bytes::from_static(b"png!"),
+        )])
+        .expect("builds");
+        assert_eq!(b["messages"][0]["images"], json!(["cG5nIQ=="]));
+        assert_eq!(b["messages"][0]["content"], json!("léelo"));
+    }
+
+    /// Ollama's chat carries images only: a PDF is refused, never dropped.
+    #[test]
+    fn ollama_refuses_a_pdf() {
+        let got = body(vec![Attachment::new(
+            "application/pdf",
+            "a.pdf",
+            Bytes::from_static(b"%PDF-1.7"),
+        )]);
+        assert!(matches!(got, Err(AiError::Protocol(_))), "{got:?}");
     }
 }

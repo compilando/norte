@@ -22,10 +22,14 @@ use norte_testkit::MemProvider;
 use norte_vfs::Provider;
 
 /// One canned reply per call; `None` = never answer (a model that thinks
-/// forever). Records each request's messages and system prompt.
+/// forever). Records each request's messages and system prompt, and the
+/// MIME type of every file attached to it.
 struct Scripted {
     replies: Mutex<Vec<Option<String>>>,
     seen: Arc<Mutex<Vec<(String, String)>>>,
+    files: Arc<Mutex<Vec<Vec<String>>>>,
+    local: bool,
+    caps: AiCaps,
 }
 
 #[async_trait]
@@ -35,12 +39,18 @@ impl AiProvider for Scripted {
         "scripted"
     }
     fn capabilities(&self) -> AiCaps {
-        AiCaps::STREAMING | AiCaps::JSON_OUTPUT
+        self.caps
     }
     fn is_local(&self) -> bool {
-        true
+        self.local
     }
     async fn chat(&self, req: ChatRequest) -> Result<ChatStream, AiError> {
+        self.files.lock().expect("files").push(
+            req.messages
+                .iter()
+                .flat_map(|m| m.attachments.iter().map(|a| a.mime.clone()))
+                .collect(),
+        );
         let all: Vec<String> = req.messages.iter().map(|m| m.content.clone()).collect();
         self.seen
             .lock()
@@ -68,26 +78,51 @@ fn vp(s: &str) -> VPath {
     VPath::parse(s).expect("wire")
 }
 
-struct Rig {
-    engine: Arc<Engine>,
-    mem: Arc<MemProvider>,
-    seen: Arc<Mutex<Vec<(String, String)>>>,
+pub(crate) struct Rig {
+    pub(crate) engine: Arc<Engine>,
+    pub(crate) mem: Arc<MemProvider>,
+    pub(crate) seen: Arc<Mutex<Vec<(String, String)>>>,
+    pub(crate) files: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 fn rig(script: &[Option<&str>], config: AiConfig) -> Rig {
+    rig_with(
+        script,
+        config,
+        true,
+        AiCaps::STREAMING | AiCaps::JSON_OUTPUT,
+    )
+}
+
+/// A provider that is local or not, with these caps.
+pub(crate) fn rig_with(
+    script: &[Option<&str>],
+    config: AiConfig,
+    local: bool,
+    caps: AiCaps,
+) -> Rig {
     let engine = Arc::new(Engine::new());
     let mem = Arc::new(MemProvider::new());
     engine.register_provider(Arc::clone(&mem) as Arc<dyn Provider>);
     let seen = Arc::new(Mutex::new(Vec::new()));
+    let files = Arc::new(Mutex::new(Vec::new()));
     engine.set_ai_provider(Arc::new(Scripted {
         replies: Mutex::new(script.iter().map(|s| s.map(str::to_owned)).collect()),
         seen: Arc::clone(&seen),
+        files: Arc::clone(&files),
+        local,
+        caps,
     }));
     engine.set_ai_config(config);
-    Rig { engine, mem, seen }
+    Rig {
+        engine,
+        mem,
+        seen,
+        files,
+    }
 }
 
-fn enabled() -> AiConfig {
+pub(crate) fn enabled() -> AiConfig {
     AiConfig {
         enabled: true,
         ..AiConfig::default()
@@ -100,7 +135,7 @@ async fn file(mem: &MemProvider, wire: &str) {
     sink.commit().await.expect("commit");
 }
 
-fn run(text: &str, skill: Option<&str>) -> AiRunParams {
+pub(crate) fn run(text: &str, skill: Option<&str>) -> AiRunParams {
     AiRunParams {
         messages: vec![AiChatMessage {
             role: AiChatRole::User,
@@ -119,7 +154,7 @@ async fn go(
     skills: Catalogue,
     limits: AiRunLimits,
 ) -> (Vec<AiRunEvent>, TaskState) {
-    let (handle, mut rx) = r
+    let (handle, mut rx, _answers) = r
         .engine
         .ai_run_as(p, skills, limits, Actor::User)
         .expect("starts");
@@ -130,7 +165,7 @@ async fn go(
     (events, handle.join().await)
 }
 
-fn builtins() -> Catalogue {
+pub(crate) fn builtins() -> Catalogue {
     Catalogue {
         skills: norte_core::ai_skills::builtins(),
         broken: Vec::new(),
@@ -144,7 +179,7 @@ fn find(name: &str) -> String {
 }
 
 const LIST_HERE: &str = r#"{"kind":"tool","text":"","note":"","tool":"list","path":".","n":0}"#;
-const ANSWER: &str = r#"{"kind":"answer","text":"done","note":""}"#;
+pub(crate) const ANSWER: &str = r#"{"kind":"answer","text":"done","note":""}"#;
 
 async fn tree(mem: &MemProvider) {
     for d in ["mem:///d", "mem:///d/a", "mem:///d/a/b", "mem:///o"] {
@@ -481,25 +516,6 @@ async fn the_model_may_choose_a_content_none_skill() {
     );
 }
 
-#[tokio::test]
-async fn the_model_may_not_choose_a_skill_that_sends_content() {
-    let choose = r#"{"kind":"tool","text":"","note":"","tool":"skill","path":"reader","n":0}"#;
-    let r = rig(&[Some(choose), Some(ANSWER)], enabled());
-    tree(&r.mem).await;
-    let mut skills = builtins();
-    let mut sends = skills.get("count").expect("count").clone();
-    sends.name = "reader".to_owned();
-    sends.content = norte_proto::methods::AiSkillContent::Send;
-    skills.skills.push(sends);
-    let (events, _) = go(&r, run("x", None), skills, AiRunLimits::default()).await;
-    assert!(!events.iter().any(|e| matches!(e, AiRunEvent::Skill { .. })));
-    assert!(
-        r.seen.lock().unwrap()[1]
-            .1
-            .contains("the reader must choose")
-    );
-}
-
 /// Rule 3: cancelling mid-`find` ends the run AND its walk.
 #[tokio::test]
 async fn cancelling_a_run_cancels_its_find() {
@@ -515,7 +531,7 @@ async fn cancelling_a_run_cancels_its_find() {
     r.mem
         .faults()
         .set_latency_per_op(Some(Duration::from_millis(20)));
-    let (handle, mut rx) = r
+    let (handle, mut rx, _answers) = r
         .engine
         .ai_run_as(
             run("x", None),
@@ -540,7 +556,7 @@ async fn cancelling_a_run_cancels_its_find() {
 async fn cancelling_while_the_model_thinks_ends_the_run() {
     let r = rig(&[None], enabled());
     tree(&r.mem).await;
-    let (handle, mut rx) = r
+    let (handle, mut rx, _answers) = r
         .engine
         .ai_run_as(
             run("x", None),

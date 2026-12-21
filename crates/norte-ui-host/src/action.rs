@@ -821,6 +821,15 @@ pub enum UiAction {
         /// The panel's slot.
         slot_id: u32,
     },
+    /// Answer the run's question (bridge 128, ADR 0200): `once`, `always`
+    /// or `no` (for a cap: `once` continues, `no` stops). With no question
+    /// waiting it is stale; any other word is `no`.
+    AssistantAnswer {
+        /// The panel's slot.
+        slot_id: u32,
+        /// `once`, `always` or `no`.
+        answer: String,
+    },
     /// Fold or unfold the steps of turn `turn` (bridge 127, ADR 0199). A
     /// turn that is no `steps` is stale.
     AssistantUnfold {

@@ -322,3 +322,125 @@ describe("the assistant's steps", () => {
     expect(dom.scroller.querySelector(".assistant-thinking")).not.toBeNull();
   });
 });
+
+// Reading asks first (ADR 0200, bridge 128).
+describe("the assistant's question", () => {
+  const consent = {
+    lines: [
+      "Send the content of these files to work? 1 files · 5 B",
+      "  /casa/notas.txt",
+    ],
+    offers_always: true,
+  };
+  const cap = {
+    lines: ["Files sent in this run: 20 — that is the cap. Go on?"],
+    offers_always: false,
+    cap: true,
+  };
+  // A skill the model chose: once or no, never always.
+  const chosen = { ...consent, offers_always: false };
+
+  it("paints the consent card with three buttons", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader], pending: true, ask: consent }),
+    );
+    const card = dom.scroller.querySelector(".assistant-ask") as HTMLElement;
+    expect(card).not.toBeNull();
+    expect(card.getAttribute("role")).toBe("alertdialog");
+    expect(card.textContent).toContain("/casa/notas.txt");
+    const buttons = [...card.querySelectorAll("button")];
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "1 assistant-ask-once",
+      "2 assistant-ask-always",
+      "3 assistant-ask-no",
+    ]);
+    buttons[1]?.click();
+    expect(sent).toEqual([{ action: "assistant_answer", slot_id: 7, answer: "always" }]);
+    // While asking, the run is not "thinking": the card replaces the cursor.
+    expect(dom.scroller.querySelector(".assistant-thinking")).toBeNull();
+  });
+
+  it("a cap card offers continue and stop only", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(screen, dom, view({ turns: [reader], pending: true, ask: cap }));
+    const buttons = [...dom.scroller.querySelectorAll(".assistant-ask button")];
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "1 assistant-ask-continue",
+      "3 assistant-ask-stop",
+    ]);
+    (buttons[1] as HTMLButtonElement).click();
+    expect(sent).toEqual([{ action: "assistant_answer", slot_id: 7, answer: "no" }]);
+  });
+
+  it("a consent whose skill the model chose offers once and no", () => {
+    const { dom, screen } = rig();
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader], pending: true, ask: chosen }),
+    );
+    const buttons = [...dom.scroller.querySelectorAll(".assistant-ask button")];
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "1 assistant-ask-once",
+      "3 assistant-ask-no",
+    ]);
+  });
+
+  // A yes is never a key typed ahead: Enter is no answer (and does not
+  // reach the listing), and a digit on a line being typed is typed.
+  it("digits and Escape answer; Enter does not", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader], pending: true, ask: consent }),
+    );
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    field.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(sent).toEqual([]);
+    key(field, "1");
+    key(field, "Escape");
+    key(field, "2");
+    expect(sent).toEqual([
+      { action: "assistant_answer", slot_id: 7, answer: "once" },
+      { action: "assistant_answer", slot_id: 7, answer: "no" },
+      { action: "assistant_answer", slot_id: 7, answer: "always" },
+    ]);
+  });
+
+  it("a digit on a line being typed is typed, not an answer", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader], pending: true, ask: consent }),
+    );
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    field.value = "page ";
+    const two = new KeyboardEvent("keydown", {
+      key: "2",
+      bubbles: true,
+      cancelable: true,
+    });
+    field.dispatchEvent(two);
+    expect(two.defaultPrevented).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  it("on a cap card 2 is not an answer", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(screen, dom, view({ turns: [reader], pending: true, ask: cap }));
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    key(field, "2");
+    expect(sent).toEqual([]);
+  });
+});

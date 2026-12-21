@@ -187,6 +187,22 @@ pub(crate) fn rows_view(section: &AiSection, lang: Lang) -> Vec<AiRowView> {
             AiRow::AddProvider => AiRowView::Add {
                 label: t("ai-row-add-provider"),
             },
+            AiRow::Consent(c) => {
+                let (root, _) = norte_frontend::path_display(&c.root);
+                let label = norte_i18n::ta_in(
+                    lang,
+                    "ai-row-consent",
+                    &[
+                        ("skill", &c.skill),
+                        ("provider", &c.provider),
+                        ("root", &root),
+                    ],
+                );
+                AiRowView::Consent {
+                    label: clamp_display(norte_encoding::mask_terminal_hazards(&label)),
+                    hint: t("ai-consent-revoke-hint"),
+                }
+            }
         })
         .collect()
 }

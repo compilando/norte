@@ -16,8 +16,9 @@ use norte_proto::methods::{
 };
 use serde::Deserialize;
 
-/// The tools a skill may list in this version.
-pub const TOOLS_KNOWN: &[&str] = &["list", "stat", "sizes", "log", "find"];
+/// The tools a skill may list in this version. `read` only in a skill
+/// with `content = "send"`, and the loop never offers it without one.
+pub const TOOLS_KNOWN: &[&str] = &["list", "stat", "sizes", "log", "find", "read"];
 
 /// The largest skill file read; a bigger one is broken.
 pub const SKILL_MAX_BYTES: u64 = 64 * 1024;
@@ -43,6 +44,9 @@ pub struct Skill {
     pub params: Vec<SkillParam>,
     /// The instructions, every `{param}` replaced by its default.
     pub body: String,
+    /// SHA-256 of the whole file, hex: what a consent is given to (ADR
+    /// 0200), so an edited skill asks again.
+    pub hash: String,
 }
 
 /// A skill's parameter.
@@ -145,6 +149,9 @@ pub fn parse(file: &str, bytes: &[u8], source: AiSkillSource) -> Result<Skill, S
         "send" => AiSkillContent::Send,
         other => return Err(format!("{file}: content must be none or send, not {other}")),
     };
+    if content == AiSkillContent::None && front.tools.iter().any(|t| t == "read") {
+        return Err(format!("{file}: the tool read needs content = \"send\""));
+    }
     let mut body = body.to_owned();
     for p in &front.params {
         let value = match &p.default {
@@ -164,7 +171,19 @@ pub fn parse(file: &str, bytes: &[u8], source: AiSkillSource) -> Result<Skill, S
         source,
         params: front.params,
         body,
+        hash: sha256_hex(bytes),
     })
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    use std::fmt::Write as _;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 /// The skills norte ships, by name.
@@ -178,6 +197,8 @@ pub fn builtins() -> Vec<Skill> {
         ("count.md", include_str!("../skills/count.md")),
         ("find.md", include_str!("../skills/find.md")),
         ("largest.md", include_str!("../skills/largest.md")),
+        ("read.md", include_str!("../skills/read.md")),
+        ("summarise.md", include_str!("../skills/summarise.md")),
     ]
     .into_iter()
     .map(|(file, text)| {
@@ -407,13 +428,43 @@ mod tests {
         assert!(parse("x.md", b"+++\nname = \"x\"\n", AiSkillSource::User).is_err());
     }
 
+    /// A consent is keyed on the file's hash: one byte edited is another
+    /// skill (ADR 0200).
+    #[test]
+    fn the_hash_follows_every_byte_of_the_file() {
+        let one = "+++\nname = \"x\"\ntitle = \"X\"\ndescription = \"d\"\ntools = [\"list\"]\n+++\nbody\n";
+        let a = parse("x.md", one.as_bytes(), AiSkillSource::User).expect("parses");
+        let b = parse("x.md", one.as_bytes(), AiSkillSource::User).expect("parses");
+        let c = parse(
+            "x.md",
+            one.replace("body", "body!").as_bytes(),
+            AiSkillSource::User,
+        )
+        .expect("parses");
+        assert_eq!(a.hash, b.hash);
+        assert_ne!(a.hash, c.hash);
+        assert_eq!(a.hash.len(), 64, "sha256 in hex");
+    }
+
     #[test]
     fn the_builtins_all_parse() {
         let b = builtins();
         let names: Vec<&str> = b.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["count", "find", "largest"]);
-        assert!(b.iter().all(|s| s.content == AiSkillContent::None));
+        assert_eq!(names, ["count", "find", "largest", "read", "summarise"]);
+        for s in &b {
+            let sends = s.tools.iter().any(|t| t == "read");
+            assert_eq!(s.content == AiSkillContent::Send, sends, "{}", s.name);
+        }
         assert!(b.iter().all(|s| s.source == AiSkillSource::Builtin));
+    }
+
+    /// A skill that says it sends nothing cannot reach `read`: the consent
+    /// card is what `content = "send"` buys.
+    #[test]
+    fn read_needs_a_send_skill() {
+        let text = "+++\nname = \"x\"\ntitle = \"X\"\ndescription = \"d\"\nfamily = \"basic\"\ntools = [\"read\"]\ncontent = \"none\"\n+++\nbody\n";
+        let e = parse("x.md", text.as_bytes(), AiSkillSource::User).expect_err("refused");
+        assert!(e.contains("read"), "{e}");
     }
 
     #[test]
@@ -446,7 +497,11 @@ mod tests {
         let bad: Vec<_> = wire.skills.iter().filter(|s| s.broken.is_some()).collect();
         assert_eq!(bad.len(), 1, "{wire:?}");
         assert_eq!(bad[0].name, "bad");
-        assert_eq!(wire.skills.len(), 4, "three built-ins and the broken one");
+        assert_eq!(
+            wire.skills.len(),
+            builtins().len() + 1,
+            "the built-ins and the broken one"
+        );
     }
 
     #[test]
@@ -489,7 +544,7 @@ mod tests {
     fn no_skills_folder_is_only_the_builtins() {
         let dir = tempfile::tempdir().expect("tempdir");
         let c = load(dir.path());
-        assert_eq!(c.skills.len(), 3);
+        assert_eq!(c.skills.len(), builtins().len());
         assert!(c.broken.is_empty());
     }
 }

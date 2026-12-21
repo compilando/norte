@@ -200,3 +200,4 @@ edits.
 | [0197](0197-more-ai-providers-vertex-by-gcloud-and-keyless-local-servers.md) | More AI providers: Vertex AI by gcloud, keyless local servers | accepted |
 | [0198](0198-the-assistant-proposes-system-commands-the-reader-runs-in-a-new-tab.md) | The assistant proposes system commands; the reader runs them in a new tab | accepted |
 | [0199](0199-the-assistant-runs-as-a-task-and-follows-skills.md) | The assistant runs as a task and follows skills | accepted |
+| [0200](0200-file-content-leaves-only-with-consent-per-skill-provider-and-folder.md) | File content leaves only with consent, per skill, provider and folder | accepted |

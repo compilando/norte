@@ -69,6 +69,13 @@ pub fn default_settings() -> norte_frontend::config::FrontendConfig {
         .expect("loading zero layers cannot fail")
 }
 
+/// Shortens the assistant run's deadline, for tests (ADR 0200: the clock
+/// that stops while a card waits).
+#[doc(hidden)]
+pub fn set_assistant_run_max(d: std::time::Duration) {
+    controller::set_assistant_run_max(d);
+}
+
 /// A host's column configuration with no configuration: the factory ones
 /// (name, size and date), the same for every scheme.
 ///

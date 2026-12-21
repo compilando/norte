@@ -1293,10 +1293,13 @@ fn golden_methods() {
     // reason appears, plus the shapes a later daemon may send. 249 → 250:
     // `fs.list { sized }`. 250 → 251: `AiChatTurn::Command`. 251 → 263:
     // `ai.run`, its events and `ai.skills`. 263 → 266: a later value of
-    // each of its three closed vocabularies.
+    // each of its three closed vocabularies. 266 → 286: reading files —
+    // every ask, egress and answer value, an ask without `first`,
+    // consents, both results, and a later value of each new vocabulary,
+    // alone and nested in an ask.
     assert_eq!(
         fixtures.len(),
-        266,
+        286,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -1502,6 +1505,171 @@ fn check_methods_ai_run(fixtures: &BTreeMap<String, Value>) {
         serde_json::from_value(fixtures["ai_skill_source_later"].clone()).expect("reads");
     assert_eq!(source, norte_proto::methods::AiSkillSource::Unknown);
     check_methods_ai_skills(fixtures);
+    check_methods_ai_documents(fixtures);
+}
+
+/// Reading files (1.1.0): the asks, the egress line, the answer and the
+/// consents — one fixture per value of every closed vocabulary.
+fn check_methods_ai_documents(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::{
+        AiAnswerParams, AiConsentHow, AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent,
+    };
+    check_one(
+        fixtures,
+        "ai_run_event_ask_consent",
+        &AiRunEvent::Ask {
+            id: 1,
+            ask: AiRunAsk::Consent {
+                skill: "read".to_owned(),
+                provider: "claude".to_owned(),
+                root: vpath("file:///casa/docs"),
+                offers_always: true,
+                files: 2,
+                bytes: 1_258_291,
+                first: vec![vpath("file:///casa/docs/a.pdf")],
+            },
+        },
+    );
+    for (name, cap) in [
+        ("ai_run_event_ask_cap_files", AiRunCap::Files),
+        ("ai_run_event_ask_cap_bytes", AiRunCap::Bytes),
+    ] {
+        check_one(
+            fixtures,
+            name,
+            &AiRunEvent::Ask {
+                id: 2,
+                ask: AiRunAsk::Cap { cap, done: 20 },
+            },
+        );
+    }
+    // `first` may be left out.
+    check_one(
+        fixtures,
+        "ai_run_event_ask_consent_no_first",
+        &AiRunEvent::Ask {
+            id: 3,
+            ask: AiRunAsk::Consent {
+                skill: "summarise".to_owned(),
+                provider: "claude".to_owned(),
+                root: vpath("file:///casa"),
+                offers_always: false,
+                files: 1,
+                bytes: 10,
+                first: Vec::new(),
+            },
+        },
+    );
+    for (name, how) in [
+        ("ai_run_event_egress_once", AiConsentHow::Once),
+        ("ai_run_event_egress_always", AiConsentHow::Always),
+        ("ai_run_event_egress_local", AiConsentHow::Local),
+    ] {
+        check_one(
+            fixtures,
+            name,
+            &AiRunEvent::Egress {
+                provider: "claude".to_owned(),
+                files: 2,
+                bytes: 1_258_291,
+                how,
+            },
+        );
+    }
+    for (name, answer) in [
+        ("ai_answer_params_once", AiRunAnswer::Once),
+        ("ai_answer_params_always", AiRunAnswer::Always),
+        ("ai_answer_params_no", AiRunAnswer::No),
+    ] {
+        check_one(
+            fixtures,
+            name,
+            &AiAnswerParams {
+                task_id: norte_proto::TaskId::new(41),
+                ask: 1,
+                answer,
+            },
+        );
+    }
+    check_methods_ai_consents(fixtures);
+    check_methods_ai_documents_later(fixtures);
+}
+
+/// The standing grants, and both results.
+fn check_methods_ai_consents(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::{AiConsentInfo, AiConsentRevokeParams, AiConsentsResult};
+    check_one(
+        fixtures,
+        "ai_consents_result",
+        &AiConsentsResult {
+            consents: vec![AiConsentInfo {
+                skill: "read".to_owned(),
+                provider: "claude".to_owned(),
+                root: vpath("file:///casa/docs"),
+                granted_ms: 1_766_000_000_000,
+            }],
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_consent_revoke_params",
+        &AiConsentRevokeParams {
+            skill: "read".to_owned(),
+            provider: "claude".to_owned(),
+            root: vpath("file:///casa/docs"),
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_answer_result",
+        &norte_proto::methods::AiAnswerResult {},
+    );
+    check_one(
+        fixtures,
+        "ai_consent_revoke_result",
+        &norte_proto::methods::AiConsentRevokeResult { removed: true },
+    );
+}
+
+/// A later value of each closed vocabulary of reading files reads as
+/// `Unknown`.
+fn check_methods_ai_documents_later(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::{AiConsentHow, AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent};
+    // What a 1.1 client actually receives: the later value nested in an
+    // `ask` event it knows.
+    let nested: AiRunEvent =
+        serde_json::from_value(fixtures["ai_run_event_ask_later"].clone()).expect("reads");
+    assert_eq!(
+        nested,
+        AiRunEvent::Ask {
+            id: 4,
+            ask: AiRunAsk::Unknown
+        }
+    );
+    let nested: AiRunEvent =
+        serde_json::from_value(fixtures["ai_run_event_ask_cap_later"].clone()).expect("reads");
+    assert_eq!(
+        nested,
+        AiRunEvent::Ask {
+            id: 5,
+            ask: AiRunAsk::Cap {
+                cap: AiRunCap::Unknown,
+                done: 3
+            }
+        }
+    );
+    let ask: AiRunAsk =
+        serde_json::from_value(fixtures["ai_run_ask_later"].clone()).expect("reads");
+    assert_eq!(ask, AiRunAsk::Unknown);
+    let cap: AiRunCap =
+        serde_json::from_value(fixtures["ai_run_cap_later"].clone()).expect("reads");
+    assert_eq!(cap, AiRunCap::Unknown);
+    let answer: AiRunAnswer =
+        serde_json::from_value(fixtures["ai_run_answer_later"].clone()).expect("reads");
+    assert_eq!(answer, AiRunAnswer::Unknown);
+    let how: AiConsentHow =
+        serde_json::from_value(fixtures["ai_consent_how_later"].clone()).expect("reads");
+    assert_eq!(how, AiConsentHow::Unknown);
 }
 
 /// `ai.skills`: every content and every source, and a broken entry.

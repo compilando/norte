@@ -1193,6 +1193,11 @@
             {
               "label": "Añadir un proveedor…",
               "row": "add"
+            },
+            {
+              "hint": "Intro lo retira",
+              "label": "Envía siempre: read → anthropic · /home/oscar/docs",
+              "row": "consent"
             }
           ],
           "section": "ai",
