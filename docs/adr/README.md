@@ -202,3 +202,4 @@ edits.
 | [0199](0199-the-assistant-runs-as-a-task-and-follows-skills.md) | The assistant runs as a task and follows skills | accepted |
 | [0200](0200-file-content-leaves-only-with-consent-per-skill-provider-and-folder.md) | File content leaves only with consent, per skill, provider and folder | accepted |
 | [0201](0201-the-assistant-runs-commands-with-permission.md) | The assistant runs commands, with the reader's permission | accepted |
+| [0202](0202-the-assistant-classifies-extracts-and-exports.md) | The assistant classifies, extracts and exports, as a table | accepted |

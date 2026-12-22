@@ -308,3 +308,22 @@ content = "none"          # "send" to use "read": it always asks first
 
 followed by the instructions, in plain words. A file norte cannot use still
 appears in the list, marked broken, with the reason.
+
+### Tables
+
+`/classify` sorts files into kinds you name ("invoices, receipts, other");
+`/extract-fields` takes the values you name from each one (a date, a total,
+who sent it). Each file goes to the model ON ITS OWN, after the same card as
+reading, so one file can never steer what is said about another. The answer
+is a table: its line says how many rows and how many failed, and for
+`/classify` how many of each kind — counted by norte from the rows, never by
+the model. Space on that line (a click in the window) unfolds it. A file
+that could not be read, had no text or got no usable answer is a row that
+says why.
+
+`/export` writes the last table to a NEW file in the folder you are in:
+CSV, Excel (`xlsx`) or Markdown. It never writes over a file: if
+`invoices.csv` exists, it writes `invoices (2).csv`. The file is in the
+journal, like any file norte creates. A cell that would run as a formula in a
+spreadsheet (`=`, `+`, `-`, `@` first) is written with a `'` in front in
+CSV.
