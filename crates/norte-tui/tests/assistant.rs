@@ -887,6 +887,117 @@ fn rig_local(script: &[&str]) -> (App, Backend, tempfile::TempDir) {
     (app, Backend::Embedded(Arc::new(engine)), dir)
 }
 
+/// A `run` call with a script, writing to `$OUT` (spec 2026-12-22).
+fn script_call(body: &str) -> String {
+    serde_json::json!({
+        "kind": "tool", "text": "", "note": "", "tool": "run", "path": "", "n": 0,
+        "line": "", "script": body, "lang": "sh", "writes": "out",
+        "why": "because", "interactive": false, "timeout_s": 0,
+    })
+    .to_string()
+}
+
+/// [`rig_local`] over an engine with a journal: what an import's Undo needs.
+async fn rig_journal(script: &[&str]) -> (App, Backend, tempfile::TempDir) {
+    let (app, _, dir) = rig_local(script);
+    let journal = Arc::new(norte_core::journal::SqliteJournal::new(
+        norte_core::journal::Journal::open_in_memory()
+            .await
+            .expect("journal"),
+    ));
+    let engine = norte_core::Engine::with_journal(journal);
+    engine.register_provider(Arc::new(norte_vfs_local::LocalProvider::rooted("/")));
+    engine.set_ai_provider(Arc::new(Scripted(
+        Mutex::new(script.iter().map(|s| (*s).to_owned()).collect()),
+        true,
+    )));
+    engine.set_ai_config(norte_core::ai::AiConfig {
+        enabled: true,
+        ..norte_core::ai::AiConfig::default()
+    });
+    (app, Backend::Embedded(Arc::new(engine)), dir)
+}
+
+/// Spec 2026-12-22 §2–3: the card shows the script and says where it
+/// writes; code longer than the card scrolls with ↑/↓ and none of it is
+/// out of reach.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_card_paints_the_script_and_where_it_writes() {
+    use crossterm::event::KeyCode;
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let body = (1..=20)
+        .map(|i| format!("echo l{i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (mut app, backend, _dir) = rig_local(&[&script_call(&body), ANSWER]);
+    let mut work = InFlight::default();
+    until_command_card(&mut app, &backend, &mut work, "make it").await;
+    let screen = painted(&app, 120, 60);
+    assert!(screen.contains("sh script"), "{screen}");
+    assert!(screen.contains("echo l1"), "{screen}");
+    assert!(
+        screen.contains("Results go to new files") || screen.contains("Not isolated"),
+        "{screen}"
+    );
+    assert!(!screen.contains("echo l20"), "a window, not all: {screen}");
+    assert!(screen.contains("more"), "says there is more: {screen}");
+    for _ in 0..20 {
+        press(&mut app, &backend, &mut work, KeyCode::Down).await;
+    }
+    let screen = painted(&app, 120, 60);
+    assert!(screen.contains("echo l20"), "scrolled to the end: {screen}");
+    assert!(app.assistant.asking().is_some(), "↓ answers nothing");
+}
+
+/// Spec 2026-12-22 §3: Enter on an import turn asks, counting the range,
+/// before `journal.undo_after { seq, upto_seq }` — the timeline's own
+/// confirmation, so its Yes runs the existing undo.
+#[cfg(unix)]
+#[tokio::test]
+async fn apply_on_an_import_asks_then_undoes_the_range() {
+    use crossterm::event::KeyCode;
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    norte_frontend::assistant::ANSWER_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    let body = "echo a > \"$OUT/a.txt\"\necho b > \"$OUT/b.txt\"\n";
+    let (mut app, backend, dir) = rig_journal(&[&script_call(body), ANSWER]).await;
+    let mut work = InFlight::default();
+    until_command_card(&mut app, &backend, &mut work, "make it").await;
+    press(&mut app, &backend, &mut work, KeyCode::Char('1')).await;
+    to_the_end(&mut app, &mut work).await;
+    assert!(dir.path().join("a.txt").exists(), "imported");
+    let at = app
+        .assistant
+        .turns()
+        .iter()
+        .position(|t| matches!(t, Turn::Imported { .. }))
+        .expect("an import turn");
+    let Turn::Imported {
+        undo: Some(range), ..
+    } = app.assistant.turns()[at].clone()
+    else {
+        panic!("an undo range");
+    };
+    while app.assistant.cursor() > at {
+        press(&mut app, &backend, &mut work, KeyCode::Up).await;
+    }
+    assert!(painted(&app, 120, 40).contains("2 new files"));
+    press(&mut app, &backend, &mut work, KeyCode::Enter).await;
+    match &app.modal {
+        Some(Modal::ConfirmUndoAfter {
+            seq,
+            techo,
+            to_undo,
+            ..
+        }) => {
+            assert_eq!(*seq, range.seq);
+            assert_eq!(*techo, Some(range.upto_seq));
+            assert_eq!(*to_undo, 2);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// Sends `text` and pumps until a command card shows.
 async fn until_command_card(app: &mut App, backend: &Backend, work: &mut InFlight, text: &str) {
     app.open_assistant();

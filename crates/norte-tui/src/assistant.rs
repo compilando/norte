@@ -324,6 +324,12 @@ fn answer_card(app: &mut App, work: &InFlight, code: KeyCode) -> bool {
         app.assistant.asking(),
         Some(norte_frontend::assistant::Asking::Command { .. })
     );
+    // ↑/↓ on a command card scroll its code: all of it must be readable
+    // before a yes, and the turns behind it are not what is being asked.
+    if command && matches!(code, KeyCode::Up | KeyCode::Down) {
+        app.assistant.scroll_card(code == KeyCode::Down);
+        return true;
+    }
     if command && (app.assistant.noting() || code == KeyCode::Esc) {
         let note = match code {
             KeyCode::Enter => app.assistant.input().to_owned(),
@@ -389,6 +395,44 @@ pub async fn copy(app: &mut App) {
     });
 }
 
+/// An import's Undo (spec 2026-12-22 §3): the journal from the import's
+/// last entry down, counted, and the timeline's own confirmation — whose
+/// Yes is `journal.undo_after { seq, upto_seq }`.
+async fn undo_import(app: &mut App, backend: &Backend, range: norte_proto::methods::AiUndoRange) {
+    use norte_frontend::orders::{UndoRefusal, import_undo_cut};
+    let page = match backend
+        .journal_list(
+            Some(range.upto_seq.saturating_add(1)),
+            norte_proto::methods::JOURNAL_LIST_MAX_PAGE,
+            None,
+        )
+        .await
+    {
+        Ok(p) => p,
+        Err(e) => {
+            app.message = Some(crate::app::error_message(&e));
+            return;
+        }
+    };
+    match import_undo_cut(&page.rows, page.next_before_seq, range) {
+        Ok(cut) => {
+            app.modal = Some(crate::app::Modal::ConfirmUndoAfter {
+                seq: cut.seq,
+                to_undo: cut.summary.to_undo,
+                irreversible: cut.summary.irreversible,
+                foreign: cut.summary.foreign,
+                techo: cut.techo,
+            });
+        }
+        Err(UndoRefusal::Nothing) => {
+            app.message = Some(norte_i18n::t("assistant-imported-undo-nothing"));
+        }
+        Err(UndoRefusal::TooFar) => {
+            app.message = Some(norte_i18n::t("assistant-imported-undo-too-far"));
+        }
+    }
+}
+
 /// Acts on the turn under the cursor. An order runs through the box's
 /// executor, against the CURRENT pane: the same preview and confirmations
 /// as typing it with `:`. A command opens in a new terminal tab from
@@ -416,6 +460,10 @@ pub async fn apply(
             app.return_keys_to_panes();
             let _slot =
                 crate::jobs::launch_results(app, backend, &mut work.search, search, None).await;
+            return;
+        }
+        Some(Actionable::Undo(range)) => {
+            undo_import(app, backend, range).await;
             return;
         }
         None => return,

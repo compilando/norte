@@ -215,6 +215,9 @@ pub enum Actionable<'a> {
     Command(&'a str),
     /// What a `find` found: opened as a results tab.
     Found(&'a AiFindQuery),
+    /// What a command brought in: undone as one range, after a
+    /// confirmation ([`crate::orders::import_undo_cut`]).
+    Undo(AiUndoRange),
 }
 
 /// The most turns the conversation keeps; older ones fall off. Only the
@@ -254,6 +257,9 @@ pub struct Assistant {
     live_table: Option<Box<AiTable>>,
     /// What the run in flight's commands brought in, as turns to land.
     live_imports: Vec<Turn>,
+    /// The first code row a terminal shows of the card's code, which may
+    /// be longer than the panel.
+    card_scroll: usize,
     /// "3" on a command card: the input is the note to the model, and this
     /// is the draft it replaced, given back after.
     noting: Option<String>,
@@ -576,6 +582,7 @@ impl Assistant {
                     // cancelled, which the reader can always do.
                     if let Some(asking) = asking_of(ask) {
                         self.asking = Some(Box::new((*id, asking, std::time::Instant::now())));
+                        self.card_scroll = 0;
                     }
                 }
                 AiRunEvent::Egress {
@@ -662,6 +669,22 @@ impl Assistant {
         if let Some(draft) = self.noting.take() {
             self.input = draft;
         }
+    }
+
+    /// Moves the card's code one row down (or up), for a terminal whose
+    /// panel shows only part of it; the painter clamps it.
+    pub fn scroll_card(&mut self, down: bool) {
+        self.card_scroll = if down {
+            self.card_scroll.saturating_add(1)
+        } else {
+            self.card_scroll.saturating_sub(1)
+        };
+    }
+
+    /// The first code row to show ([`Self::scroll_card`]).
+    #[must_use]
+    pub fn card_scroll(&self) -> usize {
+        self.card_scroll
     }
 
     /// "3" was pressed on a command card: the input is the note.
@@ -845,6 +868,7 @@ impl Assistant {
                 find: Some((q, _, _)),
                 ..
             }) => Some(Actionable::Found(q)),
+            Some(Turn::Imported { undo: Some(r), .. }) => Some(Actionable::Undo(*r)),
             _ => None,
         }
     }
@@ -1109,9 +1133,30 @@ fn asking_of(ask: &AiRunAsk) -> Option<Asking> {
     })
 }
 
-/// A command card: where, how isolated, for which provider; every line of
-/// the command; why; and the answers.
-fn command_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
+/// A command card in its parts (ADR 0201, spec 2026-12-22 §2–3), so a
+/// frontend can paint each as it needs — the terminal scrolls `code`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandCard {
+    /// Where, how isolated, for which provider.
+    pub head: String,
+    /// Where it writes ([`card_writes_line`]).
+    pub writes: String,
+    /// It writes only new files that can be undone: the one reassuring
+    /// case, painted apart from the warnings.
+    pub writes_safe: bool,
+    /// What would run, a row per line: the line verbatim (not masked: each
+    /// frontend masks as it paints), or a script's header and masked
+    /// code; then the file a line runs, masked, with its header.
+    pub code: Vec<String>,
+    /// Why, in the model's words.
+    pub why: String,
+    /// The answers on offer, as the terminal's key legend.
+    pub answers: String,
+}
+
+/// A command question as a [`CommandCard`]; `None` for any other.
+#[must_use]
+pub fn command_card(asking: &Asking, lang: norte_i18n::Lang) -> Option<CommandCard> {
     let Asking::Command {
         line,
         cwd,
@@ -1125,7 +1170,7 @@ fn command_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
         file_text,
     } = asking
     else {
-        return Vec::new();
+        return None;
     };
     let t = |id: &str| norte_i18n::t_in(lang, id);
     let isolation = t(if *sandboxed {
@@ -1133,54 +1178,65 @@ fn command_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
     } else {
         "assistant-ask-command-not-isolated"
     });
-    let mut lines = vec![
-        norte_i18n::ta_in(
-            lang,
-            "assistant-ask-command",
-            &[
-                ("cwd", &crate::path_display(cwd).0),
-                ("isolation", &isolation),
-                ("provider", provider),
-            ],
-        ),
-        card_writes_line(*writes, *sandboxed, lang),
-    ];
+    let head = norte_i18n::ta_in(
+        lang,
+        "assistant-ask-command",
+        &[
+            ("cwd", &crate::path_display(cwd).0),
+            ("isolation", &isolation),
+            ("provider", provider),
+        ],
+    );
+    let mut code = Vec::new();
     match script {
         // Every line of the code that would run, masked.
         Some(s) => {
-            lines.push(norte_i18n::ta_in(
+            code.push(norte_i18n::ta_in(
                 lang,
                 "assistant-card-script",
                 &[("lang", script_lang_name(s.lang))],
             ));
-            lines.extend(masked_lines(&s.body));
+            code.extend(masked_lines(&s.body));
         }
         // Every byte of it, a row per line of it.
-        None => lines.extend(line.split('\n').map(|l| format!("  {l}"))),
+        None => code.extend(line.split('\n').map(|l| format!("  {l}"))),
     }
     if let Some((text, cut)) = file_text {
-        lines.push(t("assistant-card-runs-file"));
-        lines.extend(masked_lines(text));
+        code.push(t("assistant-card-runs-file"));
+        code.extend(masked_lines(text));
         if *cut {
-            lines.push(format!("  {}", t("assistant-card-cut")));
+            code.push(format!("  {}", t("assistant-card-cut")));
         }
     }
-    lines.push(norte_i18n::ta_in(
-        lang,
-        "assistant-ask-command-why",
-        &[("why", why)],
-    ));
     let always = norte_i18n::ta_in(
         lang,
         "assistant-ask-command-always",
         &[("programs", &programs.join(" "))],
     );
     let no = t("assistant-ask-no-note");
-    lines.push(if *offers_always {
-        format!("1 {} · 2 {always} · 3 {no}", t("assistant-ask-once"))
-    } else {
-        format!("1 {} · 3 {no}", t("assistant-ask-once"))
-    });
+    Some(CommandCard {
+        head,
+        writes: card_writes_line(*writes, *sandboxed, lang),
+        writes_safe: *writes == AiWrites::Out && *sandboxed,
+        code,
+        why: norte_i18n::ta_in(lang, "assistant-ask-command-why", &[("why", why)]),
+        answers: if *offers_always {
+            format!("1 {} · 2 {always} · 3 {no}", t("assistant-ask-once"))
+        } else {
+            format!("1 {} · 3 {no}", t("assistant-ask-once"))
+        },
+    })
+}
+
+/// A command card as rows: head, where it writes, the code, why, answers.
+fn command_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
+    let Some(c) = command_card(asking, lang) else {
+        return Vec::new();
+    };
+    let mut lines = vec![c.head, c.writes];
+    lines.extend(c.code);
+    lines.push(c.why);
+    lines.push(c.answers);
     lines
 }
 
@@ -2322,6 +2378,14 @@ mod tests {
         assert!(
             matches!(a.turns()[i + 1], Turn::Answer(_)),
             "before the answer"
+        );
+        assert_eq!(
+            a.actionable_at(i),
+            Some(Actionable::Undo(AiUndoRange {
+                seq: 10,
+                upto_seq: 12
+            })),
+            "Apply on it is its Undo"
         );
         let summary = imported_summary(&a.turns()[i], EN);
         assert!(summary.contains("3 new files"), "{summary}");

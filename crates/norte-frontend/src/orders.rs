@@ -228,6 +228,42 @@ pub enum UndoRefusal {
     TooFar,
 }
 
+/// The Undo of an assistant import (spec 2026-12-22 §3) over a newest-first
+/// journal page of every actor read from `range.upto_seq` down: cut at the
+/// command's own entry (`range.seq`, which stays), ceiling at the import's
+/// last. The count is of what lies in between — something else the reader
+/// did meanwhile included, an agent's counted apart.
+///
+/// # Errors
+/// [`UndoRefusal::TooFar`] when the page does not reach the command's
+/// entry; [`UndoRefusal::Nothing`] when nothing in the range would undo.
+pub fn import_undo_cut(
+    newest_first: &[norte_proto::methods::JournalRow],
+    next_before_seq: Option<i64>,
+    range: norte_proto::methods::AiUndoRange,
+) -> Result<UndoCut, UndoRefusal> {
+    let rows: Vec<_> = newest_first
+        .iter()
+        .filter(|r| r.seq <= range.upto_seq)
+        .cloned()
+        .collect();
+    let tl = crate::timeline::Timeline::new(&rows, next_before_seq);
+    let i = tl
+        .rows()
+        .iter()
+        .position(|r| r.seq <= range.seq)
+        .ok_or(UndoRefusal::TooFar)?;
+    let summary = tl.summary_of_newest(i);
+    if summary.no_does_nothing() {
+        return Err(UndoRefusal::Nothing);
+    }
+    Ok(UndoCut {
+        seq: range.seq,
+        techo: Some(range.upto_seq),
+        summary,
+    })
+}
+
 /// `undo N` over the reader's newest-first journal page (actor `user`):
 /// cut at the (N+1)-th OPERATION — a batch is one, as in the timeline.
 ///
@@ -858,6 +894,49 @@ mod tests {
             reversible: true,
             batch_id: batch,
         }
+    }
+
+    /// Spec 2026-12-22 §3: an import's Undo cuts at the command's own entry
+    /// and stops at the import's last; what else lies in between is counted
+    /// (an agent's apart), and what came after is not.
+    #[test]
+    fn an_import_undo_counts_only_its_range() {
+        let mut agent = jrow(12, None);
+        agent.actor_kind = "agent".to_owned();
+        let mut command = jrow(10, None);
+        command.reversible = false;
+        let rows = [
+            jrow(14, None),
+            jrow(13, None),
+            agent,
+            jrow(11, None),
+            command,
+            jrow(9, None),
+        ];
+        let range = norte_proto::methods::AiUndoRange {
+            seq: 10,
+            upto_seq: 13,
+        };
+        let cut = import_undo_cut(&rows, None, range).expect("cut");
+        assert_eq!(cut.seq, 10);
+        assert_eq!(cut.techo, Some(13));
+        assert_eq!(cut.summary.to_undo, 2, "13 and 11, not 14");
+        assert_eq!(cut.summary.foreign, 1);
+        // The command's entry is not in the page: past it, nothing is
+        // promised.
+        assert_eq!(
+            import_undo_cut(&rows[..3], Some(12), range).map(|c| c.seq),
+            Err(UndoRefusal::TooFar)
+        );
+        // Already undone: nothing to ask about.
+        let mut done = rows.clone();
+        for r in &mut done {
+            r.undone = true;
+        }
+        assert_eq!(
+            import_undo_cut(&done, None, range).map(|c| c.seq),
+            Err(UndoRefusal::Nothing)
+        );
     }
 
     #[test]
