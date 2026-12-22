@@ -75,6 +75,8 @@ impl crate::Engine {
                 roots: rc.roots,
                 denied: &denied,
                 sealed: bwrap.is_some(),
+                // Task 7 sets it once `$OUT` exists.
+                out_mode: false,
             },
         );
         if args.interactive || judged.iter().any(|j| j.interactive) {

@@ -46,6 +46,9 @@ pub(crate) struct Where<'a> {
     /// under a pane is one recursive listing away, and nothing there runs
     /// without asking.
     pub sealed: bool,
+    /// The command writes to a scratch `$OUT` (spec 2026-12-22 §3): only
+    /// then is a redirection into it not a write.
+    pub out_mode: bool,
 }
 
 /// Every command of `line`; a line the lexer cannot follow is one
@@ -106,6 +109,8 @@ fn class(prog: &Program<'_>, part: &Part, at: &Where<'_>) -> Class {
         || first.contains(['/', '$', '*', '?', '[', '~'])
         || lists::KEYWORDS.contains(&first)
         || part.redirect == Some(Redirect::File)
+        // Without the scratch `$OUT` is unset: `> $OUT/a` writes `/a`.
+        || (part.redirect == Some(Redirect::Scratch) && !at.out_mode)
         || lists::DANGEROUS.contains(&first)
         || lists::DANGEROUS_PREFIXES
             .iter()
@@ -126,13 +131,61 @@ fn class(prog: &Program<'_>, part: &Part, at: &Where<'_>) -> Class {
     // runs without asking.
     if metadata
         && !cfg!(windows)
-        && part.redirect != Some(Redirect::In)
+        && part.redirect.is_none_or(|r| r == Redirect::DevNull)
         && (at.sealed || !veto_in_the_panes(at))
         && metadata_args_ok(program, args, at)
     {
         return Class::Metadata;
     }
     Class::Other
+}
+
+/// The folder's file a shell or interpreter of `parts` runs (`sh x.sh`,
+/// `python3 -u y.py`, `. ./z`), so the card shows its text (spec
+/// 2026-12-22 §2). `-c`/`-e`/`-m` run no file; a path outside `cwd`, or one
+/// the shell expands, is not shown.
+// Wired by Task 7 of the scripts plan; drop this then.
+#[allow(dead_code)]
+pub(crate) fn file_it_runs(parts: &[Part], at: &Where<'_>) -> Option<VPath> {
+    // Options that run code given inline, or a module: no file follows.
+    const INLINE: &[&str] = &[
+        "-c",
+        "-e",
+        "-E",
+        "-m",
+        "-p",
+        "--eval",
+        "--command",
+        "-Command",
+    ];
+    // Options that take the next word as their value (python's).
+    const VALUED: &[&str] = &["-W", "-X", "-Q"];
+    parts.iter().find_map(|part| {
+        let prog = program(&part.words);
+        let first = prog.name.split(' ').next().unwrap_or_default();
+        if !(lists::SHELLS.contains(&first) || first == "." || first == "source") {
+            return None;
+        }
+        let mut args = prog.args.iter();
+        while let Some(a) = args.next() {
+            if INLINE.contains(&a.as_str()) {
+                return None;
+            }
+            if VALUED.contains(&a.as_str()) {
+                args.next();
+                continue;
+            }
+            if a.starts_with('-') {
+                continue;
+            }
+            if a.contains(['$', '~', '*', '?', '[', '{']) {
+                return None;
+            }
+            let path = crate::ai_chat::resolve_bytes(at.cwd, a.as_bytes())?;
+            return crate::ai_run::within(&[at.cwd], at.denied, &path).then_some(path);
+        }
+        None
+    })
 }
 
 /// A vetoed folder lies inside a pane.
@@ -433,12 +486,72 @@ mod tests {
                 roots: &roots,
                 denied: &f.denied,
                 sealed: true,
+                out_mode: false,
             },
         )
     }
 
     fn classes(l: &str) -> Vec<Class> {
         line(&fx(), l).into_iter().map(|j| j.class).collect()
+    }
+
+    fn in_mode(l: &str, out_mode: bool) -> Vec<Class> {
+        let f = fx();
+        let roots = [&f.root];
+        judge_line(
+            l,
+            &Where {
+                cwd: &f.cwd,
+                home: Some(&f.home),
+                roots: &roots,
+                denied: &f.denied,
+                sealed: true,
+                out_mode,
+            },
+        )
+        .into_iter()
+        .map(|j| j.class)
+        .collect()
+    }
+
+    #[test]
+    fn scratch_redirect_is_not_dangerous_only_in_out_mode() {
+        assert_eq!(in_mode(r#"sort f > "$OUT/s""#, true), [Class::Content]);
+        assert_eq!(in_mode(r#"sort f > "$OUT/s""#, false), [Class::Dangerous]);
+        assert_eq!(
+            in_mode("img2pdf a.png -o x > $OUT/log", true),
+            [Class::Other]
+        );
+        // A metadata program that writes a file is not metadata: it asks.
+        assert_eq!(in_mode("ls > $OUT/list", true), [Class::Other]);
+        // The program itself named by `$OUT` stays dangerous.
+        assert_eq!(in_mode("$OUT/x", true), [Class::Dangerous]);
+    }
+
+    #[test]
+    fn a_line_names_the_file_it_runs() {
+        let f = fx();
+        let roots = [&f.root];
+        let at = Where {
+            cwd: &f.cwd,
+            home: Some(&f.home),
+            roots: &roots,
+            denied: &f.denied,
+            sealed: true,
+            out_mode: true,
+        };
+        let runs = |l: &str| file_it_runs(&crate::ai_cmd::lex::split(l).expect("parses"), &at);
+        assert_eq!(runs("sh x.sh"), Some(vp("file:///home/u/d/x.sh")));
+        assert_eq!(runs("python3 -u y.py a"), Some(vp("file:///home/u/d/y.py")));
+        assert_eq!(runs(". ./z"), Some(vp("file:///home/u/d/z")));
+        assert_eq!(
+            runs("ls && bash sub/w.sh"),
+            Some(vp("file:///home/u/d/sub/w.sh"))
+        );
+        assert_eq!(runs("python3 -c 'print(1)'"), None);
+        assert_eq!(runs("sh -c 'ls'"), None);
+        assert_eq!(runs("sh /etc/x"), None);
+        assert_eq!(runs("cat x.sh"), None);
     }
 
     fn one(l: &str) -> Judged {
@@ -773,6 +886,7 @@ mod tests {
             roots: &roots,
             denied: &f.denied,
             sealed,
+            out_mode: false,
         };
         assert_eq!(judge_line("ls -R .", &at(true))[0].class, Class::Metadata);
         assert_eq!(judge_line("ls -R .", &at(false))[0].class, Class::Other);
