@@ -5,7 +5,6 @@
 //! cancel.
 
 use std::collections::VecDeque;
-#[cfg(windows)]
 use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::io;
@@ -17,6 +16,8 @@ use norte_proto::methods::{AI_RUN_OUTPUT_LINE_MAX, AI_RUN_OUTPUT_LINES, AiComman
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+
+use crate::ai_chat::ScriptLang;
 
 /// What the model gets of a command's output, at most.
 pub(crate) const OUTPUT_MAX: usize = 30_000;
@@ -140,10 +141,78 @@ pub(crate) fn warm_shell() {
     let _ = shell();
 }
 
-/// The program and arguments that run `line` in `cwd`.
+/// What a command runs: a shell line, or a script file by its interpreter
+/// (spec 2026-12-22 §2).
+#[allow(dead_code)] // Task 7 of the scripts plan wires it; drop this then.
+pub(crate) enum Runnable<'a> {
+    Line(&'a str),
+    Script {
+        interpreter: &'a Path,
+        /// The script, written by the daemon where only it can write.
+        file: &'a Path,
+    },
+}
+
+/// The scratch a command in out mode writes to (spec 2026-12-22 §3).
+#[allow(dead_code)] // Task 7.
+pub(crate) struct OutDir {
+    /// Where it is on the machine, in the daemon's state.
+    pub host: PathBuf,
+    /// What the command sees as `$OUT`: [`OUT_INSIDE`] under `bwrap`,
+    /// `host` without it.
+    pub inside: PathBuf,
+}
+
+/// `$OUT` inside the sandbox, on its private `/tmp`.
+pub(crate) const OUT_INSIDE: &str = "/tmp/norte-out";
+
+/// The `XDG_*` homes a sandboxed out-mode command gets, on the private
+/// `/tmp`: the real ones are read-only there, and programs that cannot
+/// write their cache (fontconfig, an office suite) fail.
+const XDG: &[(&str, &str)] = &[
+    ("XDG_CONFIG_HOME", "/tmp/xdg/config"),
+    ("XDG_CACHE_HOME", "/tmp/xdg/cache"),
+    ("XDG_DATA_HOME", "/tmp/xdg/data"),
+    ("XDG_STATE_HOME", "/tmp/xdg/state"),
+];
+
+/// The program and arguments that run `line` in `cwd`, writing in place.
 pub(crate) fn argv(line: &str, cwd: &Path, sandbox: Option<&Sandbox>) -> (OsString, Vec<OsString>) {
-    let (shell, mut shell_args) = shell();
-    shell_args.push(line.into());
+    argv_for(&Runnable::Line(line), cwd, sandbox, None)
+}
+
+/// The program and arguments that run `what` in `cwd`. With `out`, under
+/// `bwrap`, the folder is read-only and only the scratch is writable.
+pub(crate) fn argv_for(
+    what: &Runnable<'_>,
+    cwd: &Path,
+    sandbox: Option<&Sandbox>,
+    out: Option<&OutDir>,
+) -> (OsString, Vec<OsString>) {
+    let inside_script = |file: &Path| {
+        let mut name = OsString::from("/tmp/norte-script");
+        if let Some(ext) = file.extension() {
+            name.push(".");
+            name.push(ext);
+        }
+        PathBuf::from(name)
+    };
+    let (shell, shell_args) = match what {
+        Runnable::Line(line) => {
+            let (shell, mut shell_args) = shell();
+            shell_args.push((*line).into());
+            (shell, shell_args)
+        }
+        Runnable::Script { interpreter, file } => {
+            let mut args = script_flags(interpreter);
+            args.push(if sandbox.is_some() {
+                inside_script(file).into_os_string()
+            } else {
+                file.as_os_str().to_owned()
+            });
+            (interpreter.as_os_str().to_owned(), args)
+        }
+    };
     let Some(sb) = sandbox else {
         return (shell, shell_args);
     };
@@ -166,19 +235,35 @@ pub(crate) fn argv(line: &str, cwd: &Path, sandbox: Option<&Sandbox>) -> (OsStri
     ]
     .map(OsString::from)
     .into();
-    a.extend(["--bind".into(), cwd.into(), cwd.into()]);
-    for layer in &sb.layers {
-        let (how, p) = match layer {
-            Layer::ReadOnly(p) => ("--ro-bind", p),
-            Layer::Writable(p) => ("--bind", p),
-        };
-        a.extend([how.into(), p.into(), p.into()]);
+    if out.is_some() {
+        // Nothing writable, so nothing to take back: no layers.
+        a.extend(["--ro-bind".into(), cwd.into(), cwd.into()]);
+    } else {
+        a.extend(["--bind".into(), cwd.into(), cwd.into()]);
+        for layer in &sb.layers {
+            let (how, p) = match layer {
+                Layer::ReadOnly(p) => ("--ro-bind", p),
+                Layer::Writable(p) => ("--bind", p),
+            };
+            a.extend([how.into(), p.into(), p.into()]);
+        }
     }
     for dir in &sb.hidden {
         a.extend(["--tmpfs".into(), dir.into()]);
     }
     for file in &sb.hidden_files {
         a.extend(["--ro-bind".into(), "/dev/null".into(), file.into()]);
+    }
+    // After the hidden folders: the script and the scratch live in the
+    // daemon's state, which is one of them.
+    if let Runnable::Script { file, .. } = what {
+        a.extend(["--ro-bind".into(), file.into(), inside_script(file).into()]);
+    }
+    if let Some(out) = out {
+        a.extend(["--bind".into(), (&out.host).into(), OUT_INSIDE.into()]);
+        for (_, dir) in XDG {
+            a.extend(["--dir".into(), (*dir).into()]);
+        }
     }
     a.extend(
         [
@@ -195,6 +280,63 @@ pub(crate) fn argv(line: &str, cwd: &Path, sandbox: Option<&Sandbox>) -> (OsStri
     a.push(shell);
     a.extend(shell_args);
     (sb.bwrap.clone().into_os_string(), a)
+}
+
+/// What a script's interpreter needs before the file: PowerShell's
+/// non-interactive `-File`; nothing for the others.
+fn script_flags(interpreter: &Path) -> Vec<OsString> {
+    let name = interpreter
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if name == "pwsh" || name == "powershell" {
+        ["-NoProfile", "-NonInteractive", "-File"]
+            .map(OsString::from)
+            .into()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The program that runs a script in `lang`: `/bin/sh` by its path, the
+/// first `python3` (then `python`) on `path`, PowerShell only on Windows.
+/// Blocking: call it through `spawn_blocking`.
+#[allow(dead_code)] // Task 7.
+pub(crate) fn interpreter(lang: ScriptLang, path: Option<&OsStr>) -> Option<PathBuf> {
+    match lang {
+        ScriptLang::Sh => cfg!(unix).then(|| PathBuf::from("/bin/sh")),
+        ScriptLang::Python => ["python3", "python"]
+            .into_iter()
+            .find_map(|n| super::env::which(n, path)),
+        ScriptLang::PowerShell if cfg!(windows) => ["pwsh", "powershell"]
+            .into_iter()
+            .find_map(|n| super::env::which(n, path)),
+        ScriptLang::PowerShell => None,
+    }
+}
+
+/// The command's environment: `base`, plus `$OUT` in out mode and, inside
+/// `bwrap`, the [`XDG`] homes on the private `/tmp`.
+#[allow(dead_code)] // Task 7.
+pub(crate) fn run_env(
+    mut base: Vec<(OsString, OsString)>,
+    out: Option<&OutDir>,
+    sandboxed: bool,
+) -> Vec<(OsString, OsString)> {
+    let Some(out) = out else {
+        return base;
+    };
+    let mut set = |k: &str, v: OsString| {
+        base.retain(|(n, _)| n != k);
+        base.push((k.into(), v));
+    };
+    set("OUT", out.inside.clone().into_os_string());
+    if sandboxed {
+        for (k, v) in XDG {
+            set(k, (*v).into());
+        }
+    }
+    base
 }
 
 /// `/bin/sh` by its path: a `sh` on `PATH` could be one a command planted.
@@ -754,6 +896,246 @@ mod tests {
         ]
         .map(OsString::from);
         assert_eq!(a, want);
+    }
+
+    fn out_dir() -> OutDir {
+        OutDir {
+            host: "/state/ai-out/7".into(),
+            inside: OUT_INSIDE.into(),
+        }
+    }
+
+    fn pos(a: &[OsString], seq: &[&str]) -> Option<usize> {
+        a.windows(seq.len())
+            .position(|w| w.iter().zip(seq).all(|(x, y)| x == y))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn out_mode_binds_the_folder_read_only_and_out_writable() {
+        let sb = Sandbox {
+            bwrap: "/usr/bin/bwrap".into(),
+            layers: vec![rw("/w/docs")],
+            hidden: vec!["/state".into()],
+            hidden_files: Vec::new(),
+        };
+        let out = out_dir();
+        let (_, a) = argv_for(
+            &Runnable::Line("ls"),
+            Path::new("/w"),
+            Some(&sb),
+            Some(&out),
+        );
+        assert!(pos(&a, &["--ro-bind", "/w", "/w"]).is_some(), "{a:?}");
+        assert!(pos(&a, &["--bind", "/w", "/w"]).is_none(), "{a:?}");
+        // Nothing writable to take back: no layer re-opens a folder.
+        assert!(
+            pos(&a, &["--bind", "/w/docs", "/w/docs"]).is_none(),
+            "{a:?}"
+        );
+        let bind_out = pos(&a, &["--bind", "/state/ai-out/7", OUT_INSIDE]).expect("out bound");
+        let last_tmpfs = a.iter().rposition(|w| w == "--tmpfs").expect("tmpfs");
+        assert!(
+            bind_out > last_tmpfs,
+            "the scratch lives in the hidden state dir: {a:?}"
+        );
+        for d in [
+            "/tmp/xdg/config",
+            "/tmp/xdg/cache",
+            "/tmp/xdg/data",
+            "/tmp/xdg/state",
+        ] {
+            assert!(pos(&a, &["--dir", d]).is_some(), "{d}: {a:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn here_mode_is_unchanged() {
+        let sb = Sandbox {
+            bwrap: "/usr/bin/bwrap".into(),
+            layers: vec![ro("/w"), rw("/w/docs")],
+            hidden: vec!["/w/secret".into()],
+            hidden_files: vec!["/w/.netrc".into()],
+        };
+        assert_eq!(
+            argv_for(&Runnable::Line("ls"), Path::new("/w"), Some(&sb), None),
+            argv("ls", Path::new("/w"), Some(&sb))
+        );
+        assert_eq!(
+            argv_for(&Runnable::Line("ls"), Path::new("/w"), None, None),
+            argv("ls", Path::new("/w"), None)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_script_runs_its_interpreter_on_the_bound_file() {
+        let what = Runnable::Script {
+            interpreter: Path::new("/usr/bin/python3"),
+            file: Path::new("/state/ai-out/7.py"),
+        };
+        let (p, a) = argv_for(&what, Path::new("/w"), None, None);
+        assert_eq!(p, "/usr/bin/python3");
+        assert_eq!(a, ["/state/ai-out/7.py"].map(OsString::from));
+        let sb = Sandbox {
+            bwrap: "/usr/bin/bwrap".into(),
+            hidden: vec!["/state".into()],
+            ..Sandbox::default()
+        };
+        let (p, a) = argv_for(&what, Path::new("/w"), Some(&sb), Some(&out_dir()));
+        assert_eq!(p, "/usr/bin/bwrap");
+        let bind = pos(
+            &a,
+            &["--ro-bind", "/state/ai-out/7.py", "/tmp/norte-script.py"],
+        )
+        .expect("script bound");
+        assert!(bind > a.iter().rposition(|w| w == "--tmpfs").expect("tmpfs"));
+        assert!(
+            a.ends_with(&["--", "/usr/bin/python3", "/tmp/norte-script.py"].map(OsString::from)),
+            "{a:?}"
+        );
+    }
+
+    #[test]
+    fn run_env_sets_out_and_xdg_only_under_bwrap() {
+        let base = vec![(OsString::from("PATH"), OsString::from("/usr/bin"))];
+        let get = |env: &[(OsString, OsString)], k: &str| {
+            env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
+        };
+        let out = out_dir();
+        let env = run_env(base.clone(), Some(&out), true);
+        assert_eq!(get(&env, "OUT"), Some(OUT_INSIDE.into()));
+        assert_eq!(get(&env, "XDG_CACHE_HOME"), Some("/tmp/xdg/cache".into()));
+        assert_eq!(get(&env, "XDG_CONFIG_HOME"), Some("/tmp/xdg/config".into()));
+        let unsandboxed = OutDir {
+            host: "/state/ai-out/7".into(),
+            inside: "/state/ai-out/7".into(),
+        };
+        let env = run_env(base.clone(), Some(&unsandboxed), false);
+        assert_eq!(get(&env, "OUT"), Some("/state/ai-out/7".into()));
+        assert_eq!(get(&env, "XDG_CACHE_HOME"), None);
+        assert_eq!(run_env(base.clone(), None, true), base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn interpreter_prefers_python3() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = tempfile::tempdir().expect("tmp");
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        for dir in [&a, &b] {
+            std::fs::create_dir(dir).expect("mkdir");
+        }
+        let mk = |p: PathBuf| {
+            std::fs::write(&p, b"").expect("write");
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        };
+        mk(a.join("python"));
+        mk(b.join("python3"));
+        let path = std::env::join_paths([&a, &b]).expect("path");
+        assert_eq!(
+            interpreter(ScriptLang::Python, Some(&path)),
+            Some(b.join("python3"))
+        );
+        assert_eq!(
+            interpreter(ScriptLang::Sh, None),
+            Some(PathBuf::from("/bin/sh"))
+        );
+        assert_eq!(interpreter(ScriptLang::PowerShell, Some(&path)), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn run_sandboxed(
+        what: &Runnable<'_>,
+        work: &Path,
+        sb: &Sandbox,
+        out: &OutDir,
+        secs: u64,
+    ) -> Ran {
+        let (tx, _rx) = mpsc::channel(4);
+        run_line(
+            argv_for(what, work, Some(sb), Some(out)),
+            work,
+            run_env(scrubbed_env(), Some(out), true),
+            Duration::from_secs(secs),
+            &CancellationToken::new(),
+            &tx,
+        )
+        .await
+        .expect("runs")
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_script_writes_to_out_and_not_to_the_folder() {
+        let Some(bwrap) = find_bwrap() else {
+            eprintln!("no bwrap: skipped");
+            return;
+        };
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("tmp");
+        let (work, state) = (root.path().join("work"), root.path().join("state"));
+        let scratch = state.join("out");
+        for d in [&work, &scratch] {
+            std::fs::create_dir_all(d).expect("mkdir");
+        }
+        let file = state.join("s.sh");
+        std::fs::write(
+            &file,
+            "echo a > x\necho b > \"$OUT/y\"\necho \"$XDG_CACHE_HOME\"\n",
+        )
+        .expect("write");
+        let sb = Sandbox {
+            bwrap,
+            hidden: vec![state.clone()],
+            ..Sandbox::default()
+        };
+        let out = OutDir {
+            host: scratch.clone(),
+            inside: OUT_INSIDE.into(),
+        };
+        let what = Runnable::Script {
+            interpreter: Path::new("/bin/sh"),
+            file: &file,
+        };
+        let ran = run_sandboxed(&what, &work, &sb, &out, 20).await;
+        let text = String::from_utf8_lossy(&ran.output);
+        assert!(!work.join("x").exists(), "{text}");
+        assert_eq!(
+            std::fs::read(scratch.join("y")).expect("y in the scratch"),
+            b"b\n"
+        );
+        assert!(text.contains("/tmp/xdg/cache"), "{text}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_script_is_killed_at_its_timeout() {
+        let Some(bwrap) = find_bwrap() else {
+            eprintln!("no bwrap: skipped");
+            return;
+        };
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("tmp");
+        let (work, scratch) = (root.path().join("work"), root.path().join("out"));
+        for d in [&work, &scratch] {
+            std::fs::create_dir_all(d).expect("mkdir");
+        }
+        let file = root.path().join("s.sh");
+        std::fs::write(&file, "sleep 30\n").expect("write");
+        let sb = Sandbox {
+            bwrap,
+            ..Sandbox::default()
+        };
+        let out = OutDir {
+            host: scratch,
+            inside: OUT_INSIDE.into(),
+        };
+        let what = Runnable::Script {
+            interpreter: Path::new("/bin/sh"),
+            file: &file,
+        };
+        let ran = run_sandboxed(&what, &work, &sb, &out, 1).await;
+        assert_eq!(ran.killed, Some(AiCommandKill::Timeout));
     }
 
     #[cfg(unix)]

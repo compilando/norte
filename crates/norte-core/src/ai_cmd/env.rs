@@ -4,7 +4,7 @@
 //! found by looking, never by running them.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -77,6 +77,14 @@ pub(crate) fn probe(path: Option<&OsStr>) -> Vec<&'static str> {
         .copied()
         .filter(|name| dirs.iter().any(|d| executable(&d.join(exe(name)))))
         .collect()
+}
+
+/// The first executable `name` in a folder of `path`. Blocking.
+#[allow(dead_code)] // Task 7 of the scripts plan; drop this then.
+pub(crate) fn which(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
+    std::env::split_paths(path?)
+        .map(|d| d.join(exe(name)))
+        .find(|p| executable(p))
 }
 
 #[cfg(windows)]
