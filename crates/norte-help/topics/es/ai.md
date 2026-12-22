@@ -116,8 +116,8 @@ herramientas comunes hay instaladas, así que elige lo que hay.
 
 Por defecto una orden **escribe en `$OUT`**, una carpeta temporal privada:
 al terminar bien (salida 0; una orden que falla no añade nada), lo que dejó ahí entra en la carpeta como ficheros nuevos —nunca
-encima de un nombre que ya existe— y el asistente muestra *N ficheros
-nuevos* con **Deshacer**, que los retira todos de una vez con la misma
+encima de un nombre que ya existe— y el asistente muestra *N nuevos:* y sus
+nombres con **Deshacer**, que los retira todos de una vez con la misma
 confirmación del journal. En Linux con `bwrap` la carpeta queda de solo
 lectura mientras tanto; la tarjeta avisa cuando nada aísla la orden. Una
 orden que el modelo marca para escribir en el sitio dice, en su tarjeta, que

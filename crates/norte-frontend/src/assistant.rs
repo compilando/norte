@@ -1311,6 +1311,15 @@ pub fn imported_summary(t: &Turn, lang: norte_i18n::Lang) -> String {
     else {
         return String::new();
     };
+    // What came, by name (a folder too), masked: the first three, then `…`.
+    let mut names: Vec<String> = files
+        .iter()
+        .take(3)
+        .filter_map(|f| f.segments().last().map(|s| crate::display_name(s).0))
+        .collect();
+    if files.len() > 3 {
+        names.push("…".to_owned());
+    }
     let mut s = norte_i18n::ta_in(
         lang,
         if files.len() == 1 {
@@ -1318,7 +1327,10 @@ pub fn imported_summary(t: &Turn, lang: norte_i18n::Lang) -> String {
         } else {
             "assistant-imported"
         },
-        &[("n", &files.len().to_string())],
+        &[
+            ("n", &files.len().to_string()),
+            ("names", &names.join(", ")),
+        ],
     );
     for (n, id) in [
         (renamed, "assistant-imported-renamed"),
@@ -1462,6 +1474,9 @@ pub fn egress_line(
 #[must_use]
 pub fn see_found(found: &Found, lang: norte_i18n::Lang) -> String {
     let (_, n, at_least) = found;
+    if *n == 1 && !*at_least {
+        return norte_i18n::t_in(lang, "assistant-see-found-one");
+    }
     let n = count_text(*n, *at_least, lang);
     norte_i18n::ta_in(lang, "assistant-see-found", &[("n", &n)])
 }
@@ -1843,6 +1858,17 @@ mod tests {
             ms,
             find: find.map(|_| query()),
         }
+    }
+
+    /// 2026-12-22: one result read "See the 1".
+    #[test]
+    fn see_found_says_one_result_as_such() {
+        assert_eq!(see_found(&(query(), 1, false), EN), "See the result");
+        assert_eq!(
+            see_found(&(query(), 1, false), norte_i18n::Lang::Es),
+            "Ver el resultado"
+        );
+        assert_eq!(see_found(&(query(), 212, false), EN), "See the 212");
     }
 
     fn query() -> AiFindQuery {
@@ -2389,8 +2415,29 @@ mod tests {
             "Apply on it is its Undo"
         );
         let summary = imported_summary(&a.turns()[i], EN);
-        assert!(summary.contains("3 new files"), "{summary}");
+        // 2026-12-22: "1 new file" for a folder of 11 PDFs said nothing of
+        // what came; the turn names it.
+        assert!(
+            summary.starts_with("3 new: f0.pdf, f1.pdf, f2.pdf"),
+            "{summary}"
+        );
         assert!(summary.contains('1') && summary.contains('2'), "{summary}");
+        let mut b = Assistant::default();
+        b.ask("haz", &here(), None).expect("request");
+        b.on_events(b.generation(), &[step(1, "run"), imported(1, 5)]);
+        b.land(Ok(AiChatTurn::Answer {
+            text: "hecho".into(),
+        }));
+        let five = b
+            .turns()
+            .iter()
+            .find(|t| matches!(t, Turn::Imported { .. }))
+            .expect("an import turn");
+        assert!(
+            imported_summary(five, EN).starts_with("5 new: f0.pdf, f1.pdf, f2.pdf, …"),
+            "{}",
+            imported_summary(five, EN)
+        );
         let next = a.ask("otra", &here(), None).expect("request");
         assert!(
             next.messages.iter().all(|m| !m.text.contains("f0.pdf")),
