@@ -358,8 +358,8 @@ impl State {
         let mut out = Vec::new();
         // A line that needs a terminal (ADR 0201): a new tab with it typed,
         // never run — what Apply on a command turn does.
-        if let Some((_shell, line)) = self.assistant.take_handover() {
-            out.extend(self.start_pasted(&line, backend, mailbox).1);
+        if let Some((line, cwd)) = self.assistant.take_handover() {
+            out.extend(self.start_pasted(&line, Some(cwd), backend, mailbox).1);
         }
         out.extend(self.repaint_assistant());
         out
@@ -477,7 +477,7 @@ impl State {
                     // A system command: a NEW terminal tab with the line
                     // typed, never run (ADR 0153).
                     let line = line.to_owned();
-                    return self.start_pasted(&line, backend, mailbox);
+                    return self.start_pasted(&line, None, backend, mailbox);
                 }
                 if let Some(Actionable::Found(q)) = target {
                     let q = q.clone();

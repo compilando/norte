@@ -34,6 +34,10 @@ Where an approved command runs (spec §3):
 
 ## Decision outcome
 
+Under C, what needs a terminal opens a new tab in the run's folder, with the
+reader's default shell (as Apply on a command turn), at most three per run:
+past that the model is told to give the reader the lines instead.
+
 **C.** A `run` tool in `ai.run` (spec §4.1). Each part of the line, split as
 a shell splits it, is judged into one class (spec §4.2):
 

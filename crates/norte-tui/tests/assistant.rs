@@ -626,7 +626,7 @@ async fn a_real_shell_gets_the_line_typed_and_not_run() {
             icon: None,
             color: None,
         };
-        norte_tui::termpanel::start_pasted(&mut app, &profile, "echo norte$((6*7))")
+        norte_tui::termpanel::start_pasted(&mut app, &profile, "echo norte$((6*7))", None)
             .expect("started");
         let id = app.terminals.active_id().expect("a tab");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

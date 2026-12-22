@@ -75,6 +75,13 @@ impl crate::Engine {
             },
         );
         if args.interactive || judged.iter().any(|j| j.interactive) {
+            if !reading.may_hand_over() {
+                return Ok(Outcome::refused(&format!(
+                    "this run already opened {} terminal tabs; tell the reader \
+                     the rest of the lines instead",
+                    crate::ai_read::HANDOVER_MAX
+                )));
+            }
             rc.out
                 .send(vec![AiRunEvent::Handover {
                     line: line.to_owned(),

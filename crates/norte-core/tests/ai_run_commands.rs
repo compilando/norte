@@ -367,6 +367,29 @@ async fn an_interactive_line_is_handed_over() {
     assert!(request(&c, 1).contains("terminal tab"));
 }
 
+/// A model that marks every line interactive would open a tab per call:
+/// a run hands over at most three, and the fourth is refused to the model.
+#[tokio::test]
+async fn a_run_hands_over_at_most_three_lines() {
+    let calls: Vec<String> = (0..4)
+        .map(|i| run_call(&format!("sudo apt install p{i}")))
+        .collect();
+    let mut script: Vec<&str> = calls.iter().map(String::as_str).collect();
+    script.push(ANSWER);
+    let c = cmd(&script, enabled(), false).await;
+    let (events, _) = go(&c, &c.here, never).await;
+    let handed = events
+        .iter()
+        .filter(|e| matches!(e, AiRunEvent::Handover { .. }))
+        .count();
+    assert_eq!(handed, 3, "{events:?}");
+    assert!(
+        request(&c, 4).contains("terminal tabs"),
+        "{}",
+        request(&c, 4)
+    );
+}
+
 /// The command would leave `late` behind two seconds in; cancelled at its
 /// first output, it never does. (A pid would not do: under `bwrap` the
 /// shell's `$$` is the namespace's.)

@@ -246,8 +246,9 @@ pub fn start_order(
 /// Opens a system command the assistant proposed: a NEW terminal-panel tab
 /// from `profile`, with `line` typed once its line editor reads and never
 /// run — the reader presses Enter. Never typed into a shell that is already
-/// there (ADR 0153). It starts in the focused folder when that is local,
-/// else in the home folder: a remote pane has no folder a shell can enter.
+/// there (ADR 0153). It starts in `at` when given and local (a run's
+/// folder, ADR 0201), else in the focused folder when that is local, else
+/// in the home folder: a remote pane has no folder a shell can enter.
 ///
 /// # Errors
 /// This layout cannot hold a terminal panel, the line is not one clean
@@ -256,6 +257,7 @@ pub fn start_pasted(
     app: &mut crate::app::App,
     profile: &norte_frontend::shell_profiles::ShellProfile,
     line: &str,
+    at: Option<&norte_proto::VPath>,
 ) -> Result<(), String> {
     if !norte_frontend::terminals::pasteable(line) {
         return Err(norte_i18n::t("assistant-unparsable"));
@@ -266,8 +268,10 @@ pub fn start_pasted(
     if app.terminal_slot().is_none() {
         return Err(norte_i18n::t("cmd-not-here"));
     }
-    let dir = crate::gestures::shell_cwd(app)
-        .ok()
+    let dir = at
+        .and_then(|v| norte_vfs_local::vpath_to_native(v).ok())
+        .and_then(|native| norte_frontend::shell::child_cwd(&native))
+        .or_else(|| crate::gestures::shell_cwd(app).ok())
         .or_else(std::env::home_dir)
         .ok_or_else(|| norte_i18n::t("cmd-not-here"))?;
     let id = start_instance_in(app, profile, &dir)?;

@@ -221,9 +221,9 @@ pub struct Assistant {
     /// "3" on a command card: the input is the note to the model, and this
     /// is the draft it replaced, given back after.
     noting: Option<String>,
-    /// A line the run handed to a terminal tab, `(shell, line)`, until the
+    /// A line the run handed to a terminal tab, `(line, folder)`, until the
     /// frontend opens it.
-    handover: Option<(String, String)>,
+    handover: Option<(String, VPath)>,
 }
 
 /// `/name rest` → the name and the rest, when the name could be a skill's
@@ -481,12 +481,12 @@ impl Assistant {
                         row.killed = *killed;
                     }
                 }
-                AiRunEvent::Handover { line, shell, .. } => {
+                AiRunEvent::Handover { line, cwd, .. } => {
                     if let Some(row) = self.live.iter_mut().rev().find(|r| r.tool == "run") {
                         row.line = Some(line.clone());
                         row.handed = true;
                     }
-                    self.handover = Some((shell.clone(), line.clone()));
+                    self.handover = Some((line.clone(), cwd.clone()));
                 }
                 AiRunEvent::StepDone {
                     step,
@@ -609,9 +609,12 @@ impl Assistant {
         self.noting.is_some()
     }
 
-    /// The line the run handed over, `(shell, line)`, once: the frontend
-    /// opens it in a new terminal tab, typed and not run (ADR 0198's path).
-    pub fn take_handover(&mut self) -> Option<(String, String)> {
+    /// The line the run handed over and the run's folder, once: the
+    /// frontend opens it in a new terminal tab there, typed and not run
+    /// (ADR 0198's path). The tab's shell is the reader's default, as for
+    /// Apply on a command turn: `Handover.shell` only says what the line
+    /// was written for.
+    pub fn take_handover(&mut self) -> Option<(String, VPath)> {
         self.handover.take()
     }
 
@@ -1976,9 +1979,10 @@ mod tests {
             cwd: here(),
         };
         a.on_events(a.generation(), &[step(1, "run"), handover]);
+        // The run's folder, not wherever the pane is by now.
         assert_eq!(
             a.take_handover(),
-            Some(("sh".into(), "sudo apt install img2pdf".into()))
+            Some(("sudo apt install img2pdf".into(), here()))
         );
         assert_eq!(a.take_handover(), None);
         let row = step_line(&a.live_steps()[0], EN);
