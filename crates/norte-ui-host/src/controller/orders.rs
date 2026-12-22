@@ -345,12 +345,31 @@ impl State {
         let backend = Arc::clone(backend);
         let mailbox = mailbox.clone();
         tokio::spawn(async move {
-            let res = backend
-                .journal_list(
-                    Some(range.upto_seq.saturating_add(1)),
-                    norte_proto::methods::JOURNAL_LIST_MAX_PAGE,
-                )
-                .await;
+            // Page on until the range's floor: a large import is more
+            // than one page, and the count must reach the range's floor.
+            let mut res = Ok(norte_proto::methods::JournalListResult {
+                rows: Vec::new(),
+                next_before_seq: Some(range.upto_seq.saturating_add(1)),
+            });
+            for _ in 0..orders::IMPORT_UNDO_MAX_PAGES {
+                let Ok(acc) = &mut res else { break };
+                let Some(before) = acc.next_before_seq else {
+                    break;
+                };
+                if acc.rows.last().is_some_and(|r| r.seq <= range.seq) {
+                    break;
+                }
+                match backend
+                    .journal_list(Some(before), norte_proto::methods::JOURNAL_LIST_MAX_PAGE)
+                    .await
+                {
+                    Ok(page) => {
+                        acc.rows.extend(page.rows);
+                        acc.next_before_seq = page.next_before_seq;
+                    }
+                    Err(e) => res = Err(e),
+                }
+            }
             let _ = mailbox
                 .send(Message::Background(Box::new(Background::ImportUndo(
                     range, res,

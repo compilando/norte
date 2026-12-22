@@ -166,6 +166,19 @@ async fn out_mode_imports_and_the_event_says_so() {
     assert!(result.contains("added: a.txt"), "{result}");
 }
 
+/// Final review: out is the default, so a command that leaves nothing in
+/// `$OUT` (an `echo`) sends no import event: no "0 new files" turn after
+/// every command. The model still reads that nothing was added.
+#[tokio::test]
+async fn an_empty_out_sends_no_import_event() {
+    let c = cmd(&[&run_writing("echo hi", "out"), ANSWER], enabled(), false).await;
+    let (events, end) = go(&c, &c.here, once).await;
+    assert_eq!(end, TaskState::Completed);
+    assert!(imported(&events).is_empty(), "{events:?}");
+    let result = request(&c, 1);
+    assert!(result.contains("$OUT was empty"), "{result}");
+}
+
 #[tokio::test]
 async fn here_mode_imports_nothing() {
     let c = cmd(&[&run_call("printf a > b.txt"), ANSWER], enabled(), false).await;

@@ -58,7 +58,12 @@ plan); a scratch by default with `here` on request; anywhere, as ADR 0201.
   creations through the engine: one journal batch, never over a name
   (`name (2).ext`), links/devices/dot names/nested repositories skipped,
   capped at 1000 entries and 4 GiB. **Undo is `journal.undo_after { seq:
-  the command's entry, upto_seq: the import's last }`**: no new method.
+  the journal's head just before the copy, upto_seq: the import's last }`**:
+  no new method. (The spec put the floor at the command's own entry; the
+  final review moved it, so what the reader did while a long command ran
+  is not in the import's Undo.) The panel shows its count with the
+  timeline's own confirmation, reading as many journal pages as the range
+  needs.
 - **`here`** is ADR 0201 unchanged, and the card says it cannot be undone.
 - **`$OUT`** is the one expansion a line may use, and only in `out` mode.
 - **Grants record their mode.** One given for `out` covers only `out`; the

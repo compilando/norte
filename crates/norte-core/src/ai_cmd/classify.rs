@@ -147,20 +147,25 @@ fn class(prog: &Program<'_>, part: &Part, at: &Where<'_>) -> Class {
 /// that runs a file, a path outside `cwd` or one the shell expands — and
 /// nothing is shown.
 pub(crate) fn file_it_runs(parts: &[Part], at: &Where<'_>) -> Option<VPath> {
-    // Options that take no value and run no inline code, in every shell
-    // and interpreter of `SHELLS` that accepts them.
-    const PLAIN: &[&str] = &["-u", "-B", "-I", "-O", "-OO", "-s", "-S", "-x", "-v", "--"];
+    // Options that take no value and run no inline code, per family: the
+    // same letter means different things (`-O name` and `-s` in a shell
+    // take a value or read stdin; in Python they do neither).
+    const PYTHON: &[&str] = &["-u", "-B", "-I", "-O", "-OO", "-s", "-S", "-x", "--"];
+    const SHELL: &[&str] = &["-x", "-v", "-e", "-u", "--"];
     let mut runs = parts.iter().filter_map(|part| {
         let prog = program(&part.words);
         let first = prog.name.split(' ').next().unwrap_or_default();
-        (lists::SHELLS.contains(&first) || first == "." || first == "source").then_some(prog.args)
+        (lists::SHELLS.contains(&first) || first == "." || first == "source")
+            .then_some((first.starts_with("python"), prog.args))
     });
-    let args = runs.next()?;
+    let (python, args) = runs.next()?;
     if runs.next().is_some() {
         return None;
     }
-    let a = args.iter().find(|a| !PLAIN.contains(&a.as_str()))?;
-    if a.starts_with('-') || a.contains(['$', '~', '*', '?', '[', '{']) {
+    let plain = if python { PYTHON } else { SHELL };
+    let a = args.iter().find(|a| !plain.contains(&a.as_str()))?;
+    // `+x`, `+O name`: an option too, in the shells.
+    if a.starts_with(['-', '+']) || a.contains(['$', '~', '*', '?', '[', '{']) {
         return None;
     }
     let path = crate::ai_chat::resolve_bytes(at.cwd, a.as_bytes())?;
@@ -522,6 +527,8 @@ mod tests {
         let runs = |l: &str| file_it_runs(&crate::ai_cmd::lex::split(l).expect("parses"), &at);
         assert_eq!(runs("sh x.sh"), Some(vp("file:///home/u/d/x.sh")));
         assert_eq!(runs("python3 -u y.py a"), Some(vp("file:///home/u/d/y.py")));
+        assert_eq!(runs("python3 -O y.py"), Some(vp("file:///home/u/d/y.py")));
+        assert_eq!(runs("bash -x x.sh"), Some(vp("file:///home/u/d/x.sh")));
         assert_eq!(runs(". ./z"), Some(vp("file:///home/u/d/z")));
         assert_eq!(
             runs("ls && bash sub/w.sh"),
@@ -541,6 +548,12 @@ mod tests {
             "perl -pe 's/a/b/' f",
             "node -r m evil.js",
             "sh ok.sh && sh evil.sh",
+            // Final review: bash's `-O name`/`+O name` take a value, `+x`
+            // is an option, and `sh -s` reads stdin, its "file" an argument.
+            "bash -O globstar evil.sh",
+            "bash +O globstar evil.sh",
+            "bash +x evil.sh",
+            "sh -s x.sh",
         ] {
             assert_eq!(runs(l), None, "{l}");
         }

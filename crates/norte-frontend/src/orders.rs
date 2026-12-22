@@ -228,15 +228,19 @@ pub enum UndoRefusal {
     TooFar,
 }
 
+/// The most journal pages a frontend reads to reach an import's floor:
+/// 30 × 200 rows, well past the import's own 1000-entry cap.
+pub const IMPORT_UNDO_MAX_PAGES: usize = 30;
+
 /// The Undo of an assistant import (spec 2026-12-22 §3) over a newest-first
 /// journal page of every actor read from `range.upto_seq` down: cut at the
-/// command's own entry (`range.seq`, which stays), ceiling at the import's
-/// last. The count is of what lies in between — something else the reader
-/// did meanwhile included, an agent's counted apart.
+/// journal's head just before the import (`range.seq`, which stays),
+/// ceiling at the import's last. The count is of what lies in between —
+/// something else done during the copy included, an agent's counted apart.
 ///
 /// # Errors
-/// [`UndoRefusal::TooFar`] when the page does not reach the command's
-/// entry; [`UndoRefusal::Nothing`] when nothing in the range would undo.
+/// [`UndoRefusal::TooFar`] when the page does not reach the floor;
+/// [`UndoRefusal::Nothing`] when nothing in the range would undo.
 pub fn import_undo_cut(
     newest_first: &[norte_proto::methods::JournalRow],
     next_before_seq: Option<i64>,

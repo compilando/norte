@@ -171,16 +171,47 @@ fn shown(s: &str) -> String {
     clamp_display(norte_encoding::mask_terminal_hazards(s))
 }
 
-/// Code as the card's rows: one masked row per line, at most
-/// [`crate::dto::ASSISTANT_CODE_LINES`], then one that counts the rest.
+/// Code as the card's rows, hiding none of it: each line masked and cut
+/// into rows of at most [`crate::dto::ASSISTANT_CODE_ROW_BYTES`] (a cut
+/// row ends in `↩`), never clamped with `…`; a run of three or more blank
+/// lines is one row that counts them, so padding cannot push code out of
+/// sight. The core already bounds the whole (16 KiB).
 fn code_rows(code: &str, lang: norte_i18n::Lang) -> Vec<String> {
-    let max = crate::dto::ASSISTANT_CODE_LINES;
-    let total = code.lines().count();
-    let mut rows: Vec<String> = code.lines().take(max).map(shown).collect();
-    if total > max {
-        let n = (total - max).to_string();
-        rows.push(norte_i18n::ta_in(lang, "assistant-code-more", &[("n", &n)]));
+    let max = crate::dto::ASSISTANT_CODE_ROW_BYTES;
+    let mut rows = Vec::new();
+    let mut blank = 0usize;
+    let flush = |rows: &mut Vec<String>, blank: &mut usize| {
+        if *blank >= 3 {
+            let n = blank.to_string();
+            rows.push(norte_i18n::ta_in(
+                lang,
+                "assistant-code-blank",
+                &[("n", &n)],
+            ));
+        } else {
+            rows.extend(std::iter::repeat_n(String::new(), *blank));
+        }
+        *blank = 0;
+    };
+    for line in code.lines() {
+        if line.trim().is_empty() {
+            blank += 1;
+            continue;
+        }
+        flush(&mut rows, &mut blank);
+        let masked = norte_encoding::mask_terminal_hazards(line);
+        let mut rest = masked.as_str();
+        while rest.len() > max {
+            let mut cut = max;
+            while !rest.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            rows.push(format!("{}↩", &rest[..cut]));
+            rest = &rest[cut..];
+        }
+        rows.push(rest.to_owned());
     }
+    flush(&mut rows, &mut blank);
     rows
 }
 

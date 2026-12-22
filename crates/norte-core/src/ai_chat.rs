@@ -346,7 +346,9 @@ pub(crate) fn system_prompt_with(here: &VPath, other: Option<&VPath>, run_tool: 
              sentence for the reader, `interactive` true when it needs a \
              terminal (an editor, a pager, a password prompt), `timeout_s` 0 \
              for the default. By default the folder is read-only to it: write \
-             every result into the folder named by $OUT, and what is there \
+             every result into the folder named by the environment variable \
+             OUT (`$OUT` in sh, `os.environ['OUT']` in Python, `$env:OUT` in \
+             PowerShell, where a bare `$OUT` is unset), and what is there \
              when it ends comes into the reader's folder as new files the \
              reader can undo. Set `writes: here` only when it must change the \
              folder's files in place, which cannot be undone. The reader is \
@@ -1650,6 +1652,8 @@ mod tests {
         let p = system_prompt_with(&here(), None, true);
         for want in [
             "$OUT",
+            // Final review: PowerShell reads environment variables so.
+            "$env:OUT",
             "writes: here",
             "`script`",
             "`lang`",

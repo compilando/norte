@@ -29,9 +29,7 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let dir = std::mem::take(&mut self.dir);
         let remove = move || {
-            if let Err(e) = std::fs::remove_dir_all(&dir)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
+            if let Err(e) = remove_tree(&dir) {
                 tracing::warn!(error = %e, "ai scratch: not removed");
             }
         };
@@ -55,6 +53,9 @@ pub(crate) struct Imported {
     pub skipped: u32,
     /// Past the caps, or after a copy that failed.
     pub left_out: u32,
+    /// The newest journal entry just before the first copy: the floor of
+    /// its undo range, which `journal.undo_after` keeps.
+    pub from_seq: Option<i64>,
     /// The newest journal entry once it is in: the top of its undo range.
     pub upto_seq: Option<i64>,
     /// Why a copy failed, stopping the import.
@@ -65,11 +66,47 @@ pub(crate) struct Imported {
 
 /// Removes every scratch a daemon that died left behind. Blocking.
 pub(crate) fn sweep_scratch(state_dir: &Path) {
-    let dir = state_dir.join(SCRATCH_DIR);
-    if let Err(e) = std::fs::remove_dir_all(&dir)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
+    if let Err(e) = remove_tree(&state_dir.join(SCRATCH_DIR)) {
         tracing::warn!(error = %e, "ai scratch: sweep failed");
+    }
+}
+
+/// Gives the owner back every folder under `dir` (a command may have
+/// closed one, `chmod 0`), never following a link. Blocking.
+fn open_up(dir: &Path) {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return;
+    };
+    if !meta.is_dir() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o700 != 0o700 {
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            open_up(&e.path());
+        }
+    }
+}
+
+/// Removes `dir` and all it holds, even folders a command closed; gone
+/// already is fine. Blocking.
+fn remove_tree(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => {
+            open_up(dir);
+            match std::fs::remove_dir_all(dir) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                r => r,
+            }
+        }
+        Ok(()) => Ok(()),
     }
 }
 
@@ -298,16 +335,37 @@ impl crate::Engine {
             });
         };
         let dir = scratch.dir.clone();
-        let (kept, skipped, left_out) =
-            crate::blocking::spawn_blocking(move || prune(&dir, &guard))
-                .await
-                .map_err(|_| Error::Cancelled)?
-                .map_err(|e| scratch_error(&e))?;
+        // A folder the command closed is opened first: unreadable, it would
+        // end the run, and unwritable, it would outlive the scratch.
+        let pruned = crate::blocking::spawn_blocking(move || {
+            open_up(&dir);
+            prune(&dir, &guard)
+        })
+        .await
+        .map_err(|_| Error::Cancelled)?;
+        let (kept, skipped, left_out) = match pruned {
+            Ok(p) => p,
+            // What `$OUT` holds could not be read: said, and the run goes on.
+            Err(e) => {
+                return Ok(Imported {
+                    error: Some(scratch_error(&e)),
+                    ..Imported::default()
+                });
+            }
+        };
         let mut out = Imported {
             skipped,
             left_out,
             ..Imported::default()
         };
+        let journal = self.journal().await;
+        let head = async || match &journal {
+            Some(j) => j.journal().head().await.ok().flatten().map(|(s, _)| s),
+            None => None,
+        };
+        // The undo range's floor: what the reader did while the command
+        // ran is below it, untouched by this import's Undo.
+        out.from_seq = head().await;
         let opts = TransferOptions {
             on_collision: CollisionPolicy::Fail,
             symlinks: SymlinkPolicy::Skip,
@@ -315,15 +373,20 @@ impl crate::Engine {
         };
         let total = kept.len();
         for (i, name) in kept.iter().enumerate() {
-            if cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            let from = crate::policy::local_root_vpath(&scratch.dir.join(name))
-                .ok_or(Error::InvalidPath)?;
-            match self
-                .import_one(&from, name.as_encoded_bytes(), into, &opts, actor, cancel)
-                .await?
-            {
+            // A cancel keeps what already came in: it is journaled, and the
+            // panel's Undo must reach it.
+            let step = if cancel.is_cancelled() {
+                Err(Error::Cancelled)
+            } else {
+                match crate::policy::local_root_vpath(&scratch.dir.join(name)) {
+                    Some(from) => self
+                        .import_one(&from, name.as_encoded_bytes(), into, &opts, actor, cancel)
+                        .await
+                        .unwrap_or(Err(Error::Cancelled)),
+                    None => Err(Error::InvalidPath),
+                }
+            };
+            match step {
                 Ok((to, renamed)) => {
                     out.files.push(to);
                     out.renamed += u32::from(renamed);
@@ -335,16 +398,8 @@ impl crate::Engine {
                 }
             }
         }
-        if !out.files.is_empty()
-            && let Some(journal) = self.journal().await
-        {
-            out.upto_seq = journal
-                .journal()
-                .head()
-                .await
-                .ok()
-                .flatten()
-                .map(|(s, _)| s);
+        if !out.files.is_empty() {
+            out.upto_seq = head().await;
         }
         Ok(out)
     }
@@ -660,6 +715,69 @@ mod tests {
                 "{wire} undoable in the range"
             );
         }
+    }
+
+    /// Final review: the undo range starts where the import does, not at
+    /// the command's entry — what the reader did while the command ran is
+    /// not in it.
+    #[tokio::test]
+    async fn the_range_starts_at_the_import_not_the_command() {
+        let r = rig().await;
+        let record = |what: &'static str| {
+            r.journal
+                .journal()
+                .record(what, b"x", None, Reversal::Irreversible, None, &Actor::User)
+        };
+        let command = record("command").await.expect("recorded");
+        let meanwhile = record("reader").await.expect("recorded");
+        let s = r.engine.ai_scratch().await.expect("scratch");
+        std::fs::write(s.dir.join("a"), b"a").expect("write");
+        let i = import(&r, &s).await;
+        assert!(command < meanwhile);
+        assert_eq!(i.from_seq, Some(meanwhile), "the floor is the head before");
+        assert!(i.upto_seq.expect("a range") > meanwhile);
+    }
+
+    /// Final review: a folder the command left unreadable comes in (the
+    /// scratch is opened up first) and the scratch still goes.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unreadable_folder_comes_in_and_the_scratch_goes() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = rig().await;
+        let s = r.engine.ai_scratch().await.expect("scratch");
+        let dir = s.dir.clone();
+        std::fs::create_dir(dir.join("d")).expect("mkdir");
+        std::fs::write(dir.join("d/f"), b"f").expect("write");
+        std::fs::set_permissions(dir.join("d"), std::fs::Permissions::from_mode(0o000))
+            .expect("chmod");
+        let i = import(&r, &s).await;
+        assert!(i.error.is_none(), "{:?}", i.error);
+        assert!(r.folder.path().join("d/f").exists());
+        std::fs::set_permissions(dir.join("d"), std::fs::Permissions::from_mode(0o000))
+            .expect("chmod again");
+        std::thread::spawn(move || drop(s)).join().expect("dropped");
+        assert!(!dir.exists(), "a closed folder does not keep the scratch");
+    }
+
+    /// Final review: a cancel mid-import answers what came in, never an
+    /// error that drops it.
+    #[tokio::test]
+    async fn a_cancelled_import_answers_what_it_did() {
+        let r = rig().await;
+        let s = r.engine.ai_scratch().await.expect("scratch");
+        std::fs::write(s.dir.join("a"), b"a").expect("write");
+        std::fs::write(s.dir.join("b"), b"b").expect("write");
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let i = r
+            .engine
+            .ai_import(&s, &r.here(), &Actor::User, &cancel)
+            .await
+            .expect("answers");
+        assert!(i.files.is_empty());
+        assert_eq!(i.left_out, 2);
+        assert!(matches!(i.error, Some(Error::Cancelled)), "{:?}", i.error);
     }
 
     #[tokio::test]

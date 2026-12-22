@@ -216,8 +216,7 @@ impl crate::Engine {
         );
         // Before it starts: a run cancelled or a client gone mid-command
         // must not leave a command that ran with no entry.
-        let seq = self
-            .journal_command(args, rc.here, sandboxed, &ctx.actor)
+        self.journal_command(args, rc.here, sandboxed, &ctx.actor)
             .await;
         let label = match &args.script {
             Some(s) => format!("{} script", lang_name(s.lang)),
@@ -235,16 +234,21 @@ impl crate::Engine {
         let brought = match &scratch {
             Some(s) if ran.killed.is_none() => {
                 let i = self.ai_import(s, rc.here, &ctx.actor, &ctx.cancel).await?;
-                events.push(AiRunEvent::Imported {
-                    step: rc.step,
-                    files: i.files.clone(),
-                    renamed: i.renamed,
-                    skipped: i.skipped,
-                    left_out: i.left_out,
-                    undo: seq
-                        .zip(i.upto_seq)
-                        .map(|(seq, upto_seq)| AiUndoRange { seq, upto_seq }),
-                });
+                // Nothing came and nothing was turned away (an `ls`): no
+                // "0 new files" turn after every command.
+                if !i.files.is_empty() || i.skipped > 0 || i.left_out > 0 {
+                    events.push(AiRunEvent::Imported {
+                        step: rc.step,
+                        files: i.files.clone(),
+                        renamed: i.renamed,
+                        skipped: i.skipped,
+                        left_out: i.left_out,
+                        undo: i
+                            .from_seq
+                            .zip(i.upto_seq)
+                            .map(|(seq, upto_seq)| AiUndoRange { seq, upto_seq }),
+                    });
+                }
                 Some(i)
             }
             _ => None,
@@ -393,18 +397,19 @@ impl crate::Engine {
     }
 
     /// One journal entry per command: no undo; the line (a script's
-    /// sha-256), where it wrote and the sandbox as its reference. Its seq,
-    /// the floor of an import's undo range. A journal that fails is logged;
-    /// the step stands.
+    /// sha-256), where it wrote and the sandbox as its reference. A journal
+    /// that fails is logged; the step stands.
     async fn journal_command(
         &self,
         args: &RunArgs,
         here: &VPath,
         sandboxed: bool,
         actor: &crate::journal::Actor,
-    ) -> Option<i64> {
+    ) {
         use sha2::Digest as _;
-        let journal = self.journal().await?;
+        let Some(journal) = self.journal().await else {
+            return;
+        };
         let writes = match args.writes {
             Writes::Out => "out",
             Writes::Here => "here",
@@ -423,7 +428,7 @@ impl crate::Engine {
             }),
         }
         .to_string();
-        journal
+        if let Err(e) = journal
             .journal()
             .record(
                 "command",
@@ -434,8 +439,9 @@ impl crate::Engine {
                 actor,
             )
             .await
-            .inspect_err(|e| tracing::warn!(error = %e, "ai command: not journaled"))
-            .ok()
+        {
+            tracing::warn!(error = %e, "ai command: not journaled");
+        }
     }
 
     /// Fills the queue the assistant's commands run on until `release` is

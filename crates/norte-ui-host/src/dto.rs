@@ -557,8 +557,10 @@ pub struct AssistantAskView {
     #[serde(default)]
     pub command: String,
     /// For a script (bridge 132, spec 2026-12-22), its text instead of
-    /// `command`: a masked row per line, at most [`ASSISTANT_CODE_LINES`]
-    /// and then one that counts the rest.
+    /// `command`: masked rows, all of it — a line longer than
+    /// [`ASSISTANT_CODE_ROW_BYTES`] continues on the next row (the cut one
+    /// ends in `↩`), and three or more blank lines are one row counting
+    /// them.
     #[serde(default)]
     pub body: Vec<String>,
     /// The "always" answer's label when it names programs (`always img2pdf
@@ -570,8 +572,8 @@ pub struct AssistantAskView {
     #[serde(default)]
     pub script: String,
     /// For a line that runs a file (bridge 132): `Runs this file:`, then
-    /// its first lines, masked, with `… cut` when there is more; empty
-    /// otherwise.
+    /// its first 16 KiB as rows like `body`'s, with `… cut` when there is
+    /// more; empty otherwise.
     #[serde(default)]
     pub file_text: Vec<String>,
     /// Where a command writes (bridge 132), translated; empty for any
@@ -585,9 +587,9 @@ pub struct AssistantAskView {
     pub writes_warn: bool,
 }
 
-/// The most lines of a script or a file a command card carries; the rest
-/// is counted in a last line.
-pub const ASSISTANT_CODE_LINES: usize = 400;
+/// The most bytes in one row of a command card's code: under the bridge's
+/// string cap, so a long line is split rather than clamped with `…`.
+pub const ASSISTANT_CODE_ROW_BYTES: usize = 1024;
 
 /// A skill the `/` picker offers (bridge 127).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
