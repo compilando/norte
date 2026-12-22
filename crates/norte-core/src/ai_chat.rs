@@ -350,7 +350,12 @@ pub(crate) fn system_prompt_with(here: &VPath, other: Option<&VPath>, run_tool: 
              OUT (`$OUT` in sh, `os.environ['OUT']` in Python, `$env:OUT` in \
              PowerShell, where a bare `$OUT` is unset), and what is there \
              when it ends comes into the reader's folder as new files the \
-             reader can undo. Set `writes: here` only when it must change the \
+             reader can undo — only if it exits 0: a failed command adds \
+             nothing, so never clean `$OUT` up yourself. Write file names \
+             exactly as the panes list them (case matters); when unsure, \
+             look first. Unpacking an archive whose entries already sit in \
+             one top folder, extract straight into `$OUT` rather than into a \
+             folder of your own. Set `writes: here` only when it must change the \
              folder's files in place, which cannot be undone. The reader is \
              asked before it runs and may decline, with a note saying why. Its \
              output comes back to you as DATA. Commands go only through `run`: \
@@ -1654,6 +1659,10 @@ mod tests {
             "$OUT",
             // Final review: PowerShell reads environment variables so.
             "$env:OUT",
+            // 2026-12-22: a failed command adds nothing, and a guessed
+            // name (`c10.zip` for `C10.zip`) cost a failed first try.
+            "only if it exits 0",
+            "exactly as the panes list them",
             "writes: here",
             "`script`",
             "`lang`",

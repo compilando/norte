@@ -53,7 +53,7 @@ plan); a scratch by default with `here` on request; anywhere, as ADR 0201.
   is not two innocent steps.
 - **`out`.** A private `0700` scratch per command, passed as `$OUT`. Under
   `bwrap` it is the only writable place besides the private `/tmp`, and the
-  folder is mounted read-only. When the command ends (any exit code, not
+  folder is mounted read-only. When the command ends WELL (exit 0, not
   cancelled, not timed out), what is in `$OUT` comes into the folder as
   creations through the engine: one journal batch, never over a name
   (`name (2).ext`), links/devices/dot names/nested repositories skipped,
@@ -94,6 +94,10 @@ Negative:
 - Code a script loads from other files on its own (`import`, `source` of a
   computed name) is out of any lexer's reach; asking every time is the
   whole guarantee, and the judgment is the reader's.
+- A failed command's partial result is dropped (decided 2026-12-22, after
+  `mkdir "$OUT/c10" && unzip c10.zip` landed an empty folder when the
+  archive was `C10.zip`): all or nothing. A script that wants to keep what
+  it managed ends with `exit 0` on purpose; the model is told so.
 - Old "always" grants cover `out` too; they were given for a stronger
   power, so that is less, not more.
 - A command's own journal entry stays irreversible: Undo removes what it

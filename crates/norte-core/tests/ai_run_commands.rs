@@ -179,6 +179,38 @@ async fn an_empty_out_sends_no_import_event() {
     assert!(result.contains("$OUT was empty"), "{result}");
 }
 
+/// A failed command adds nothing (ADR 0203, decided 2026-12-22): the
+/// `mkdir "$OUT/x" && unzip wrong.zip` that left an empty folder behind
+/// must not land it, and the model must read why.
+#[tokio::test]
+async fn a_failing_command_imports_nothing() {
+    let c = cmd(
+        &[
+            &script_call(
+                "sh",
+                "mkdir \"$OUT/x\"\nprintf a > \"$OUT/a\"\nexit 9\n",
+                "out",
+                0,
+            ),
+            ANSWER,
+        ],
+        enabled(),
+        false,
+    )
+    .await;
+    let (events, end) = go(&c, &c.here, once).await;
+    assert_eq!(end, TaskState::Completed);
+    assert_eq!(done(&events), Some((Some(9), None)), "{events:?}");
+    assert!(imported(&events).is_empty(), "{events:?}");
+    assert!(!c.dir.path().join("x").exists());
+    assert!(!c.dir.path().join("a").exists());
+    let result = request(&c, 1);
+    assert!(
+        result.contains("failed (exit 9); nothing was added"),
+        "{result}"
+    );
+}
+
 #[tokio::test]
 async fn here_mode_imports_nothing() {
     let c = cmd(&[&run_call("printf a > b.txt"), ANSWER], enabled(), false).await;

@@ -115,7 +115,7 @@ orden ejecute; un script pregunta siempre y nunca ofrece *siempre*. Sabe qué
 herramientas comunes hay instaladas, así que elige lo que hay.
 
 Por defecto una orden **escribe en `$OUT`**, una carpeta temporal privada:
-al terminar, lo que dejó ahí entra en la carpeta como ficheros nuevos —nunca
+al terminar bien (salida 0; una orden que falla no añade nada), lo que dejó ahí entra en la carpeta como ficheros nuevos —nunca
 encima de un nombre que ya existe— y el asistente muestra *N ficheros
 nuevos* con **Deshacer**, que los retira todos de una vez con la misma
 confirmación del journal. En Linux con `bwrap` la carpeta queda de solo
