@@ -1021,3 +1021,133 @@ async fn the_clock_stops_while_a_command_runs() {
         app.assistant.turns()
     );
 }
+
+// ---------- tables (ADR 0202) ----------
+
+/// A conversation whose run built a table of `rows` rows and three
+/// columns, the second cell of the first row `long`. Landed straight in
+/// the model: the panel paints whatever the daemon sent.
+fn with_table(rows: usize, long: &str) -> (App, Backend) {
+    use norte_proto::methods::{AiChatTurn, AiRunEvent, AiTable, AiTableRow};
+    let (mut app, backend) = rig(&[], true);
+    app.open_assistant();
+    app.assistant
+        .ask("take the fields", &vp("mem:///d"), None)
+        .expect("request");
+    let table = AiTable {
+        tool: "extract".into(),
+        columns: vec!["file".into(), "issuer".into(), "total".into()],
+        rows: (0..rows)
+            .map(|i| AiTableRow {
+                path: None,
+                cells: vec![
+                    format!("f{i}.pdf"),
+                    if i == 0 {
+                        long.to_owned()
+                    } else {
+                        "ACME".into()
+                    },
+                    "12.50".into(),
+                ],
+                failed: None,
+            })
+            .collect(),
+        at_least: false,
+        truncated: false,
+    };
+    let g = app.assistant.generation();
+    app.assistant.on_events(
+        g,
+        &[
+            AiRunEvent::Table { step: 1, table },
+            AiRunEvent::Turn {
+                turn: AiChatTurn::Answer {
+                    text: "done".into(),
+                },
+            },
+        ],
+    );
+    (app, backend)
+}
+
+/// Unfolds the table turn the way the reader does: cursor on it, Space.
+async fn unfold_table(app: &mut App, backend: &Backend) {
+    let at = app
+        .assistant
+        .turns()
+        .iter()
+        .position(|t| matches!(t, Turn::Table { .. }))
+        .expect("a table turn");
+    while app.assistant.cursor() > at {
+        app.assistant.up();
+    }
+    let mut work = InFlight::default();
+    press(
+        app,
+        backend,
+        &mut work,
+        crossterm::event::KeyCode::Char(' '),
+    )
+    .await;
+    assert!(
+        app.assistant.unfolded(app.assistant.first() + at),
+        "Space unfolds a table"
+    );
+}
+
+#[tokio::test]
+async fn a_table_shows_its_summary_folded() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (app, _backend) = with_table(3, "Initech");
+    let screen = painted(&app, 160, 40);
+    assert!(screen.contains("table: 3 rows · 0 failed"), "{screen}");
+    assert!(!screen.contains("issuer"), "folded: no header");
+}
+
+/// The screen as rows of `w` cells.
+fn painted_rows(app: &App, w: u16, h: u16) -> Vec<String> {
+    let flat: Vec<char> = painted(app, w, h).chars().collect();
+    flat.chunks(usize::from(w))
+        .map(|r| r.iter().collect())
+        .collect()
+}
+
+/// The panel is a slot beside the panes: whatever its width, a 200-char
+/// cell is cut and the column after it still shows.
+#[tokio::test]
+async fn unfolded_it_shows_the_columns_cut_to_the_width() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend) = with_table(2, &"x".repeat(200));
+    unfold_table(&mut app, &backend).await;
+    let rows = painted_rows(&app, 160, 40);
+    let screen = rows.join("\n");
+    let header = rows
+        .iter()
+        .find(|l| l.contains("issuer"))
+        .unwrap_or_else(|| panic!("a header: {screen}"));
+    assert!(
+        header.contains("file") && header.contains("total"),
+        "{header}"
+    );
+    let first = rows
+        .iter()
+        .find(|l| l.contains("f0.pdf"))
+        .unwrap_or_else(|| panic!("the first row: {screen}"));
+    assert!(first.contains('…'), "the long cell is cut: {first}");
+    assert!(
+        first.contains("12.50"),
+        "the next column still shows: {first}"
+    );
+    assert!(!first.contains(&"x".repeat(60)), "{first}");
+}
+
+#[tokio::test]
+async fn more_than_twenty_rows_say_how_many_more() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend) = with_table(25, "Initech");
+    unfold_table(&mut app, &backend).await;
+    let screen = painted(&app, 120, 80);
+    assert!(screen.contains("f19.pdf"), "{screen}");
+    assert!(!screen.contains("f20.pdf"), "{screen}");
+    assert!(screen.contains("… 5 more"), "{screen}");
+}

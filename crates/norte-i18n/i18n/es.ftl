@@ -895,6 +895,7 @@ assistant-egress-always = un sí permanente, ver Ajustes → IA
 assistant-egress-local = leído en esta máquina por { $provider }: { $files } ficheros · { $size }
 assistant-table-summary = tabla: { $rows } filas · { $failed } fallidas
 assistant-table-label-count = { $label } { $n }
+assistant-table-more = … { $n } más
 assistant-table-failed-unreadable = no se pudo leer
 assistant-table-failed-no-text = no tiene texto
 assistant-table-failed-provider = el modelo no respondió

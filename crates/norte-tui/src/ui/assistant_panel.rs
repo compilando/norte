@@ -164,10 +164,93 @@ fn step_text(row: &StepRow) -> String {
     norte_frontend::assistant::step_line(row, norte_i18n::active())
 }
 
-/// A run's table (ADR 0202): its summary line (`push` masks it).
-fn table_turn(table: &AiTable, push: &mut dyn FnMut(&str, &str, Role)) {
-    let summary = norte_frontend::assistant::table_summary(table, norte_i18n::active());
-    push("▦ ", &summary, Role::Info);
+/// The most rows an unfolded table shows; the rest are counted.
+const TABLE_ROWS_SHOWN: usize = 20;
+
+/// A run's table (ADR 0202): its summary line, and unfolded a header and
+/// up to [`TABLE_ROWS_SHOWN`] rows as columns that fit `width` cells.
+fn table_turn(
+    table: &AiTable,
+    unfolded: bool,
+    width: usize,
+    push: &mut dyn FnMut(&str, &str, Role),
+) {
+    let lang = norte_i18n::active();
+    let summary = norte_frontend::assistant::table_summary(table, lang);
+    push(if unfolded { "▾ " } else { "▸ " }, &summary, Role::Info);
+    if !unfolded {
+        return;
+    }
+    let cells = norte_frontend::assistant::table_cells(table, lang);
+    let shown = &cells[..cells.len().min(TABLE_ROWS_SHOWN + 1)];
+    let widths = column_widths(shown, width.saturating_sub(2));
+    for (i, row) in shown.iter().enumerate() {
+        let line: Vec<String> = row
+            .iter()
+            .zip(&widths)
+            .map(|(c, w)| fitted(c, *w))
+            .collect();
+        let role = if i == 0 { Role::Title } else { Role::Regular };
+        push("  ", line.join("  ").trim_end(), role);
+    }
+    let more = table.rows.len().saturating_sub(TABLE_ROWS_SHOWN);
+    if more > 0 {
+        push(
+            "  ",
+            &norte_i18n::ta_in(lang, "assistant-table-more", &[("n", &more.to_string())]),
+            Role::Info,
+        );
+    }
+}
+
+/// Each column's width in cells, two between columns, the line within
+/// `avail`: narrow columns keep their width, the rest share what is left
+/// equally. The name column never goes below 12.
+fn column_widths(rows: &[Vec<String>], avail: usize) -> Vec<usize> {
+    use unicode_width::UnicodeWidthStr;
+    let n = rows.first().map_or(0, Vec::len);
+    let natural: Vec<usize> = (0..n)
+        .map(|c| {
+            rows.iter()
+                .map(|r| r.get(c).map_or(0, |s| s.width()))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let mut room = avail.saturating_sub(2 * n.saturating_sub(1));
+    let mut widths = vec![0; n];
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&c| natural[c]);
+    for (k, &c) in order.iter().enumerate() {
+        let share = room / (n - k);
+        let floor = if c == 0 { 12 } else { 1 };
+        widths[c] = natural[c].min(share.max(floor));
+        room = room.saturating_sub(widths[c]);
+    }
+    widths
+}
+
+/// `s` in exactly `w` cells: padded, or cut with `…`.
+fn fitted(s: &str, w: usize) -> String {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    let mut out = String::new();
+    if s.width() <= w {
+        out.push_str(s);
+        out.push_str(&" ".repeat(w - s.width()));
+        return out;
+    }
+    let mut used = 0;
+    for c in s.chars() {
+        let cw = c.width().unwrap_or(0);
+        if used + cw + 1 > w {
+            break;
+        }
+        out.push(c);
+        used += cw;
+    }
+    out.push('…');
+    out.push_str(&" ".repeat(w.saturating_sub(used + 1)));
+    out
 }
 
 /// A `Steps` turn: one line folded, a row per step unfolded, and what a
@@ -352,7 +435,10 @@ fn conversation(
                     push("  ↗ ", &line, role);
                 }
             }
-            Turn::Table { table } => table_turn(table, &mut push),
+            Turn::Table { table } => {
+                let unfolded = a.unfolded(a.first() + i);
+                table_turn(table, unfolded, width, &mut push);
+            }
         }
     }
     after_the_turns(app, width, with_keyboard, &mut lines);

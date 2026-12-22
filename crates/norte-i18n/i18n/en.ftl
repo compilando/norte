@@ -892,6 +892,7 @@ assistant-egress-always = a standing yes, see Settings → AI
 assistant-egress-local = read on this machine by { $provider }: { $files } files · { $size }
 assistant-table-summary = table: { $rows } rows · { $failed } failed
 assistant-table-label-count = { $label } { $n }
+assistant-table-more = … { $n } more
 assistant-table-failed-unreadable = could not be read
 assistant-table-failed-no-text = no text in it
 assistant-table-failed-provider = the model did not answer

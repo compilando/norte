@@ -661,17 +661,17 @@ impl Assistant {
         &self.live
     }
 
-    /// Folds or unfolds the `Steps` turn numbered `abs`; `false` if that is
-    /// not a `Steps` turn still kept.
+    /// Folds or unfolds the `Steps` or `Table` turn numbered `abs`; `false`
+    /// if that is not such a turn still kept.
     pub fn toggle_unfold(&mut self, abs: usize) -> bool {
-        let is_steps = abs
+        let folds = abs
             .checked_sub(self.dropped)
             .and_then(|i| self.turns.get(i))
-            .is_some_and(|t| matches!(t, Turn::Steps { .. }));
-        if is_steps && !self.unfolded.remove(&abs) {
+            .is_some_and(|t| matches!(t, Turn::Steps { .. } | Turn::Table { .. }));
+        if folds && !self.unfolded.remove(&abs) {
             self.unfolded.insert(abs);
         }
-        is_steps
+        folds
     }
 
     /// Whether the turn numbered `abs` is shown unfolded.
