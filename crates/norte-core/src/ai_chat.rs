@@ -116,6 +116,63 @@ pub enum ToolCall {
     Read(FindArgs),
     /// Run a shell line, the reader asked first (`ai.run` only, ADR 0201).
     Run(RunArgs),
+    /// One label per selected file (`ai.run` under a skill that sends
+    /// content, ADR 0202).
+    Classify(ClassifyArgs),
+    /// Named values per selected file (same, ADR 0202).
+    Extract(ExtractArgs),
+    /// The run's table to a new file (`ai.run`, ADR 0202).
+    Export(ExportArgs),
+}
+
+/// The most labels or fields one call asks for.
+pub const ASK_MAX_NAMES: usize = 32;
+
+/// The longest label or field name, in characters.
+pub const ASK_NAME_MAX_CHARS: usize = 64;
+
+/// What a `classify` call asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassifyArgs {
+    /// Which files, as `find` selects them (files only).
+    pub find: FindArgs,
+    /// The closed list: at least two, distinct, trimmed.
+    pub labels: Vec<String>,
+    /// What decides the label, in the model's words.
+    pub question: String,
+}
+
+/// What an `extract` call asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtractArgs {
+    /// Which files, as `find` selects them (files only).
+    pub find: FindArgs,
+    /// The names of the values to take from each file: at least one.
+    pub fields: Vec<String>,
+    /// What the values mean, in the model's words.
+    pub question: String,
+}
+
+/// The file kinds `export` writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    /// Comma-separated values.
+    Csv,
+    /// An Excel workbook.
+    Xlsx,
+    /// A Markdown table.
+    Markdown,
+}
+
+/// What an `export` call asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportArgs {
+    /// The file kind.
+    pub format: ExportFormat,
+    /// The file's name without its extension: one name, no separator.
+    pub name: String,
+    /// Where to write it.
+    pub folder: VPath,
 }
 
 /// What a `run` call asked.
@@ -172,6 +229,9 @@ pub enum ReplyError {
     /// assistant may only create where the reader is looking.
     #[error("an assistant may only create folders inside the panes")]
     LeavesPanes,
+    /// A tool's arguments are not usable; the text says which and why.
+    #[error("bad arguments: {0}")]
+    BadArguments(String),
 }
 
 /// The marker that opens every tool result the model reads.
@@ -340,6 +400,56 @@ struct Raw {
     interactive: bool,
     #[serde(default)]
     timeout_s: u64,
+    // `classify`/`extract`/`export`'s fields (`ai.run`, ADR 0202).
+    #[serde(default)]
+    labels: Vec<String>,
+    #[serde(default)]
+    fields: Vec<String>,
+    #[serde(default)]
+    question: String,
+    #[serde(default)]
+    format: String,
+}
+
+/// A closed list of names as the model wrote it: trimmed, the empty and
+/// repeated ones dropped, at least `min`, at most [`ASK_MAX_NAMES`] of at
+/// most [`ASK_NAME_MAX_CHARS`] characters.
+fn names(what: &str, raw: Vec<String>, min: usize) -> Result<Vec<String>, ReplyError> {
+    let mut out: Vec<String> = Vec::new();
+    for n in raw {
+        let n = n.trim().to_owned();
+        if !n.is_empty() && !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    if out.len() < min {
+        return Err(ReplyError::BadArguments(format!(
+            "at least {min} {what}, distinct and not empty"
+        )));
+    }
+    if out.len() > ASK_MAX_NAMES || out.iter().any(|n| n.chars().count() > ASK_NAME_MAX_CHARS) {
+        return Err(ReplyError::BadArguments(format!(
+            "at most {ASK_MAX_NAMES} {what} of at most {ASK_NAME_MAX_CHARS} characters"
+        )));
+    }
+    Ok(out)
+}
+
+/// `export`'s file name: one name, nothing a path could make of it.
+fn export_name(raw: &str) -> Result<String, ReplyError> {
+    let n = raw.trim();
+    let bad = n.is_empty()
+        || n == "."
+        || n == ".."
+        || n.contains(['/', '\\'])
+        || n.chars().any(char::is_control)
+        || n.chars().count() > ASK_NAME_MAX_CHARS;
+    if bad {
+        return Err(ReplyError::BadArguments(
+            "export's name is one file name, without folders or extension".to_owned(),
+        ));
+    }
+    Ok(n.to_owned())
 }
 
 /// The JSON object of a reply: the whole trimmed text, or one fenced block
@@ -391,6 +501,13 @@ pub fn parse_reply(raw: &str, here: &VPath) -> Result<Reply, ReplyError> {
                     },
                 })
             };
+            // What `classify` and `extract` select: files only.
+            let files = || -> Result<FindArgs, ReplyError> {
+                Ok(FindArgs {
+                    kind: norte_proto::methods::AiFindKind::File,
+                    ..find()?
+                })
+            };
             Ok(Reply::Tool(match raw.tool.as_str() {
                 "list" => ToolCall::List(path()?),
                 "stat" => ToolCall::Stat(path()?),
@@ -404,6 +521,30 @@ pub fn parse_reply(raw: &str, here: &VPath) -> Result<Reply, ReplyError> {
                     why: raw.why,
                     interactive: raw.interactive,
                     timeout_s: raw.timeout_s,
+                }),
+                "classify" => ToolCall::Classify(ClassifyArgs {
+                    find: files()?,
+                    labels: names("labels", raw.labels.clone(), 2)?,
+                    question: raw.question.trim().to_owned(),
+                }),
+                "extract" => ToolCall::Extract(ExtractArgs {
+                    find: files()?,
+                    fields: names("fields", raw.fields.clone(), 1)?,
+                    question: raw.question.trim().to_owned(),
+                }),
+                "export" => ToolCall::Export(ExportArgs {
+                    format: match raw.format.as_str() {
+                        "csv" => ExportFormat::Csv,
+                        "xlsx" => ExportFormat::Xlsx,
+                        "md" => ExportFormat::Markdown,
+                        _ => {
+                            return Err(ReplyError::BadArguments(
+                                "export's format is csv, xlsx or md".to_owned(),
+                            ));
+                        }
+                    },
+                    name: export_name(&raw.name)?,
+                    folder: path()?,
                 }),
                 _ => return Err(ReplyError::UnknownTool),
             }))
@@ -962,6 +1103,87 @@ mod tests {
             ),
             "{r:?}"
         );
+    }
+
+    fn tool(json: &str) -> Result<Reply, ReplyError> {
+        parse_reply(&format!(r#"{{"kind":"tool",{json}}}"#), &here())
+    }
+
+    #[test]
+    fn classify_takes_find_fields_and_labels() {
+        let r = tool(
+            r#""tool":"classify","path":"docs","name":"*.pdf","recursive":true,"labels":["a","b"],"question":"which kind""#,
+        );
+        let Ok(Reply::Tool(ToolCall::Classify(a))) = r else {
+            panic!("{r:?}");
+        };
+        assert_eq!(
+            a.find.root,
+            VPath::parse("file:///home/ana/docs").expect("vpath")
+        );
+        assert_eq!(a.find.name, "*.pdf");
+        assert!(a.find.recursive);
+        assert_eq!(a.find.kind, norte_proto::methods::AiFindKind::File);
+        assert_eq!(a.labels, ["a", "b"]);
+        assert_eq!(a.question, "which kind");
+    }
+
+    #[test]
+    fn labels_and_fields_are_trimmed_deduplicated_and_bounded() {
+        let r = tool(r#""tool":"classify","labels":[" a ","a","","b"],"question":"q""#);
+        let Ok(Reply::Tool(ToolCall::Classify(a))) = r else {
+            panic!("{r:?}");
+        };
+        assert_eq!(a.labels, ["a", "b"]);
+        let many: Vec<String> = (0..33).map(|i| format!("\"l{i}\"")).collect();
+        let r = tool(&format!(
+            r#""tool":"classify","labels":[{}],"question":"q""#,
+            many.join(",")
+        ));
+        assert!(matches!(r, Err(ReplyError::BadArguments(_))), "{r:?}");
+        let long = "x".repeat(65);
+        let r = tool(&format!(
+            r#""tool":"extract","fields":["{long}"],"question":"q""#
+        ));
+        assert!(matches!(r, Err(ReplyError::BadArguments(_))), "{r:?}");
+    }
+
+    #[test]
+    fn classify_needs_two_labels_and_extract_one_field() {
+        let r = tool(r#""tool":"classify","labels":["a"],"question":"q""#);
+        assert!(matches!(r, Err(ReplyError::BadArguments(_))), "{r:?}");
+        let r = tool(r#""tool":"extract","fields":[],"question":"q""#);
+        assert!(matches!(r, Err(ReplyError::BadArguments(_))), "{r:?}");
+        let r = tool(r#""tool":"extract","fields":["issuer","month"],"question":"q""#);
+        let Ok(Reply::Tool(ToolCall::Extract(a))) = r else {
+            panic!("{r:?}");
+        };
+        assert_eq!(a.fields, ["issuer", "month"]);
+    }
+
+    #[test]
+    fn export_format_must_be_given_and_the_name_is_one_name() {
+        let r = tool(r#""tool":"export","format":"","name":"datos""#);
+        assert!(matches!(r, Err(ReplyError::BadArguments(_))), "{r:?}");
+        let r = tool(r#""tool":"export","format":"md","name":"datos","path":"out""#);
+        let Ok(Reply::Tool(ToolCall::Export(a))) = r else {
+            panic!("{r:?}");
+        };
+        assert_eq!(a.format, ExportFormat::Markdown);
+        assert_eq!(a.name, "datos");
+        assert_eq!(
+            a.folder,
+            VPath::parse("file:///home/ana/out").expect("vpath")
+        );
+        for bad in ["../x", "a/b", "", "..", ".", "a\\b"] {
+            let r = tool(
+                &format!(r#""tool":"export","format":"csv","name":"{bad}""#).replace('\\', "\\\\"),
+            );
+            assert!(
+                matches!(r, Err(ReplyError::BadArguments(_))),
+                "{bad}: {r:?}"
+            );
+        }
     }
 
     #[test]
