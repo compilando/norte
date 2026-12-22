@@ -454,7 +454,7 @@ fn export_name(raw: &str) -> Result<String, ReplyError> {
 
 /// The JSON object of a reply: the whole trimmed text, or one fenced block
 /// that is the whole text. Prose around it is not a reply.
-fn body(raw: &str) -> Option<&str> {
+pub(crate) fn body(raw: &str) -> Option<&str> {
     let t = raw.trim();
     if t.starts_with('{') {
         return Some(t);

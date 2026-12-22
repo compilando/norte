@@ -24,6 +24,7 @@ use crate::ai_chat::{
     parse_reply, settle, system_prompt_with, tool_error,
 };
 use crate::ai_consent::ConsentStore;
+use crate::ai_fanout::Ask;
 use crate::ai_read::{Out, ReadCtx, Reading};
 use crate::ai_skills::{Catalogue, Skill, TOOLS_KNOWN};
 use crate::scheduler::TaskCtx;
@@ -285,6 +286,98 @@ pub(crate) struct RunParts {
     pub(crate) consent: Arc<Mutex<ConsentStore>>,
 }
 
+/// What a tool that sends content gave back.
+struct Sent {
+    out: Outcome,
+    atts: Vec<norte_ai::Attachment>,
+    table: Option<norte_proto::methods::AiTable>,
+}
+
+impl Sent {
+    fn refused(why: &str) -> Self {
+        Self {
+            out: Outcome::refused(why),
+            atts: Vec::new(),
+            table: None,
+        }
+    }
+}
+
+/// `read`, `classify` or `extract`: only under a skill that sends content,
+/// never to a remote provider when the config says local only, and always
+/// through the consent and caps of [`ReadCtx`].
+#[allow(clippy::too_many_arguments)]
+async fn content_tool(
+    engine: &crate::Engine,
+    call: &ToolCall,
+    active: Option<&Skill>,
+    p: &AiRunParams,
+    roots: &[&VPath],
+    limits: AiRunLimits,
+    parts: &RunParts,
+    reading: &mut Reading,
+    out: &Out<'_>,
+    ctx: &TaskCtx,
+) -> Result<Sent, Error> {
+    let (provider, config) = (&parts.provider, &parts.config);
+    let tool = describe(call).0;
+    let Some(skill) = active.filter(|s| s.content == AiSkillContent::Send) else {
+        return Ok(Sent::refused(&format!(
+            "{tool} needs a skill that sends content"
+        )));
+    };
+    if config.local_only && !provider.is_local() {
+        return Ok(Sent::refused(
+            "this provider is not local and the config says local only",
+        ));
+    }
+    let rc = ReadCtx {
+        skill,
+        reader_chose: p.skill.as_deref() == Some(skill.name.as_str()),
+        roots,
+        config,
+        limits,
+        caps: provider.capabilities(),
+        consent: &parts.consent,
+        out: Out {
+            tx: out.tx,
+            task_id: out.task_id,
+        },
+        provider,
+    };
+    let (ask, find) = match call {
+        ToolCall::Read(args) => {
+            let (out, atts) = engine.ai_read(args, &rc, reading, ctx).await?;
+            return Ok(Sent {
+                out,
+                atts,
+                table: None,
+            });
+        }
+        ToolCall::Classify(a) => (
+            Ask::Classify {
+                labels: a.labels.clone(),
+                question: a.question.clone(),
+            },
+            &a.find,
+        ),
+        ToolCall::Extract(a) => (
+            Ask::Extract {
+                fields: a.fields.clone(),
+                question: a.question.clone(),
+            },
+            &a.find,
+        ),
+        _ => return Ok(Sent::refused(&format!("{tool} sends no content"))),
+    };
+    let (out, table) = engine.ai_fanout(&ask, find, &rc, reading, ctx).await?;
+    Ok(Sent {
+        out,
+        atts: Vec::new(),
+        table,
+    })
+}
+
 /// The egress line (if anything left), then the turn.
 fn finish(reading: &mut Reading, turn: AiChatTurn) -> Vec<AiRunEvent> {
     reading
@@ -417,8 +510,11 @@ async fn run_loop(
         let started = Instant::now();
         let mut chosen = None;
         let mut atts = Vec::new();
+        let mut built = None;
         let walks = match &call {
             ToolCall::Find(a) | ToolCall::Read(a) => Some(&a.root),
+            ToolCall::Classify(a) => Some(&a.find.root),
+            ToolCall::Extract(a) => Some(&a.find.root),
             _ => None,
         };
         let mut blocked = None;
@@ -445,33 +541,24 @@ async fn run_loop(
                     }
                 },
                 ToolCall::Find(args) => engine.ai_find(args, config, limits, ctx).await?,
-                ToolCall::Read(args) => match active.as_ref() {
-                    Some(skill) if skill.content == AiSkillContent::Send => {
-                        if config.local_only && !provider.is_local() {
-                            Outcome::refused(
-                                "this provider is not local and the config says local only",
-                            )
-                        } else {
-                            let rc = ReadCtx {
-                                skill,
-                                reader_chose: p.skill.as_deref() == Some(skill.name.as_str()),
-                                roots: &roots,
-                                config,
-                                limits,
-                                caps: provider.capabilities(),
-                                consent: &parts.consent,
-                                out: Out {
-                                    tx: out.tx,
-                                    task_id: out.task_id,
-                                },
-                            };
-                            let (o, a) = engine.ai_read(args, &rc, reading, ctx).await?;
-                            atts = a;
-                            o
-                        }
-                    }
-                    _ => Outcome::refused("read needs a skill that sends content"),
-                },
+                ToolCall::Read(_) | ToolCall::Classify(_) | ToolCall::Extract(_) => {
+                    let gave = content_tool(
+                        engine,
+                        &call,
+                        active.as_ref(),
+                        p,
+                        &roots,
+                        limits,
+                        parts,
+                        reading,
+                        out,
+                        ctx,
+                    )
+                    .await?;
+                    atts = gave.atts;
+                    built = gave.table;
+                    gave.out
+                }
                 ToolCall::Run(args) => {
                     let cc = crate::ai_cmd::engine::CmdCtx {
                         roots: &roots,
@@ -511,6 +598,8 @@ async fn run_loop(
             ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             find: out.find,
         }];
+        // The table rides right after its step's end (ADR 0202).
+        events.extend(built.map(|table| AiRunEvent::Table { step, table }));
         events.extend(reading.egress());
         send(events).await?;
         ctx.progress.update(|pr| pr.entries_done = u64::from(step));

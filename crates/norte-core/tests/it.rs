@@ -21,6 +21,8 @@ mod ai_rename;
 mod ai_run;
 #[path = "ai_run_commands.rs"]
 mod ai_run_commands;
+#[path = "ai_run_fanout.rs"]
+mod ai_run_fanout;
 #[path = "ai_text.rs"]
 mod ai_text;
 #[path = "backend_embedded.rs"]

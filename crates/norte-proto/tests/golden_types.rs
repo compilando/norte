@@ -1654,10 +1654,10 @@ fn check_methods_ai_tables(fixtures: &BTreeMap<String, Value>) {
     ragged.rows[0].cells.pop();
     assert!(ragged.check_carried().is_err());
     let mut renamed = table.clone();
-    renamed.columns[0] = "name".to_owned();
+    "name".clone_into(&mut renamed.columns[0]);
     assert!(renamed.check_carried().is_err());
     let mut other = table.clone();
-    other.tool = "read".to_owned();
+    "read".clone_into(&mut other.tool);
     assert!(other.check_carried().is_err());
     let mut long = table.clone();
     long.rows[0].cells[1] = "x".repeat(501);
