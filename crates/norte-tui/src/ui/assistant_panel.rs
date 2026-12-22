@@ -280,6 +280,11 @@ fn steps_turn(
     }
 }
 
+/// An import turn's line (spec 2026-12-22 §3).
+fn imported_row(t: &Turn) -> String {
+    norte_frontend::assistant::imported_summary(t, norte_i18n::active())
+}
+
 /// The egress line and its role: a warning when content went to a remote
 /// model.
 fn egress_row(e: &norte_frontend::assistant::Egress) -> (String, Role) {
@@ -438,6 +443,7 @@ fn conversation(
                 let unfolded = a.unfolded(a.first() + i);
                 table_turn(table, unfolded, width, &mut push);
             }
+            Turn::Imported { .. } => push("  ⇣ ", &imported_row(turn), Role::Info),
         }
     }
     after_the_turns(app, width, with_keyboard, &mut lines);

@@ -11,7 +11,8 @@ use std::collections::BTreeSet;
 use norte_proto::methods::{
     AI_ANSWER_NOTE_MAX, AI_CHAT_MAX_MESSAGES, AI_CHAT_MAX_TEXT_BYTES, AI_SKILL_NAME_MAX,
     AiChatMessage, AiChatRole, AiChatTurn, AiCommandKill, AiConsentHow, AiFindQuery, AiRowFailure,
-    AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent, AiRunParams, AiSkillInfo, AiTable,
+    AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent, AiRunParams, AiScript, AiScriptLang, AiSkillInfo,
+    AiTable, AiUndoRange, AiWrites,
 };
 use norte_proto::{TaskId, VPath};
 
@@ -58,6 +59,13 @@ pub enum Asking {
         offers_always: bool,
         /// What "always" would let run here without asking.
         programs: Vec<String>,
+        /// A script instead of the line: shown whole.
+        script: Option<AiScript>,
+        /// Where it may write.
+        writes: AiWrites,
+        /// The text of the folder file the line runs, and whether it is
+        /// only its start.
+        file_text: Option<(String, bool)>,
     },
 }
 
@@ -179,6 +187,22 @@ pub enum Turn {
         /// ([`table_cells`]).
         table: AiTable,
     },
+    /// What a command left in `$OUT`, now new files in the folder (spec
+    /// 2026-12-22 §3). Kept however the run ends — the files are there —
+    /// and never sent back.
+    Imported {
+        /// By their final names.
+        files: Vec<VPath>,
+        /// How many took a ` (n)` name.
+        renamed: u32,
+        /// Links, devices and names never imported.
+        skipped: u32,
+        /// Past the caps.
+        left_out: u32,
+        /// What Undo takes back (`journal.undo_after`); `None` without a
+        /// journal.
+        undo: Option<AiUndoRange>,
+    },
 }
 
 /// What Apply acts on: an order runs in the panes, a command opens in a
@@ -228,6 +252,8 @@ pub struct Assistant {
     live_egress: Option<Box<Egress>>,
     /// The run in flight's newest table. Boxed like the egress.
     live_table: Option<Box<AiTable>>,
+    /// What the run in flight's commands brought in, as turns to land.
+    live_imports: Vec<Turn>,
     /// "3" on a command card: the input is the note to the model, and this
     /// is the draft it replaced, given back after.
     noting: Option<String>,
@@ -357,6 +383,7 @@ impl Assistant {
         self.live_find = None;
         self.live_egress = None;
         self.live_table = None;
+        self.live_imports.clear();
         self.asking = None;
         let mut messages: Vec<AiChatMessage> = self
             .turns
@@ -367,7 +394,10 @@ impl Assistant {
                     Turn::Order { text, .. } => (AiChatRole::Assistant, text.as_str()),
                     Turn::Answer(s) => (AiChatRole::Assistant, s.as_str()),
                     Turn::Command { line, .. } => (AiChatRole::Assistant, line.as_str()),
-                    Turn::Failed(_) | Turn::Steps { .. } | Turn::Table { .. } => return None,
+                    Turn::Failed(_)
+                    | Turn::Steps { .. }
+                    | Turn::Table { .. }
+                    | Turn::Imported { .. } => return None,
                 };
                 Some(AiChatMessage {
                     role,
@@ -564,6 +594,7 @@ impl Assistant {
                 AiRunEvent::Table { table, .. } => {
                     self.live_table = Some(Box::new(table.clone()));
                 }
+                AiRunEvent::Imported { .. } => self.live_imports.extend(imported_turn(event)),
                 AiRunEvent::Turn { turn } => self.land_for(generation, Ok(turn.clone())),
                 // A later daemon's event: nothing this panel can show.
                 _ => {}
@@ -711,6 +742,10 @@ impl Assistant {
         if let Some(table) = table {
             self.push(Turn::Table { table: *table });
         }
+        // Unlike a table, kept on an error too: the files are there.
+        for t in std::mem::take(&mut self.live_imports) {
+            self.push(t);
+        }
         let turn = match res {
             Ok(AiChatTurn::Order { text, note }) => Turn::Order {
                 text,
@@ -758,6 +793,10 @@ impl Assistant {
         if let Some(e) = self.live_egress.take() {
             let line = egress_line(&e.provider, e.files, e.bytes, e.how, lang);
             self.push(Turn::Failed(line));
+        }
+        // Files a command already brought in stay, with their Undo.
+        for t in std::mem::take(&mut self.live_imports) {
+            self.push(t);
         }
         self.push(Turn::Failed(norte_i18n::t_in(lang, "assistant-cancelled")));
         true
@@ -1050,8 +1089,10 @@ fn asking_of(ask: &AiRunAsk) -> Option<Asking> {
             sandboxed,
             offers_always,
             programs,
-            // Painted in Task 9 of the scripts plan.
-            ..
+            script,
+            writes,
+            file_text,
+            file_cut,
         } => Asking::Command {
             line: line.clone(),
             cwd: cwd.clone(),
@@ -1060,6 +1101,9 @@ fn asking_of(ask: &AiRunAsk) -> Option<Asking> {
             sandboxed: *sandboxed,
             offers_always: *offers_always,
             programs: programs.clone(),
+            script: script.clone(),
+            writes: *writes,
+            file_text: file_text.clone().map(|t| (t, *file_cut)),
         },
         _ => return None,
     })
@@ -1076,6 +1120,9 @@ fn command_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
         sandboxed,
         offers_always,
         programs,
+        script,
+        writes,
+        file_text,
     } = asking
     else {
         return Vec::new();
@@ -1086,17 +1133,38 @@ fn command_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
     } else {
         "assistant-ask-command-not-isolated"
     });
-    let mut lines = vec![norte_i18n::ta_in(
-        lang,
-        "assistant-ask-command",
-        &[
-            ("cwd", &crate::path_display(cwd).0),
-            ("isolation", &isolation),
-            ("provider", provider),
-        ],
-    )];
-    // Every byte of it, a row per line of it.
-    lines.extend(line.split('\n').map(|l| format!("  {l}")));
+    let mut lines = vec![
+        norte_i18n::ta_in(
+            lang,
+            "assistant-ask-command",
+            &[
+                ("cwd", &crate::path_display(cwd).0),
+                ("isolation", &isolation),
+                ("provider", provider),
+            ],
+        ),
+        card_writes_line(*writes, *sandboxed, lang),
+    ];
+    match script {
+        // Every line of the code that would run, masked.
+        Some(s) => {
+            lines.push(norte_i18n::ta_in(
+                lang,
+                "assistant-card-script",
+                &[("lang", script_lang_name(s.lang))],
+            ));
+            lines.extend(masked_lines(&s.body));
+        }
+        // Every byte of it, a row per line of it.
+        None => lines.extend(line.split('\n').map(|l| format!("  {l}"))),
+    }
+    if let Some((text, cut)) = file_text {
+        lines.push(t("assistant-card-runs-file"));
+        lines.extend(masked_lines(text));
+        if *cut {
+            lines.push(format!("  {}", t("assistant-card-cut")));
+        }
+    }
     lines.push(norte_i18n::ta_in(
         lang,
         "assistant-ask-command-why",
@@ -1114,6 +1182,98 @@ fn command_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
         format!("1 {} · 3 {no}", t("assistant-ask-once"))
     });
     lines
+}
+
+/// The card's line on where a command writes (spec 2026-12-22 §3): new
+/// files that can be undone, unless nothing isolates it; or the folder
+/// itself. A mode from a later daemon reads as the folder: the cautious
+/// claim.
+#[must_use]
+pub fn card_writes_line(writes: AiWrites, sandboxed: bool, lang: norte_i18n::Lang) -> String {
+    norte_i18n::t_in(
+        lang,
+        match (writes, sandboxed) {
+            (AiWrites::Out, true) => "assistant-card-writes-out",
+            (AiWrites::Out, false) => "assistant-card-writes-out-open",
+            _ => "assistant-card-writes-here",
+        },
+    )
+}
+
+/// How a card names a script's language.
+fn script_lang_name(l: AiScriptLang) -> &'static str {
+    match l {
+        AiScriptLang::Sh => "sh",
+        AiScriptLang::Python => "python",
+        AiScriptLang::Powershell => "powershell",
+        AiScriptLang::Unknown => "?",
+    }
+}
+
+/// An `Imported` event as the turn it lands as.
+fn imported_turn(e: &AiRunEvent) -> Option<Turn> {
+    let AiRunEvent::Imported {
+        files,
+        renamed,
+        skipped,
+        left_out,
+        undo,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    Some(Turn::Imported {
+        files: files.clone(),
+        renamed: *renamed,
+        skipped: *skipped,
+        left_out: *left_out,
+        undo: *undo,
+    })
+}
+
+/// Code as card rows, indented, each one masked (`crate::display_name`):
+/// a control or bidi character in the model's code never reaches the
+/// screen as itself.
+fn masked_lines(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.lines()
+        .map(|l| format!("  {}", crate::display_name(l.as_bytes()).0))
+}
+
+/// An import turn in one line: `3 new files · 1 renamed · 2 left out`.
+/// Empty for any other turn.
+#[must_use]
+pub fn imported_summary(t: &Turn, lang: norte_i18n::Lang) -> String {
+    let Turn::Imported {
+        files,
+        renamed,
+        skipped,
+        left_out,
+        ..
+    } = t
+    else {
+        return String::new();
+    };
+    let mut s = norte_i18n::ta_in(
+        lang,
+        if files.len() == 1 {
+            "assistant-imported-one"
+        } else {
+            "assistant-imported"
+        },
+        &[("n", &files.len().to_string())],
+    );
+    for (n, id) in [
+        (renamed, "assistant-imported-renamed"),
+        (skipped, "assistant-imported-skipped"),
+        (left_out, "assistant-imported-left-out"),
+    ] {
+        if *n > 0 {
+            s.push_str(" · ");
+            s.push_str(&norte_i18n::ta_in(lang, id, &[("n", &n.to_string())]));
+        }
+    }
+    s
 }
 
 /// The card for a question, translated: what would leave and where, the
@@ -2023,6 +2183,180 @@ mod tests {
 
     fn card(a: &Assistant) -> Vec<String> {
         ask_lines(a.asking().expect("asking"), EN)
+    }
+
+    /// A card for `ask`, as the run would send it.
+    fn card_for(ask: AiRunAsk) -> Vec<String> {
+        let mut a = Assistant::default();
+        a.ask("haz", &here(), None).expect("request");
+        a.on_events(
+            a.generation(),
+            &[step(1, "run"), AiRunEvent::Ask { id: 7, ask }],
+        );
+        card(&a)
+    }
+
+    fn ask_with(
+        script: Option<norte_proto::methods::AiScript>,
+        writes: AiWrites,
+        sandboxed: bool,
+        file_text: Option<&str>,
+    ) -> AiRunAsk {
+        AiRunAsk::Command {
+            line: if script.is_some() {
+                String::new()
+            } else {
+                "sh x.sh".into()
+            },
+            cwd: VPath::parse("file:///home/d").expect("wire"),
+            why: "w".into(),
+            provider: "claude".into(),
+            sandboxed,
+            offers_always: false,
+            programs: Vec::new(),
+            script,
+            writes,
+            file_text: file_text.map(str::to_owned),
+            file_cut: file_text.is_some(),
+        }
+    }
+
+    /// Spec 2026-12-22 §3: the card says where a command writes, in its
+    /// own line — and that "out" without a sandbox is not a promise.
+    #[test]
+    fn the_card_says_where_it_writes() {
+        for (writes, sandboxed, says) in [
+            (AiWrites::Out, true, "assistant-card-writes-out"),
+            (AiWrites::Out, false, "assistant-card-writes-out-open"),
+            (AiWrites::Here, true, "assistant-card-writes-here"),
+            (AiWrites::Unknown, true, "assistant-card-writes-here"),
+        ] {
+            assert_eq!(
+                card_writes_line(writes, sandboxed, EN),
+                norte_i18n::t_in(EN, says)
+            );
+            let lines = card_for(ask_with(None, writes, sandboxed, None));
+            assert!(
+                lines.contains(&norte_i18n::t_in(EN, says)),
+                "{says}: {lines:?}"
+            );
+        }
+    }
+
+    /// A script, and a file a line runs, are shown line by line, each one
+    /// masked: a bidi override in the code never reaches the card.
+    #[test]
+    fn script_lines_are_masked() {
+        let script = norte_proto::methods::AiScript {
+            lang: norte_proto::methods::AiScriptLang::Python,
+            body: "print('a')\nx = '\u{202e}gpj.exe'\n".into(),
+        };
+        let lines = card_for(ask_with(Some(script), AiWrites::Out, true, None));
+        let all = lines.join("\n");
+        assert!(all.contains("python script"), "{all}");
+        assert!(all.contains("print('a')"), "{all}");
+        assert!(!all.contains('\u{202e}'), "{all}");
+        let lines = card_for(ask_with(
+            None,
+            AiWrites::Here,
+            true,
+            Some("echo hi\n\u{202e}rm -rf x\n"),
+        ));
+        let all = lines.join("\n");
+        assert!(all.contains("sh x.sh"), "{all}");
+        assert!(all.contains("Runs this file:"), "{all}");
+        assert!(all.contains("echo hi"), "{all}");
+        assert!(all.contains("… cut"), "{all}");
+        assert!(!all.contains('\u{202e}'), "{all}");
+    }
+
+    fn imported(step: u32, n: usize) -> AiRunEvent {
+        AiRunEvent::Imported {
+            step,
+            files: (0..n)
+                .map(|i| VPath::parse(&format!("file:///home/d/f{i}.pdf")).expect("wire"))
+                .collect(),
+            renamed: 1,
+            skipped: 0,
+            left_out: 2,
+            undo: Some(AiUndoRange {
+                seq: 10,
+                upto_seq: 12,
+            }),
+        }
+    }
+
+    /// Spec 2026-12-22 §3: what a command brought in is a turn of its own,
+    /// with the range its Undo takes; never sent back to the model.
+    #[test]
+    fn an_import_is_a_turn_with_its_undo() {
+        let mut a = Assistant::default();
+        a.ask("haz", &here(), None).expect("request");
+        a.on_events(a.generation(), &[step(1, "run"), imported(1, 3)]);
+        a.land(Ok(AiChatTurn::Answer {
+            text: "hecho".into(),
+        }));
+        let i = a
+            .turns()
+            .iter()
+            .position(|t| matches!(t, Turn::Imported { .. }))
+            .expect("an import turn");
+        let Turn::Imported {
+            files,
+            undo,
+            left_out,
+            ..
+        } = &a.turns()[i]
+        else {
+            unreachable!()
+        };
+        assert_eq!(files.len(), 3);
+        assert_eq!(*left_out, 2);
+        assert_eq!(
+            *undo,
+            Some(AiUndoRange {
+                seq: 10,
+                upto_seq: 12
+            })
+        );
+        assert!(
+            matches!(a.turns()[i + 1], Turn::Answer(_)),
+            "before the answer"
+        );
+        let summary = imported_summary(&a.turns()[i], EN);
+        assert!(summary.contains("3 new files"), "{summary}");
+        assert!(summary.contains('1') && summary.contains('2'), "{summary}");
+        let next = a.ask("otra", &here(), None).expect("request");
+        assert!(
+            next.messages.iter().all(|m| !m.text.contains("f0.pdf")),
+            "{next:?}"
+        );
+    }
+
+    /// The files are in the folder however the run ends: a cancel keeps
+    /// the import as a landed turn, with its Undo, not a live one lost.
+    #[test]
+    fn a_cancelled_run_keeps_no_import_turn_unlanded() {
+        let mut a = Assistant::default();
+        a.ask("haz", &here(), None).expect("request");
+        a.on_events(a.generation(), &[step(1, "run"), imported(1, 1)]);
+        assert!(a.cancel(EN));
+        assert!(
+            a.turns()
+                .iter()
+                .any(|t| matches!(t, Turn::Imported { undo: Some(_), .. })),
+            "{:?}",
+            a.turns()
+        );
+        // And the next run starts with none of it live.
+        a.ask("otra", &here(), None).expect("request");
+        a.land(Ok(AiChatTurn::Answer { text: "ok".into() }));
+        let n = a
+            .turns()
+            .iter()
+            .filter(|t| matches!(t, Turn::Imported { .. }))
+            .count();
+        assert_eq!(n, 1);
     }
 
     #[test]

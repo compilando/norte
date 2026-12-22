@@ -242,6 +242,12 @@ impl State {
                 more_rows(table.rows.len(), self.lang),
                 String::new(),
             ),
+            Turn::Imported { .. } => (
+                "imported",
+                norte_frontend::assistant::imported_summary(t, self.lang),
+                String::new(),
+                String::new(),
+            ),
         };
         // An order or a command is ONE line the reader applies: a
         // break in it stays visible as `�`. Prose keeps its lines.
