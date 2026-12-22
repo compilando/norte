@@ -89,6 +89,10 @@ impl AiProvider for WithCaps {
         self.o.apply(self.inner.capabilities())
     }
 
+    fn attach_limits(&self) -> AttachLimits {
+        self.inner.attach_limits()
+    }
+
     fn is_local(&self) -> bool {
         self.inner.is_local()
     }
@@ -103,6 +107,36 @@ impl AiProvider for WithCaps {
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, AiError> {
         self.inner.list_models().await
+    }
+}
+
+/// What a provider accepts as an attached file.
+///
+/// ```
+/// use norte_ai::AttachLimits;
+/// let l = AttachLimits::default();
+/// assert!(l.image_mimes.contains(&"image/gif"));
+/// assert_eq!(l.image_max, 5 * 1024 * 1024);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttachLimits {
+    /// The image types it takes.
+    pub image_mimes: &'static [&'static str],
+    /// The largest image, in bytes.
+    pub image_max: u64,
+    /// The largest PDF, in bytes.
+    pub pdf_max: u64,
+}
+
+impl Default for AttachLimits {
+    /// The common ground of the hosted APIs: PNG, JPEG, WebP and GIF, 5 MiB
+    /// an image, 32 MiB a PDF.
+    fn default() -> Self {
+        Self {
+            image_mimes: &["image/png", "image/jpeg", "image/webp", "image/gif"],
+            image_max: 5 * 1024 * 1024,
+            pdf_max: 32 * 1024 * 1024,
+        }
     }
 }
 
@@ -360,6 +394,13 @@ pub trait AiProvider: Send + Sync {
     /// Declared capabilities — the core consults this, it does not probe the
     /// network.
     fn capabilities(&self) -> AiCaps;
+
+    /// What the provider accepts as an attached file (spec 2026-12-22 §4):
+    /// the core does not send what would be refused, and tells the model
+    /// how to get past it. Default: [`AttachLimits::default`].
+    fn attach_limits(&self) -> AttachLimits {
+        AttachLimits::default()
+    }
 
     /// `true` if the provider runs LOCALLY (Ollama on loopback): the core's
     /// `local_only` mode (spec §9) only lets through the ones that are.

@@ -358,6 +358,7 @@ async fn content_tool(
         config,
         limits,
         caps: provider.capabilities(),
+        attach: provider.attach_limits(),
         consent: &parts.consent,
         out: Out {
             tx: out.tx,

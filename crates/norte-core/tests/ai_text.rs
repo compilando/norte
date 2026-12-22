@@ -248,6 +248,18 @@ async fn a_file_over_the_byte_cap_is_too_big() {
     assert!(matches!(got, Err(Unread::TooBig)), "{got:?}");
 }
 
+/// Spec 2026-12-22 §4: GIF is an image by its magic, both versions.
+#[test]
+fn gif_is_an_image() {
+    for magic in [&b"GIF87a\x01\0"[..], b"GIF89a\x01\0"] {
+        assert_eq!(
+            kind_of(&vp("mem:///d/anim.bin"), magic),
+            DocKind::Image("image/gif")
+        );
+    }
+    assert_eq!(kind_of(&vp("mem:///d/x.gif"), b"GIF8"), DocKind::Other);
+}
+
 #[test]
 fn kind_by_magic_beats_a_wrong_extension() {
     assert_eq!(kind_of(&vp("mem:///d/a.txt"), b"%PDF-1.7\n"), DocKind::Pdf);

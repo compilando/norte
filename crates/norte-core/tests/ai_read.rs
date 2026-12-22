@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use norte_ai::AiCaps;
+use norte_ai::{AiCaps, AttachLimits};
 use norte_core::ai::AiConfig;
 use norte_core::ai_read::AnswerError;
 use norte_core::ai_run::AiRunLimits;
@@ -19,7 +19,7 @@ use norte_proto::{TaskState, VPath};
 use norte_testkit::MemProvider;
 use norte_vfs::Provider;
 
-use super::ai_run::{ANSWER, Rig, builtins, enabled, rig_with, run};
+use super::ai_run::{ANSWER, Rig, builtins, enabled, rig_attach, rig_with, run};
 
 fn vp(s: &str) -> VPath {
     VPath::parse(s).expect("wire")
@@ -324,6 +324,77 @@ async fn a_vision_provider_gets_the_image_as_an_attachment() {
             .any(|f| f == &["image/png".to_owned()]),
         "{:?}",
         r.files.lock().unwrap()
+    );
+}
+
+/// What the model was told after a read whose files were all refused.
+async fn read_refused(call: &str, file: &str, body: &[u8], attach: AttachLimits) -> Rig {
+    let r = rig_attach(
+        Arc::new(norte_core::Engine::new()),
+        &[Some(call), Some(ANSWER)],
+        denied(),
+        false,
+        REMOTE | AiCaps::VISION,
+        attach,
+    );
+    docs(&r.mem).await;
+    put(&r.mem, file, body).await;
+    go(
+        &r,
+        run("mira", Some("read")),
+        AiRunLimits::default(),
+        |_| AiRunAnswer::Once,
+    )
+    .await;
+    assert!(
+        r.files.lock().unwrap().iter().all(Vec::is_empty),
+        "nothing attached: {:?}",
+        r.files.lock().unwrap()
+    );
+    r
+}
+
+/// Spec 2026-12-22 §4: an image over the provider's limit is not sent,
+/// and the model learns why and how to get past it.
+#[tokio::test]
+async fn an_image_over_the_limit_is_not_read_and_says_why() {
+    let mut big = b"\x89PNG\r\n\x1a\n".to_vec();
+    big.resize(3 * 1024 * 1024, 0);
+    let attach = AttachLimits {
+        image_max: 2 * 1024 * 1024,
+        ..AttachLimits::default()
+    };
+    let r = read_refused(&read("*.png"), "mem:///d/big.png", &big, attach).await;
+    assert!(
+        sent(
+            &r,
+            "too large for this model (3.0 MB, limit 2 MB); make a smaller copy into $OUT first"
+        ),
+        "{:?}",
+        r.seen.lock().unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_mime_the_provider_does_not_take_says_convert() {
+    let attach = AttachLimits {
+        image_mimes: &["image/png", "image/jpeg"],
+        ..AttachLimits::default()
+    };
+    let r = read_refused(
+        &read("*.gif"),
+        "mem:///d/a.gif",
+        b"GIF89a\x01\0\x01\0",
+        attach,
+    )
+    .await;
+    assert!(
+        sent(
+            &r,
+            "not a format this model takes (image/gif); convert a copy into $OUT first"
+        ),
+        "{:?}",
+        r.seen.lock().unwrap()
     );
 }
 
