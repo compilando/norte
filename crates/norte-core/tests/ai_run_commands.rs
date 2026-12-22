@@ -78,6 +78,7 @@ fn params(here: &VPath) -> AiRunParams {
         here: here.clone(),
         other: None,
         skill: None,
+        table: None,
     }
 }
 

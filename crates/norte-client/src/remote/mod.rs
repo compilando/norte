@@ -4212,6 +4212,7 @@ mod tests {
             here: VPath::parse("mem:///").expect("wire"),
             other: None,
             skill: None,
+            table: None,
         };
         assert!(matches!(
             backend.ai_run(&params).await.map(|_| ()),

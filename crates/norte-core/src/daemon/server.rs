@@ -6244,6 +6244,11 @@ async fn handle_ai_run(
             methods::AI_SKILL_NAME_MAX
         )));
     }
+    if let Some(table) = &p.table {
+        table
+            .check_carried()
+            .map_err(|why| invalid_params(why.to_owned()))?;
+    }
     read_gate(actor, &p.here, shared)?;
     if let Some(other) = &p.other {
         read_gate(actor, other, shared)?;

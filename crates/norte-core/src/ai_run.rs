@@ -658,6 +658,7 @@ mod tests {
             here: VPath::parse("file:///home/ana").expect("vpath"),
             other: None,
             skill: None,
+            table: None,
         }
     }
 

@@ -196,6 +196,69 @@
     "line": "du -sh *",
     "sandboxed": true
   },
+  "ai_run_event_table": {
+    "kind": "table",
+    "step": 2,
+    "table": {
+      "tool": "classify",
+      "columns": ["file", "label"],
+      "rows": [
+        {
+          "path": "file:///casa/docs/a.pdf",
+          "cells": ["a.pdf", "payslip"]
+        },
+        {
+          "path": "file:///casa/docs/b.pdf",
+          "cells": ["b.pdf", ""],
+          "failed": "invalid"
+        }
+      ],
+      "at_least": false,
+      "truncated": false
+    }
+  },
+  "ai_run_params_table": {
+    "messages": [{ "role": "user", "text": "exporta eso a csv" }],
+    "here": "file:///casa/docs",
+    "other": null,
+    "table": {
+      "tool": "classify",
+      "columns": ["file", "label"],
+      "rows": [
+        {
+          "path": "file:///casa/docs/a.pdf",
+          "cells": ["a.pdf", "payslip"]
+        },
+        {
+          "path": "file:///casa/docs/b.pdf",
+          "cells": ["b.pdf", ""],
+          "failed": "invalid"
+        }
+      ],
+      "at_least": false,
+      "truncated": false
+    }
+  },
+  "ai_row_failure_unreadable": "unreadable",
+  "ai_row_failure_no_text": "no_text",
+  "ai_row_failure_provider": "provider",
+  "ai_row_failure_invalid": "invalid",
+  "ai_row_failure_later": "from_the_future",
+  "ai_run_event_table_later_failure": {
+    "kind": "table",
+    "step": 2,
+    "table": {
+      "tool": "extract",
+      "columns": ["file", "issuer"],
+      "rows": [
+        {
+          "path": "file:///casa/docs/a.pdf",
+          "cells": ["a.pdf", ""],
+          "failed": "from_the_future"
+        }
+      ]
+    }
+  },
   "ai_run_event_command_done_exit": {
     "kind": "command_done",
     "step": 3,

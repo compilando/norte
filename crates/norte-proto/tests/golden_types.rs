@@ -1318,10 +1318,11 @@ fn golden_methods() {
     // each way it ends, a no with a note, command grants, a grant with no
     // kind, and a later value of each new vocabulary. 299 → 303: an ask
     // offering no "always", a command dead by a signal, and both later
-    // values nested.
+    // values nested. 303 → 311: tables (ADR 0202) — the event, the table a
+    // run carries, each failure category and a later one, alone and nested.
     assert_eq!(
         fixtures.len(),
-        303,
+        311,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -1445,6 +1446,7 @@ fn check_methods_ai_run(fixtures: &BTreeMap<String, Value>) {
         here: vpath("file:///casa/docs"),
         other: None,
         skill: skill.map(str::to_owned),
+        table: None,
     };
     check_one(fixtures, "ai_run_params", &params(None));
     check_one(fixtures, "ai_run_params_skill", &params(Some("count")));
@@ -1617,6 +1619,90 @@ fn check_methods_ai_documents(fixtures: &BTreeMap<String, Value>) {
     check_methods_ai_consents(fixtures);
     check_methods_ai_documents_later(fixtures);
     check_methods_ai_commands(fixtures);
+    check_methods_ai_tables(fixtures);
+}
+
+/// The assistant's tables (1.1.0, ADR 0202): the event, the table a run
+/// carries, one fixture per failure category and a later one.
+fn check_methods_ai_tables(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::{
+        AiChatMessage, AiChatRole, AiRowFailure, AiRunEvent, AiRunParams, AiTable, AiTableRow,
+    };
+    let table = AiTable {
+        tool: "classify".to_owned(),
+        columns: vec!["file".to_owned(), "label".to_owned()],
+        rows: vec![
+            AiTableRow {
+                path: Some(vpath("file:///casa/docs/a.pdf")),
+                cells: vec!["a.pdf".to_owned(), "payslip".to_owned()],
+                failed: None,
+            },
+            AiTableRow {
+                path: Some(vpath("file:///casa/docs/b.pdf")),
+                cells: vec!["b.pdf".to_owned(), String::new()],
+                failed: Some(AiRowFailure::Invalid),
+            },
+        ],
+        at_least: false,
+        truncated: false,
+    };
+    assert_eq!(table.failed(), 1);
+    assert_eq!(table.check_carried(), Ok(()));
+    // A carried table is client input: ragged rows, a missing `file`
+    // column, an unknown tool are refused before any task starts.
+    let mut ragged = table.clone();
+    ragged.rows[0].cells.pop();
+    assert!(ragged.check_carried().is_err());
+    let mut renamed = table.clone();
+    renamed.columns[0] = "name".to_owned();
+    assert!(renamed.check_carried().is_err());
+    let mut other = table.clone();
+    other.tool = "read".to_owned();
+    assert!(other.check_carried().is_err());
+    let mut long = table.clone();
+    long.rows[0].cells[1] = "x".repeat(501);
+    assert!(long.check_carried().is_err());
+    check_one(
+        fixtures,
+        "ai_run_event_table",
+        &AiRunEvent::Table {
+            step: 2,
+            table: table.clone(),
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_run_params_table",
+        &AiRunParams {
+            messages: vec![AiChatMessage {
+                role: AiChatRole::User,
+                text: "exporta eso a csv".to_owned(),
+            }],
+            here: vpath("file:///casa/docs"),
+            other: None,
+            skill: None,
+            table: Some(table),
+        },
+    );
+    for (name, failure) in [
+        ("ai_row_failure_unreadable", AiRowFailure::Unreadable),
+        ("ai_row_failure_no_text", AiRowFailure::NoText),
+        ("ai_row_failure_provider", AiRowFailure::Provider),
+        ("ai_row_failure_invalid", AiRowFailure::Invalid),
+    ] {
+        check_one(fixtures, name, &failure);
+    }
+    let later: AiRowFailure =
+        serde_json::from_value(fixtures["ai_row_failure_later"].clone()).expect("reads");
+    assert_eq!(later, AiRowFailure::Unknown);
+    // Nested: a client that knows tables but not a newer category.
+    let nested: AiRunEvent =
+        serde_json::from_value(fixtures["ai_run_event_table_later_failure"].clone())
+            .expect("reads");
+    let AiRunEvent::Table { table, .. } = nested else {
+        panic!("{nested:?}");
+    };
+    assert_eq!(table.rows[0].failed, Some(AiRowFailure::Unknown));
 }
 
 /// Running commands (1.1.0, ADR 0201): the card, the live tail, the

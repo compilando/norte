@@ -375,6 +375,7 @@ impl Assistant {
             here: here.clone(),
             other: other.cloned(),
             skill,
+            table: None,
         })
     }
 
