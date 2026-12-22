@@ -267,6 +267,61 @@ describe("the assistant's steps", () => {
     expect(lastActionable(view({ turns: [steps({})] }))).toBe(-1);
   });
 
+  // The table a run built (bridge 131, ADR 0202).
+  const table = (over: Partial<AssistantTurnView>): AssistantTurnView => ({
+    kind: "table",
+    text: "table: 2 rows · 1 failed",
+    note: "",
+    written_for: "",
+    shell: "",
+    unfolded: false,
+    columns: ["file", "issuer"],
+    cells: [
+      ["a.pdf", "<b>ACME</b>"],
+      ["b.pdf", "no text in it"],
+    ],
+    failed: [false, true],
+    ...over,
+  });
+
+  it("paints a table with headers and failed rows", () => {
+    const { dom, screen } = rig();
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader, table({ unfolded: true, note: "… 5 more" })], first: 0 }),
+    );
+    const t = dom.scroller.querySelector("table.assistant-table") as HTMLTableElement;
+    const heads = [...t.querySelectorAll("th")];
+    expect(heads.map((h) => h.textContent)).toEqual(["file", "issuer"]);
+    expect(heads.every((h) => h.getAttribute("scope") === "col")).toBe(true);
+    const rows = [...t.querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(2);
+    // Cells are text, never markup.
+    expect(rows[0]?.querySelectorAll("td")[1]?.textContent).toBe("<b>ACME</b>");
+    expect(t.querySelector("b")).toBeNull();
+    expect(rows.map((r) => r.hasAttribute("data-failed"))).toEqual([false, true]);
+    expect(dom.scroller.textContent).toContain("… 5 more");
+  });
+
+  it("the summary unfolds it", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader, table({ note: "… 5 more" })], first: 3 }),
+    );
+    expect(dom.scroller.querySelector("table")).toBeNull();
+    expect(dom.scroller.textContent).not.toContain("… 5 more");
+    const toggle = dom.scroller.querySelector(
+      ".assistant-table-toggle",
+    ) as HTMLButtonElement;
+    expect(toggle.textContent).toContain("table: 2 rows · 1 failed");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click();
+    expect(sent).toEqual([{ action: "assistant_unfold", slot_id: 7, turn: 4 }]);
+  });
+
   it("lists matching skills under a slash", () => {
     const { dom, screen } = rig();
     const skills = [

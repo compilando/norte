@@ -123,6 +123,42 @@ async fn drive_run(
     tell(&mailbox, Background::AssistantEnded(generation, why)).await;
 }
 
+/// A table's header, its first [`crate::dto::ASSISTANT_TABLE_ROWS`] rows
+/// and which of them failed, every cell masked (`table_cells`) and clamped.
+fn table_view(
+    table: &norte_proto::methods::AiTable,
+    lang: norte_i18n::Lang,
+) -> (Vec<String>, Vec<Vec<String>>, Vec<bool>) {
+    let mut grid = norte_frontend::assistant::table_cells(table, lang).into_iter();
+    let columns = grid
+        .next()
+        .unwrap_or_default()
+        .into_iter()
+        .map(clamp_display)
+        .collect();
+    let rows = crate::dto::ASSISTANT_TABLE_ROWS;
+    let cells = grid
+        .take(rows)
+        .map(|r| r.into_iter().map(clamp_display).collect())
+        .collect();
+    let failed = table
+        .rows
+        .iter()
+        .take(rows)
+        .map(|r| r.failed.is_some())
+        .collect();
+    (columns, cells, failed)
+}
+
+/// `… N more` for the rows a snapshot leaves out; empty when none.
+fn more_rows(rows: usize, lang: norte_i18n::Lang) -> String {
+    let more = rows.saturating_sub(crate::dto::ASSISTANT_TABLE_ROWS);
+    if more == 0 {
+        return String::new();
+    }
+    norte_i18n::ta_in(lang, "assistant-table-more", &[("n", &more.to_string())])
+}
+
 /// What file content a run sent, as its `steps` turn's note; empty when
 /// nothing left.
 fn egress_note(e: Option<&norte_frontend::assistant::Egress>, lang: norte_i18n::Lang) -> String {
@@ -139,7 +175,6 @@ fn shown(s: &str) -> String {
 impl State {
     /// The panel's projection.
     pub(super) fn assistant_view(&self, id: u32) -> crate::dto::AssistantSlotView {
-        use norte_frontend::assistant::{see_found, step_line};
         let here = self.slot().pane.dir().clone();
         let first = self.assistant.first();
         let turns = self
@@ -147,83 +182,13 @@ impl State {
             .turns()
             .iter()
             .enumerate()
-            .map(|(i, t)| {
-                let (kind, text, note, written_for) = match t {
-                    Turn::Reader(s) => ("reader", s.clone(), String::new(), String::new()),
-                    Turn::Order {
-                        text,
-                        note,
-                        written_for,
-                    } => {
-                        let w = if *written_for == here {
-                            String::new()
-                        } else {
-                            let (dir, _) = norte_frontend::path_display(written_for);
-                            norte_i18n::ta_in(self.lang, "assistant-written-for", &[("dir", &dir)])
-                        };
-                        ("order", text.clone(), note.clone(), w)
-                    }
-                    Turn::Answer(s) => ("answer", s.clone(), String::new(), String::new()),
-                    Turn::Command { line, why, .. } => {
-                        ("command", line.clone(), why.clone(), String::new())
-                    }
-                    Turn::Failed(s) => ("failed", s.clone(), String::new(), String::new()),
-                    // The note says what file content left, if any.
-                    Turn::Steps {
-                        rows, ms, egress, ..
-                    } => (
-                        "steps",
-                        norte_frontend::assistant::steps_summary(rows, *ms, self.lang),
-                        egress_note(egress.as_ref(), self.lang),
-                        String::new(),
-                    ),
-                    Turn::Table { table } => (
-                        "table",
-                        norte_frontend::assistant::table_summary(table, self.lang),
-                        String::new(),
-                        String::new(),
-                    ),
-                };
-                // An order or a command is ONE line the reader applies: a
-                // break in it stays visible as `�`. Prose keeps its lines.
-                let text = if kind == "order" || kind == "command" {
-                    norte_encoding::mask_terminal_hazards(&text)
-                } else {
-                    norte_encoding::mask_terminal_hazards_keep_lines(&text)
-                };
-                let shell = match t {
-                    Turn::Command { shell, .. } => norte_encoding::mask_terminal_hazards(shell),
-                    _ => String::new(),
-                };
-                let (rows, unfolded, found) = match t {
-                    Turn::Steps { rows, find, .. } => (
-                        rows.iter()
-                            .map(|r| shown(&step_line(r, self.lang)))
-                            .collect(),
-                        self.assistant.unfolded(first + i),
-                        find.as_ref()
-                            .map(|f| shown(&see_found(f, self.lang)))
-                            .unwrap_or_default(),
-                    ),
-                    _ => (Vec::new(), false, String::new()),
-                };
-                crate::dto::AssistantTurnView {
-                    kind: kind.to_owned(),
-                    text: clamp_display(text),
-                    note: shown(&note),
-                    written_for: clamp_display(written_for),
-                    shell: clamp_display(shell),
-                    rows,
-                    unfolded,
-                    found,
-                }
-            })
+            .map(|(i, t)| self.turn_view(t, first + i, &here))
             .collect();
         let live = self
             .assistant
             .live_steps()
             .iter()
-            .map(|r| shown(&step_line(r, self.lang)))
+            .map(|r| shown(&norte_frontend::assistant::step_line(r, self.lang)))
             .collect();
         crate::dto::AssistantSlotView {
             slot_id: id,
@@ -236,6 +201,89 @@ impl State {
             ask: self.ask_view(),
             running: self.assistant.running_command().is_some(),
             tail: self.command_tail(),
+        }
+    }
+
+    /// One turn, numbered `abs`, as the renderer sees it, masked.
+    fn turn_view(&self, t: &Turn, abs: usize, here: &VPath) -> crate::dto::AssistantTurnView {
+        use norte_frontend::assistant::{see_found, step_line};
+        let (kind, text, note, written_for) = match t {
+            Turn::Reader(s) => ("reader", s.clone(), String::new(), String::new()),
+            Turn::Order {
+                text,
+                note,
+                written_for,
+            } => {
+                let w = if written_for == here {
+                    String::new()
+                } else {
+                    let (dir, _) = norte_frontend::path_display(written_for);
+                    norte_i18n::ta_in(self.lang, "assistant-written-for", &[("dir", &dir)])
+                };
+                ("order", text.clone(), note.clone(), w)
+            }
+            Turn::Answer(s) => ("answer", s.clone(), String::new(), String::new()),
+            Turn::Command { line, why, .. } => {
+                ("command", line.clone(), why.clone(), String::new())
+            }
+            Turn::Failed(s) => ("failed", s.clone(), String::new(), String::new()),
+            // The note says what file content left, if any.
+            Turn::Steps {
+                rows, ms, egress, ..
+            } => (
+                "steps",
+                norte_frontend::assistant::steps_summary(rows, *ms, self.lang),
+                egress_note(egress.as_ref(), self.lang),
+                String::new(),
+            ),
+            // The note counts the rows the snapshot leaves out.
+            Turn::Table { table } => (
+                "table",
+                norte_frontend::assistant::table_summary(table, self.lang),
+                more_rows(table.rows.len(), self.lang),
+                String::new(),
+            ),
+        };
+        // An order or a command is ONE line the reader applies: a
+        // break in it stays visible as `�`. Prose keeps its lines.
+        let text = if kind == "order" || kind == "command" {
+            norte_encoding::mask_terminal_hazards(&text)
+        } else {
+            norte_encoding::mask_terminal_hazards_keep_lines(&text)
+        };
+        let shell = match t {
+            Turn::Command { shell, .. } => norte_encoding::mask_terminal_hazards(shell),
+            _ => String::new(),
+        };
+        let (rows, unfolded, found) = match t {
+            Turn::Steps { rows, find, .. } => (
+                rows.iter()
+                    .map(|r| shown(&step_line(r, self.lang)))
+                    .collect(),
+                self.assistant.unfolded(abs),
+                find.as_ref()
+                    .map(|f| shown(&see_found(f, self.lang)))
+                    .unwrap_or_default(),
+            ),
+            Turn::Table { .. } => (Vec::new(), self.assistant.unfolded(abs), String::new()),
+            _ => (Vec::new(), false, String::new()),
+        };
+        let (columns, cells, failed) = match t {
+            Turn::Table { table } => table_view(table, self.lang),
+            _ => (Vec::new(), Vec::new(), Vec::new()),
+        };
+        crate::dto::AssistantTurnView {
+            kind: kind.to_owned(),
+            text: clamp_display(text),
+            note: shown(&note),
+            written_for: clamp_display(written_for),
+            shell: clamp_display(shell),
+            rows,
+            unfolded,
+            found,
+            columns,
+            cells,
+            failed,
         }
     }
 

@@ -575,6 +575,57 @@ async fn unfolding_a_steps_turn_lists_each_step() {
     assert!(rows[0].contains("find"), "{rows:?}");
 }
 
+/// A run's table reaches the window as its own turn: the summary as
+/// `text`, the columns, and every cell masked (ADR 0202).
+#[tokio::test]
+async fn a_table_turn_reaches_the_window() {
+    use norte_proto::methods::{AiRowFailure, AiTable, AiTableRow};
+    let mut steps = find_steps();
+    steps.push(AiRunEvent::Table {
+        step: 1,
+        table: AiTable {
+            tool: "extract".into(),
+            columns: vec!["file".into(), "issuer".into()],
+            rows: vec![
+                AiTableRow {
+                    path: Some(dir()),
+                    cells: vec!["a.pdf".into(), "AC\u{1b}[31mME\u{202e}".into()],
+                    failed: None,
+                },
+                AiTableRow {
+                    path: Some(dir()),
+                    cells: vec!["b.pdf".into(), String::new()],
+                    failed: Some(AiRowFailure::NoText),
+                },
+            ],
+            at_least: false,
+            truncated: false,
+        },
+    });
+    let fake = Fake {
+        ai_turn: Some(AiChatTurn::Answer { text: "two".into() }),
+        ai_steps: steps,
+        ..Fake::default()
+    };
+    let (h, _snap) = host_tree(Arc::new(fake)).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "fields").await;
+    let a = assistant_of(&snap).expect("open");
+    let kinds: Vec<&str> = a.turns.iter().map(|t| t.kind.as_str()).collect();
+    assert_eq!(kinds, ["reader", "steps", "table", "answer"]);
+    let t = &a.turns[2];
+    assert!(t.text.contains('2') && t.text.contains('1'), "{}", t.text);
+    assert_eq!(t.columns, ["file", "issuer"]);
+    assert_eq!(t.cells.len(), 2, "rows only, the header is `columns`");
+    assert!(
+        !t.cells[0][1].contains(['\u{1b}', '\u{202e}']),
+        "{:?}",
+        t.cells[0][1]
+    );
+    assert!(t.failed[1] && !t.failed[0], "{:?}", t.failed);
+    assert!(!t.cells[1][1].is_empty(), "a failed row says why");
+}
+
 /// Apply on a steps turn opens what its `find` found as a results tab, with
 /// the same query.
 #[tokio::test]

@@ -472,6 +472,70 @@ function paintHint(this: Screen, hint: HTMLElement, slot: AssistantSlotView): vo
   hint.replaceChildren(...parts);
 }
 
+/** A run's table (bridge 131, ADR 0202): its summary folds and unfolds it;
+ *  unfolded, a header and a row per file, every cell as text, a failed row
+ *  marked, and the rows left out counted. */
+function paintTable(
+  this: Screen,
+  item: HTMLElement,
+  slot: AssistantSlotView,
+  turn: AssistantTurnView,
+  i: number,
+): void {
+  const number = (slot.first ?? 0) + i;
+  const open = turn.unfolded === true;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "assistant-table-toggle";
+  toggle.setAttribute("aria-expanded", String(open));
+  const label = document.createElement("span");
+  label.className = "assistant-text";
+  label.textContent = turn.text;
+  toggle.append(promptMark(open ? "▾" : "▸"), label);
+  toggle.addEventListener("click", () => {
+    this.send({ action: "assistant_unfold", slot_id: slot.slot_id, turn: number });
+  });
+  item.append(toggle);
+  if (!open) {
+    return;
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "assistant-table-wrap";
+  const table = document.createElement("table");
+  table.className = "assistant-table";
+  const head = document.createElement("tr");
+  for (const c of turn.columns ?? []) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = c;
+    head.append(th);
+  }
+  const thead = document.createElement("thead");
+  thead.append(head);
+  const body = document.createElement("tbody");
+  (turn.cells ?? []).forEach((cells, r) => {
+    const tr = document.createElement("tr");
+    if (turn.failed?.[r] === true) {
+      tr.dataset.failed = "";
+    }
+    for (const c of cells) {
+      const td = document.createElement("td");
+      td.textContent = c;
+      tr.append(td);
+    }
+    body.append(tr);
+  });
+  table.append(thead, body);
+  wrap.append(table);
+  item.append(wrap);
+  if (turn.note !== "") {
+    const more = document.createElement("div");
+    more.className = "assistant-note";
+    more.textContent = turn.note;
+    item.append(more);
+  }
+}
+
 /** A run's steps (bridge 127): one line that folds and unfolds them, a row
  *  per step when unfolded, and "See the N" when its find counted files. */
 function paintSteps(
@@ -614,10 +678,13 @@ export function paintAssistant(
       }
     } else if (turn.kind === "steps") {
       paintSteps.call(this, item, slot, turn, i, i === newestActionable);
+    } else if (turn.kind === "table") {
+      // Its note ("… 5 more") belongs to the unfolded rows: painted there.
+      paintTable.call(this, item, slot, turn, i);
     } else {
       item.append(text);
     }
-    if (turn.note !== "") {
+    if (turn.note !== "" && turn.kind !== "table") {
       const note = document.createElement("div");
       note.className = "assistant-note";
       note.textContent = turn.note;
