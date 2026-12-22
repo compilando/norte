@@ -505,6 +505,23 @@ describe("the assistant's command card", () => {
     expect(sent).toEqual([{ action: "assistant_answer", slot_id: 7, answer: "no" }]);
   });
 
+  it("a note the card took away with it leaves no text to send", () => {
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(screen, dom, asking());
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    key(field, "3");
+    field.value = "half a reason";
+    // 1 clicked meanwhile, then the run ends: the card is gone.
+    const once = dom.scroller.querySelector(
+      '.assistant-ask button[data-answer="once"]',
+    ) as HTMLButtonElement;
+    once.click();
+    paintAssistant.call(screen, dom, view({ turns: [reader], pending: false }));
+    expect(sent).toEqual([{ action: "assistant_answer", slot_id: 7, answer: "once" }]);
+    expect(field.value).toBe("");
+    expect(field.placeholder).toBe("assistant-placeholder");
+  });
+
   it("the no button asks why too", () => {
     const { dom, screen, sent } = rig();
     paintAssistant.call(screen, dom, asking());

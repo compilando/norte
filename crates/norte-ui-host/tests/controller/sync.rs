@@ -3389,7 +3389,8 @@ pub(super) async fn host_with_stacked_layers(
     use norte_ui_host::settings::{ConfigLayer, HostPath, HostPaths};
     let mut settings = test_settings();
     settings.common.ui_theme = Some("tokyonight".to_owned());
-    UiHost::start(UiHostOptions {
+    // Boxed: the host's start future is over clippy's large_futures bound.
+    Box::pin(UiHost::start(UiHostOptions {
         backend: fake_tree(),
         initial_dir: dir(),
         initial_dir_requested: false,
@@ -3426,7 +3427,7 @@ pub(super) async fn host_with_stacked_layers(
         columns: norte_ui_host::default_columns(),
         effects: norte_ui_host::commands::Effects::Full,
         log_ring: None,
-    })
+    }))
     .await
     .expect("starts")
 }
@@ -3447,7 +3448,8 @@ pub(super) async fn host_with_layers_and_favorites(
             target: VPath::parse(dest).map_err(|_| "hotlist-invalid".to_owned()),
         })
         .collect();
-    UiHost::start(UiHostOptions {
+    // Boxed: the host's start future is over clippy's large_futures bound.
+    Box::pin(UiHost::start(UiHostOptions {
         backend: fake_tree(),
         initial_dir: dir(),
         initial_dir_requested: false,
@@ -3475,7 +3477,7 @@ pub(super) async fn host_with_layers_and_favorites(
         columns: norte_ui_host::default_columns(),
         effects: norte_ui_host::commands::Effects::Full,
         log_ring: None,
-    })
+    }))
     .await
     .expect("starts")
 }

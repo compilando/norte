@@ -367,6 +367,29 @@ async fn an_interactive_line_is_handed_over() {
     assert!(request(&c, 1).contains("terminal tab"));
 }
 
+/// A model that marks every line interactive would open a tab per call:
+/// a run hands over at most three, and the fourth is refused to the model.
+#[tokio::test]
+async fn a_run_hands_over_at_most_three_lines() {
+    let calls: Vec<String> = (0..4)
+        .map(|i| run_call(&format!("sudo apt install p{i}")))
+        .collect();
+    let mut script: Vec<&str> = calls.iter().map(String::as_str).collect();
+    script.push(ANSWER);
+    let c = cmd(&script, enabled(), false).await;
+    let (events, _) = go(&c, &c.here, never).await;
+    let handed = events
+        .iter()
+        .filter(|e| matches!(e, AiRunEvent::Handover { .. }))
+        .count();
+    assert_eq!(handed, 3, "{events:?}");
+    assert!(
+        request(&c, 4).contains("terminal tabs"),
+        "{}",
+        request(&c, 4)
+    );
+}
+
 /// The command would leave `late` behind two seconds in; cancelled at its
 /// first output, it never does. (A pid would not do: under `bwrap` the
 /// shell's `$$` is the namespace's.)
@@ -485,6 +508,46 @@ async fn the_engine_stops_a_command_by_its_id() {
     assert_eq!(done(&events), Some((None, Some(AiCommandKill::Cancel))));
     let task = started.expect("a command ran");
     assert!(!c.r.engine.stop_ai_command(task), "forgotten once it ends");
+}
+
+/// The run's clock pauses on `CommandStarted` for the command's ceiling: a
+/// command still waiting in the queue must not say it started, or the wait
+/// eats the time its own timeout counts on.
+#[tokio::test]
+async fn a_queued_command_says_it_started_only_when_it_runs() {
+    let c = cmd(&[&run_call("ls"), ANSWER], enabled(), false).await;
+    let release = tokio_util::sync::CancellationToken::new();
+    let holders = c.r.engine.hold_ai_command_queue_for_test(&release).await;
+    let (handle, mut rx, _answers) =
+        c.r.engine
+            .ai_run_as(
+                params(&c.here),
+                builtins(),
+                AiRunLimits::default(),
+                Actor::User,
+            )
+            .expect("starts");
+    let mut events = Vec::new();
+    // While the queue is full the command cannot run: no CommandStarted.
+    let _ = tokio::time::timeout(Duration::from_millis(500), async {
+        while let Some(batch) = rx.recv().await {
+            events.extend(batch.events);
+        }
+    })
+    .await;
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, AiRunEvent::CommandStarted { .. })),
+        "{events:?}"
+    );
+    release.cancel();
+    while let Some(batch) = rx.recv().await {
+        events.extend(batch.events);
+    }
+    assert_eq!(handle.join().await, TaskState::Completed);
+    assert_eq!(done(&events), Some((Some(0), None)), "{events:?}");
+    drop(holders);
 }
 
 /// `task.cancel` on the command's id, as the daemon does it.

@@ -44,6 +44,19 @@ const pressedTurns = new WeakMap<SlotDom, boolean>();
 /** A "no" to a command is being explained (ADR 0201): the field takes the
  *  note, Enter sends it with the no, Esc sends a plain no. */
 const noting = new WeakMap<SlotDom, boolean>();
+/** What the field held before the note took it: given back when the note
+ *  ends, sent or not — a note left behind would be sent as a message. */
+const draftBeforeNote = new WeakMap<SlotDom, string>();
+
+/** The note is over: the field gets back what it held before. */
+function stopNoting(dom: SlotDom, input: HTMLInputElement): void {
+  if (noting.get(dom) !== true) {
+    return;
+  }
+  noting.delete(dom);
+  input.value = draftBeforeNote.get(dom) ?? "";
+  draftBeforeNote.delete(dom);
+}
 
 /** A command card is up: its "no" asks why first. */
 const commandAsked = (slot: AssistantSlotView | undefined): boolean =>
@@ -54,6 +67,9 @@ function startNoting(this: Screen, dom: SlotDom): void {
   const composer = composers.get(dom);
   if (composer === undefined) {
     return;
+  }
+  if (noting.get(dom) !== true) {
+    draftBeforeNote.set(dom, composer.input.value);
   }
   noting.set(dom, true);
   composer.input.value = "";
@@ -319,7 +335,7 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
     if (ask) {
       if (noting.get(dom) === true && commandAsked(now)) {
         if (noteKey.call(this, e, field, now.slot_id)) {
-          noting.delete(dom);
+          stopNoting(dom, field);
         }
         return;
       }
@@ -688,7 +704,7 @@ export function paintAssistant(
   // drops the caret and hears no Esc.
   // Except for the note of a "no" to a command, while that card is up.
   if (!commandAsked(slot)) {
-    noting.delete(dom);
+    stopNoting(dom, input);
   }
   const explaining = noting.get(dom) === true;
   input.readOnly = slot.pending && !explaining;

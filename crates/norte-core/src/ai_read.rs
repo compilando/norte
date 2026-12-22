@@ -117,6 +117,9 @@ impl AiRunAnswers {
     }
 }
 
+/// The terminal tabs one run may open with a line typed (ADR 0201).
+pub(crate) const HANDOVER_MAX: u32 = 3;
+
 /// What one run has read and sent, and the questions it asked.
 pub(crate) struct Reading {
     slot: Arc<Mutex<Pending>>,
@@ -130,6 +133,8 @@ pub(crate) struct Reading {
     budget_bytes: u64,
     /// The (files, bytes) the last egress event said.
     egress_said: (u64, u64),
+    /// Lines handed to a terminal tab so far (ADR 0201).
+    handovers: u32,
     nonce: String,
     provider: String,
     local: bool,
@@ -157,6 +162,7 @@ impl Reading {
             budget_files: u64::from(limits.read_max_files),
             budget_bytes: limits.read_max_bytes,
             egress_said: (0, 0),
+            handovers: 0,
             nonce: format!("{nonce:016x}"),
             provider,
             local,
@@ -173,6 +179,17 @@ impl Reading {
     /// The marker a run's DATA blocks carry, which no content can imitate.
     pub(crate) fn nonce(&self) -> &str {
         &self.nonce
+    }
+
+    /// One more line may open a terminal tab: false once the run has opened
+    /// [`HANDOVER_MAX`], or a model marking every line interactive would
+    /// open a tab per call.
+    pub(crate) fn may_hand_over(&mut self) -> bool {
+        if self.handovers >= HANDOVER_MAX {
+            return false;
+        }
+        self.handovers += 1;
+        true
     }
 
     /// A command's output is about to reach the model (ADR 0201): it counts

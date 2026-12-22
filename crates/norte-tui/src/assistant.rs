@@ -211,8 +211,8 @@ pub fn harvest(app: &mut App, work: &mut InFlight, msg: Option<RunMsg>, shell: &
     match msg {
         Some(RunMsg::Events(events)) => {
             app.assistant.on_events(generation, &events);
-            if let Some((_shell, line)) = app.assistant.take_handover()
-                && let Err(msg) = crate::termpanel::start_pasted(app, shell, &line)
+            if let Some((line, cwd)) = app.assistant.take_handover()
+                && let Err(msg) = crate::termpanel::start_pasted(app, shell, &line, Some(&cwd))
             {
                 app.message = Some(msg);
             }
@@ -404,7 +404,7 @@ pub async fn apply(
         Some(Actionable::Order(text)) => text.to_owned(),
         Some(Actionable::Command(line)) => {
             let line = line.to_owned();
-            if let Err(msg) = crate::termpanel::start_pasted(app, shell, &line) {
+            if let Err(msg) = crate::termpanel::start_pasted(app, shell, &line, None) {
                 app.message = Some(msg);
             }
             return;

@@ -219,13 +219,15 @@ impl State {
     /// Opens a system command the assistant proposed: a NEW tab of the
     /// panel, from the default shell profile, with `line` typed once its
     /// line editor reads and never run — the reader presses Enter. Never
-    /// typed into a shell already there (ADR 0153). It starts in the focused
-    /// folder when that is local, else in the home folder: a system command
-    /// does not need the pane's folder, and a remote pane has none a shell
-    /// can enter. The panel comes forward; the keyboard stays where it was.
+    /// typed into a shell already there (ADR 0153). It starts in `at` when
+    /// given and local (a run's folder, ADR 0201), else in the focused
+    /// folder when that is local, else in the home folder: a remote pane has
+    /// none a shell can enter. The panel comes forward; the keyboard stays
+    /// where it was.
     pub(super) fn start_pasted(
         &mut self,
         line: &str,
+        at: Option<norte_proto::VPath>,
         backend: &Arc<dyn HostBackend>,
         mailbox: &mpsc::Sender<Message>,
     ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
@@ -237,7 +239,9 @@ impl State {
         if self.effects == crate::commands::Effects::SoloRead {
             return Self::no_mutates();
         }
-        let here = self.slot().pane.dir().clone();
+        let here = at
+            .filter(norte_frontend::shell::is_local)
+            .unwrap_or_else(|| self.slot().pane.dir().clone());
         let dir = if norte_frontend::shell::is_local(&here) {
             here
         } else {

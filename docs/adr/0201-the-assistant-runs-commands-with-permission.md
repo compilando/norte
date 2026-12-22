@@ -34,6 +34,10 @@ Where an approved command runs (spec §3):
 
 ## Decision outcome
 
+Under C, what needs a terminal opens a new tab in the run's folder, with the
+reader's default shell (as Apply on a command turn), at most three per run:
+past that the model is told to give the reader the lines instead.
+
 **C.** A `run` tool in `ai.run` (spec §4.1). Each part of the line, split as
 a shell splits it, is judged into one class (spec §4.2):
 
@@ -103,7 +107,9 @@ The command is a task of its own (`TaskKind::AiCommand`, the daemon's
 it runs, bounded by the command's own ten-minute ceiling. The clock
 (`norte_client::ai_clock::RunClock`, shared by the daemon and both panels)
 knows WHY it stopped: an answer resumes a question only, since the command a
-"yes" let start may already be running when the answer is seen. Each one is
+"yes" let start may already be running when the answer is seen.
+`CommandStarted` goes out when the command runs, not when it is queued: time
+in the queue counts on the run's clock, never against the command's own. Each one is
 journaled `Irreversible` with the line and sandbox as its reference BEFORE
 it starts, so a cancelled run or a client gone mid-command still leaves the
 entry. Its output counts in the run's egress unless every part was
