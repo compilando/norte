@@ -679,7 +679,12 @@ use serde::{Deserialize, Serialize};
 ///   its summary as `text`, `AssistantTurnView.columns`, `.cells` and
 ///   `.failed`, and the rows left out counted in `note`; `assistant_unfold`
 ///   folds it as it does `steps`.
-pub const BRIDGE_VERSION: u32 = 131;
+/// - **132**: scripts and `$OUT` (spec 2026-12-22):
+///   `AssistantAskView.body` (a script, a row per line), `.script`,
+///   `.file_text`, `.writes` and `.writes_warn`; a turn of kind `imported`
+///   whose `undo` labels the button `assistant_apply` answers with the
+///   timeline's undo confirmation over the import's range.
+pub const BRIDGE_VERSION: u32 = 132;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

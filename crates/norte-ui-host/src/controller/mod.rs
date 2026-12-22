@@ -1132,6 +1132,12 @@ enum Background {
         u32,
         Result<norte_proto::methods::JournalListResult, Error>,
     ),
+    /// The journal page an assistant import's Undo asked for (spec
+    /// 2026-12-22 §3), with the import's range.
+    ImportUndo(
+        norte_proto::methods::AiUndoRange,
+        Result<norte_proto::methods::JournalListResult, Error>,
+    ),
     /// The rows an order's `sel` needed measured (#52 lazy listing), with
     /// what each stat said; the order runs once they are in.
     OrderMeasured(Box<orders::OrderMeasured>),

@@ -556,11 +556,38 @@ pub struct AssistantAskView {
     /// question; `lines` then hold where, how isolated, and why.
     #[serde(default)]
     pub command: String,
+    /// For a script (bridge 132, spec 2026-12-22), its text instead of
+    /// `command`: a masked row per line, at most [`ASSISTANT_CODE_LINES`]
+    /// and then one that counts the rest.
+    #[serde(default)]
+    pub body: Vec<String>,
     /// The "always" answer's label when it names programs (`always img2pdf
     /// here`), translated; empty = the plain `assistant-ask-always`.
     #[serde(default)]
     pub always: String,
+    /// For a script (bridge 132), what runs it (`sh script`), translated;
+    /// empty for a line.
+    #[serde(default)]
+    pub script: String,
+    /// For a line that runs a file (bridge 132): `Runs this file:`, then
+    /// its first lines, masked, with `… cut` when there is more; empty
+    /// otherwise.
+    #[serde(default)]
+    pub file_text: Vec<String>,
+    /// Where a command writes (bridge 132), translated; empty for any
+    /// other question.
+    #[serde(default)]
+    pub writes: String,
+    /// Whether `writes` is a warning: it writes in the folder, or nothing
+    /// isolates it. `false` only when new, undoable files are all that can
+    /// come of it.
+    #[serde(default)]
+    pub writes_warn: bool,
 }
+
+/// The most lines of a script or a file a command card carries; the rest
+/// is counted in a last line.
+pub const ASSISTANT_CODE_LINES: usize = 400;
 
 /// A skill the `/` picker offers (bridge 127).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -619,6 +646,11 @@ pub struct AssistantTurnView {
     /// For `table`, one per row of `cells`: whether that file failed.
     #[serde(default)]
     pub failed: Vec<bool>,
+    /// For `imported` (bridge 132), the Undo button's label, translated:
+    /// it goes through `assistant_apply`, which asks with the timeline's
+    /// count before undoing the range. Empty when nothing can be undone.
+    #[serde(default)]
+    pub undo: String,
 }
 
 /// The most table rows a snapshot carries: the window shows them, the

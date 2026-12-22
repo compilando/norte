@@ -1257,7 +1257,8 @@ pub fn card_writes_line(writes: AiWrites, sandboxed: bool, lang: norte_i18n::Lan
 }
 
 /// How a card names a script's language.
-fn script_lang_name(l: AiScriptLang) -> &'static str {
+#[must_use]
+pub fn script_lang_name(l: AiScriptLang) -> &'static str {
     match l {
         AiScriptLang::Sh => "sh",
         AiScriptLang::Python => "python",
