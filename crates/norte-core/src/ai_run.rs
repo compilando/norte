@@ -153,6 +153,7 @@ fn contract(tools: &[String]) -> JsonContract {
             "required": ["kind", "text", "note", "tool", "path", "n", "name",
                          "min_bytes", "max_bytes", "days", "recursive", "type",
                          "line", "why", "interactive", "timeout_s",
+                         "script", "lang", "writes",
                          "labels", "fields", "question", "format"],
             "properties": {
                 "kind": {"type": "string", "enum": kinds},
@@ -171,6 +172,9 @@ fn contract(tools: &[String]) -> JsonContract {
                 "why": {"type": "string"},
                 "interactive": {"type": "boolean"},
                 "timeout_s": {"type": "integer"},
+                "script": {"type": "string"},
+                "lang": {"type": "string", "enum": ["", "sh", "python", "powershell"]},
+                "writes": {"type": "string", "enum": ["", "out", "here"]},
                 "labels": {"type": "array", "items": {"type": "string"}},
                 "fields": {"type": "array", "items": {"type": "string"}},
                 "question": {"type": "string"},
@@ -205,7 +209,7 @@ fn prompt_in(
          The tools you may call now: {}. \
          Your JSON object also carries `name`, `min_bytes`, `max_bytes`, `days`, \
          `recursive`, `type`, `line`, `why`, `interactive`, `timeout_s`, \
-         `labels`, `fields`, `question` and `format`; use \"\", 0, false or [] \
+         `script`, `lang`, `writes`, `labels`, `fields`, `question` and `format`; use \"\", 0, false or [] \
          when they do not apply.\n\
          `find` searches under `path` by a name glob (`name`, e.g. `*.pdf`; a \
          name without wildcards matches anywhere in the name), \
@@ -896,6 +900,24 @@ mod tests {
         let off = allowed_tools(None, &skills, AiCommandsMode::Off);
         let s = prompt(&params(), &off, None, &skills);
         assert!(s.contains("reply with kind `command`"), "{s}");
+    }
+
+    /// A script and the writes mode reach the model's schema, required as
+    /// every field is.
+    #[test]
+    fn the_contract_carries_script_lang_and_writes() {
+        let skills = catalogue();
+        let tools = allowed_tools(None, &skills, AiCommandsMode::Ask);
+        let schema = contract(&tools).schema;
+        for field in ["script", "lang", "writes"] {
+            assert!(schema["properties"].get(field).is_some(), "{field}");
+            assert!(
+                schema["required"]
+                    .to_string()
+                    .contains(&format!("\"{field}\"")),
+                "{field}"
+            );
+        }
     }
 
     /// The machine is described only when the model may run commands.
