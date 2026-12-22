@@ -231,8 +231,10 @@ impl crate::Engine {
             killed: ran.killed,
         }];
         // Killed (timeout or cancel): a half-written file is no result.
+        // Failed (exit ≠ 0): all or nothing, so a `mkdir "$OUT/x" && unzip
+        // wrong.zip` lands no empty folder (ADR 0203).
         let brought = match &scratch {
-            Some(s) if ran.killed.is_none() => {
+            Some(s) if ran.killed.is_none() && ran.exit == Some(0) => {
                 let i = self.ai_import(s, rc.here, &ctx.actor, &ctx.cancel).await?;
                 // Nothing came and nothing was turned away (an `ls`): no
                 // "0 new files" turn after every command.
@@ -737,7 +739,14 @@ fn import_text(ran: &Ran, brought: Option<&Imported>) -> String {
             Some(AiCommandKill::Timeout) => {
                 "timed out; nothing was added; split the job or raise timeout_s".to_owned()
             }
-            _ => "stopped; nothing was added".to_owned(),
+            Some(_) => "stopped; nothing was added".to_owned(),
+            None => match ran.exit {
+                Some(code) => format!(
+                    "failed (exit {code}); nothing was added ($OUT is dropped when a \
+                     command fails; end with exit 0 to keep a partial result)"
+                ),
+                None => "failed; nothing was added".to_owned(),
+            },
         };
     };
     let name = |f: &VPath| {

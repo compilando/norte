@@ -15,7 +15,7 @@ independently through `PROTOCOL_VERSION`.
   `powershell`): the card shows every line, a script asks every time and
   never offers "always", and a line that runs a file shows that file's
   first lines too. By default a command writes into `$OUT`, a private
-  scratch: when it ends, what it left there comes into the folder as new
+  scratch: when it ends well (a failed command adds nothing), what it left there comes into the folder as new
   files (never over a name, one journal batch, at most 1000 entries and
   4 GiB) and the panel shows "N new files" with Undo — Enter in the
   terminal, a button in the window — which asks with the timeline's own

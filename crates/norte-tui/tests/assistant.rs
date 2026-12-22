@@ -206,7 +206,7 @@ async fn a_finished_run_folds_its_steps_into_one_line() {
     assert!(matches!(&turns[2], Turn::Answer(s) if s == "one pdf"));
     let screen = painted(&app, 160, 40);
     assert!(screen.contains("1 step ·"), "{screen}");
-    assert!(screen.contains("See the 1"), "{screen}");
+    assert!(screen.contains("See the result"), "{screen}");
     assert!(!screen.contains("· find"), "folded: no row per step");
 }
 
@@ -981,7 +981,7 @@ async fn apply_on_an_import_asks_then_undoes_the_range() {
     while app.assistant.cursor() > at {
         press(&mut app, &backend, &mut work, KeyCode::Up).await;
     }
-    assert!(painted(&app, 120, 40).contains("2 new files"));
+    assert!(painted(&app, 120, 40).contains("2 new: "));
     press(&mut app, &backend, &mut work, KeyCode::Enter).await;
     match &app.modal {
         Some(Modal::ConfirmUndoAfter {

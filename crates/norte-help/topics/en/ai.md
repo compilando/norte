@@ -116,8 +116,8 @@ every time and never offers *always*. It knows which common tools are
 installed, so it picks what is there.
 
 By default a command **writes into `$OUT`**, a private scratch folder: when
-it ends, what it left there comes into the folder as new files — never over
-an existing name — and the assistant shows *N new files* with **Undo**,
+it ends well (exit 0; a failed command adds nothing), what it left there comes into the folder as new files — never over
+an existing name — and the assistant shows *N new:* and their names with **Undo**,
 which takes them all back in one step through the journal's own
 confirmation. On Linux with `bwrap` the folder is read-only meanwhile; the
 card says when nothing isolates the command. A command the model marks to
