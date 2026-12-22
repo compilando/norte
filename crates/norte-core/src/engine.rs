@@ -185,6 +185,9 @@ pub struct Engine {
     /// stop one without a daemon's `task.cancel` ([`Self::stop_ai_command`]).
     pub(crate) ai_commands:
         std::sync::Mutex<std::collections::HashMap<TaskId, tokio_util::sync::CancellationToken>>,
+    /// Where the assistant's `$OUT` scratches go (`<state>/ai-out`), set by
+    /// the daemon at start; without it, the system's temporary folder.
+    pub(crate) ai_out_root: std::sync::OnceLock<std::path::PathBuf>,
     /// The last probe of the machine the assistant is told about
     /// ([`Self::ai_env`]).
     pub(crate) ai_env:
@@ -435,6 +438,7 @@ impl Engine {
             task_sink: std::sync::Mutex::new(None),
             ai_commands: std::sync::Mutex::new(std::collections::HashMap::new()),
             ai_env: std::sync::Mutex::new(None),
+            ai_out_root: std::sync::OnceLock::new(),
             index: None,
             spool: RwLock::new(None),
             batch_reports: std::sync::Mutex::new(std::collections::VecDeque::new()),
