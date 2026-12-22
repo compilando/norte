@@ -1050,6 +1050,8 @@ fn asking_of(ask: &AiRunAsk) -> Option<Asking> {
             sandboxed,
             offers_always,
             programs,
+            // Painted in Task 9 of the scripts plan.
+            ..
         } => Asking::Command {
             line: line.clone(),
             cwd: cwd.clone(),
@@ -2009,6 +2011,10 @@ mod tests {
                 sandboxed,
                 offers_always,
                 programs: vec!["img2pdf".into()],
+                script: None,
+                writes: norte_proto::methods::AiWrites::Here,
+                file_text: None,
+                file_cut: false,
             },
         };
         a.on_events(a.generation(), &[step(1, "run"), ask]);

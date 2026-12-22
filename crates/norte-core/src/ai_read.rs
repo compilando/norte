@@ -814,6 +814,10 @@ mod tests {
             sandboxed: true,
             offers_always,
             programs: vec!["img2pdf".to_owned()],
+            script: None,
+            writes: norte_proto::methods::AiWrites::Here,
+            file_text: None,
+            file_cut: false,
         }
     }
 

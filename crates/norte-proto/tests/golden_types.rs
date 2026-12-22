@@ -1320,9 +1320,11 @@ fn golden_methods() {
     // offering no "always", a command dead by a signal, and both later
     // values nested. 303 → 311: tables (ADR 0202) — the event, the table a
     // run carries, each failure category and a later one, alone and nested.
+    // 311 → 319: scripts and `$OUT` — a script card, a card showing the
+    // file a line runs, each script language and writes mode, the import.
     assert_eq!(
         fixtures.len(),
-        311,
+        319,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -1712,7 +1714,7 @@ fn check_methods_ai_tables(fixtures: &BTreeMap<String, Value>) {
 fn check_methods_ai_commands(fixtures: &BTreeMap<String, Value>) {
     use norte_proto::methods::{
         AiAnswerParams, AiCommandKill, AiConsentInfo, AiConsentKind, AiConsentRevokeParams,
-        AiRunAnswer, AiRunAsk, AiRunEvent,
+        AiRunAnswer, AiRunAsk, AiRunEvent, AiScript, AiScriptLang, AiUndoRange, AiWrites,
     };
     check_one(
         fixtures,
@@ -1727,6 +1729,10 @@ fn check_methods_ai_commands(fixtures: &BTreeMap<String, Value>) {
                 sandboxed: true,
                 offers_always: true,
                 programs: vec!["img2pdf".to_owned()],
+                script: None,
+                writes: AiWrites::Here,
+                file_text: None,
+                file_cut: false,
             },
         },
     );
@@ -1761,7 +1767,87 @@ fn check_methods_ai_commands(fixtures: &BTreeMap<String, Value>) {
                 sandboxed: false,
                 offers_always: false,
                 programs: Vec::new(),
+                script: None,
+                writes: AiWrites::Here,
+                file_text: None,
+                file_cut: false,
             },
+        },
+    );
+    // A script that writes to `$OUT`, and a line that runs a file: what the
+    // card shows of each (spec 2026-12-22).
+    check_one(
+        fixtures,
+        "ai_run_event_ask_command_script",
+        &AiRunEvent::Ask {
+            id: 8,
+            ask: AiRunAsk::Command {
+                line: String::new(),
+                cwd: vpath("file:///casa/docs"),
+                why: "one PDF per folder".to_owned(),
+                provider: "claude".to_owned(),
+                sandboxed: true,
+                offers_always: false,
+                programs: Vec::new(),
+                script: Some(AiScript {
+                    lang: AiScriptLang::Python,
+                    body: "import os\nprint(os.listdir())\n".to_owned(),
+                }),
+                writes: AiWrites::Out,
+                file_text: None,
+                file_cut: false,
+            },
+        },
+    );
+    check_one(
+        fixtures,
+        "ai_run_event_ask_command_runs_file",
+        &AiRunEvent::Ask {
+            id: 9,
+            ask: AiRunAsk::Command {
+                line: "sh juntar.sh".to_owned(),
+                cwd: vpath("file:///casa/docs"),
+                why: "run the reader's script".to_owned(),
+                provider: "claude".to_owned(),
+                sandboxed: false,
+                offers_always: false,
+                programs: Vec::new(),
+                script: None,
+                writes: AiWrites::Here,
+                file_text: Some("img2pdf *.png -o x.pdf\n".to_owned()),
+                file_cut: true,
+            },
+        },
+    );
+    for (name, lang) in [
+        ("ai_script_lang_sh", AiScriptLang::Sh),
+        ("ai_script_lang_python", AiScriptLang::Python),
+        ("ai_script_lang_powershell", AiScriptLang::Powershell),
+    ] {
+        check_one(fixtures, name, &lang);
+    }
+    for (name, w) in [
+        ("ai_writes_out", AiWrites::Out),
+        ("ai_writes_here", AiWrites::Here),
+    ] {
+        check_one(fixtures, name, &w);
+    }
+    check_one(
+        fixtures,
+        "ai_run_event_imported",
+        &AiRunEvent::Imported {
+            step: 4,
+            files: vec![
+                vpath("file:///casa/docs/capturas.pdf"),
+                vpath("file:///casa/docs/notas (2).txt"),
+            ],
+            renamed: 1,
+            skipped: 0,
+            left_out: 0,
+            undo: Some(AiUndoRange {
+                seq: 120,
+                upto_seq: 122,
+            }),
         },
     );
     // Died by a signal: neither an exit code nor a reason of ours.

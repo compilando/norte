@@ -969,6 +969,17 @@
               "$ref": "#/$defs/VPath",
               "description": "The folder it runs in."
             },
+            "file_cut": {
+              "description": "`file_text` is only the file's first [`AI_RUN_FILE_TEXT_MAX`]\nbytes.",
+              "type": "boolean"
+            },
+            "file_text": {
+              "description": "The text of the folder's file the line hands to an interpreter\n(`sh x.sh`), so the card shows the code that would run.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "const": "command",
               "type": "string"
@@ -996,9 +1007,24 @@
               "description": "It would run in a sandbox; `false` = not isolated.",
               "type": "boolean"
             },
+            "script": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AiScript"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A script instead of a line (`line` is then empty): shown whole.\nA client from before scripts shows an empty line; none was\nreleased (1.1.0 is unreleased)."
+            },
             "why": {
               "description": "The model's one sentence on why.",
               "type": "string"
+            },
+            "writes": {
+              "$ref": "#/$defs/AiWrites",
+              "description": "Where it may write. Absent = [`AiWrites::Here`], what a daemon\nfrom before the mode did."
             }
           },
           "required": [
@@ -1409,6 +1435,66 @@
           "type": "object"
         },
         {
+          "description": "What a command of step `step` left in `$OUT`, now in the run's\nfolder as new files (spec 2026-12-22 §3), in the batch of its\n`CommandDone`. A client from before skips it as [`Self::Unknown`]:\nthe files are there, its panel just does not say so.",
+          "properties": {
+            "files": {
+              "description": "The files and folders brought in, by their final names.",
+              "items": {
+                "$ref": "#/$defs/VPath"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "imported",
+              "type": "string"
+            },
+            "left_out": {
+              "description": "Entries past the import's caps.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "renamed": {
+              "description": "How many took ` (n)` because the name was taken.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "skipped": {
+              "description": "Entries not brought in: links, devices, staging names.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "step": {
+              "description": "The step whose command wrote them.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AiUndoRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The journal range that undoes them all\n(`journal.undo_after`); absent when nothing came in."
+            }
+          },
+          "required": [
+            "kind",
+            "step",
+            "files",
+            "renamed",
+            "skipped",
+            "left_out"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A kind from a newer daemon: skipped, never emitted. A newer daemon\nwaits on the reader only through [`Self::Ask`], so skipping an\nunknown kind never leaves a run waiting.",
           "properties": {
             "kind": {
@@ -1494,6 +1580,49 @@
         "here"
       ],
       "type": "object"
+    },
+    "AiScript": {
+      "description": "A script on a command card (spec 2026-12-22 §2).\n\n```\nuse norte_proto::methods::{AiScript, AiScriptLang};\nlet s: AiScript = serde_json::from_str(r#\"{\"lang\":\"python\",\"body\":\"print(1)\"}\"#).unwrap();\nassert_eq!(s.lang, AiScriptLang::Python);\n```",
+      "properties": {
+        "body": {
+          "description": "Its text, exactly as it would run.",
+          "type": "string"
+        },
+        "lang": {
+          "$ref": "#/$defs/AiScriptLang",
+          "description": "What runs it."
+        }
+      },
+      "required": [
+        "lang",
+        "body"
+      ],
+      "type": "object"
+    },
+    "AiScriptLang": {
+      "description": "What runs an [`AiScript`].\n\n```\nuse norte_proto::methods::AiScriptLang;\nlet l: AiScriptLang = serde_json::from_str(r#\"\"cobol\"\"#).unwrap();\nassert_eq!(l, AiScriptLang::Unknown);\n```",
+      "oneOf": [
+        {
+          "const": "sh",
+          "description": "`/bin/sh`.",
+          "type": "string"
+        },
+        {
+          "const": "python",
+          "description": "Python 3.",
+          "type": "string"
+        },
+        {
+          "const": "powershell",
+          "description": "PowerShell.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A language from a newer daemon: shown by its body alone.",
+          "type": "string"
+        }
+      ]
     },
     "AiSecretForgetParams": {
       "description": "Params of [`AI_SECRET_FORGET`].\n\n```\nuse norte_proto::methods::AiSecretForgetParams;\nlet p: AiSecretForgetParams = serde_json::from_str(r#\"{\"name\":\"c\"}\"#).unwrap();\nassert_eq!(p.name, \"c\");\n```",
@@ -1841,6 +1970,41 @@
         {
           "const": "unknown",
           "description": "A reason this client does not know yet. Receive-only: never emitted.",
+          "type": "string"
+        }
+      ]
+    },
+    "AiUndoRange": {
+      "description": "A journal range a client undoes with `journal.undo_after`.\n\n```\nuse norte_proto::methods::AiUndoRange;\nlet r = AiUndoRange { seq: 1, upto_seq: 3 };\nassert!(r.upto_seq > r.seq);\n```",
+      "properties": {
+        "seq": {
+          "description": "The entry it keeps: what comes AFTER it is undone.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "upto_seq": {
+          "description": "The newest entry undone.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "upto_seq"
+      ],
+      "type": "object"
+    },
+    "AiWrites": {
+      "description": "Where a command may write (spec 2026-12-22 §3).\n\n```\nuse norte_proto::methods::AiWrites;\nassert_eq!(AiWrites::default(), AiWrites::Here);\nassert_eq!(serde_json::to_string(&AiWrites::Out).unwrap(), r#\"\"out\"\"#);\n```",
+      "oneOf": [
+        {
+          "const": "here",
+          "description": "In the folder, as ADR 0201: not undoable. The default, because a\ndaemon from before the mode wrote there.",
+          "type": "string"
+        },
+        {
+          "const": "out",
+          "description": "To a scratch `$OUT`, brought in as new, undoable files.",
           "type": "string"
         }
       ]

@@ -395,6 +395,10 @@ async fn permission(
         sandboxed,
         offers_always,
         programs: programs.clone(),
+        script: None,
+        writes: norte_proto::methods::AiWrites::Here,
+        file_text: None,
+        file_cut: false,
     };
     match reading.ask(ask, &rc.out, ctx).await? {
         // `answer` refuses "always" where it is not offered; checked again

@@ -911,6 +911,10 @@ fn command_ask() -> AiRunEvent {
             sandboxed: true,
             offers_always: true,
             programs: vec!["img2pdf".into()],
+            script: None,
+            writes: norte_proto::methods::AiWrites::Here,
+            file_text: None,
+            file_cut: false,
         },
     }
 }
