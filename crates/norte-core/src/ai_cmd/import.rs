@@ -1,8 +1,6 @@
 //! What a command left in `$OUT`, brought into the run's folder as new,
 //! journaled files (spec 2026-12-22 §3): never over another file, one
 //! journal range that undoes them all.
-// Task 7 of the scripts plan wires the import into `run`; drop this then.
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,7 +50,8 @@ pub(crate) struct Imported {
     pub files: Vec<VPath>,
     /// How many took a ` (n)` name.
     pub renamed: u32,
-    /// Links, devices, FIFOs, sockets and staging names.
+    /// Links, devices, FIFOs, sockets, staging and VCS names, and the names
+    /// the [`Guard`] refuses.
     pub skipped: u32,
     /// Past the caps, or after a copy that failed.
     pub left_out: u32,
@@ -60,6 +59,8 @@ pub(crate) struct Imported {
     pub upto_seq: Option<i64>,
     /// Why a copy failed, stopping the import.
     pub error: Option<Error>,
+    /// Why nothing was even tried.
+    pub refused: Option<&'static str>,
 }
 
 /// Removes every scratch a daemon that died left behind. Blocking.
@@ -98,68 +99,133 @@ fn free_names(name: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
     })
 }
 
-/// The scratch made fit to copy: every link, device, FIFO and socket, and
-/// every file past the caps, removed from it — a copy that met a FIFO would
-/// wait on it forever. Returns the top-level entries left, by name, and the
-/// counts. Blocking.
-fn prune(dir: &Path) -> std::io::Result<(Vec<std::ffi::OsString>, u32, u32)> {
-    fn walk(
-        dir: &Path,
-        files: &mut usize,
-        bytes: &mut u64,
-        skipped: &mut u32,
-        left_out: &mut u32,
-    ) -> std::io::Result<()> {
-        let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
-        entries.sort_by_key(std::fs::DirEntry::file_name);
-        for e in entries {
-            let p = e.path();
-            let meta = std::fs::symlink_metadata(&p)?;
-            if meta.is_dir() {
-                walk(&p, files, bytes, skipped, left_out)?;
-            } else if !meta.is_file() {
-                *skipped += 1;
-                std::fs::remove_file(&p)?;
-            } else if *files >= IMPORT_MAX_FILES || *bytes + meta.len() > IMPORT_MAX_BYTES {
-                *left_out += 1;
-                std::fs::remove_file(&p)?;
-            } else {
-                *files += 1;
-                *bytes += meta.len();
-            }
-        }
-        Ok(())
+/// The deepest folder an import keeps.
+const IMPORT_MAX_DEPTH: usize = 32;
+/// Folders whose content a program runs on its own when the reader merely
+/// looks (`git status` in a prompt runs `core.fsmonitor`): never imported,
+/// at any depth.
+const VCS: &[&[u8]] = &[b".git", b".hg", b".svn", b".bzr"];
+
+/// What the import must not create in the folder it lands in — what place
+/// mode's sandbox keeps read-only (`plan_layers`), since the import writes
+/// outside any sandbox.
+pub(crate) struct Guard {
+    /// The destination, on this machine.
+    pub into: PathBuf,
+    /// The folders on the commands' `PATH`.
+    pub path: Vec<PathBuf>,
+}
+
+impl Guard {
+    /// The guard for `into` now; `None` when the folder is inside a dot
+    /// folder of the home (startup files, autostart): nothing comes in.
+    pub(crate) fn for_folder(
+        into: PathBuf,
+        home: Option<&Path>,
+        path: Vec<PathBuf>,
+    ) -> Option<Self> {
+        let in_dot = home
+            .and_then(|h| into.strip_prefix(h).ok())
+            .and_then(|rest| rest.components().next())
+            .is_some_and(|c| c.as_os_str().as_encoded_bytes().starts_with(b"."));
+        (!in_dot).then_some(Self { into, path })
     }
-    let (mut files, mut bytes, mut skipped, mut left_out) = (0, 0, 0, 0);
-    let mut top: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
-    top.sort_by_key(std::fs::DirEntry::file_name);
-    let mut kept = Vec::new();
-    for e in top {
+
+    /// A top-level name the import refuses: any dot name (a home's startup
+    /// files, a repository's config) and any name that would create or hold
+    /// a `PATH` folder.
+    fn refuses(&self, name: &std::ffi::OsStr) -> bool {
+        let dest = self.into.join(name);
+        name.as_encoded_bytes().starts_with(b".")
+            || self
+                .path
+                .iter()
+                .any(|p| p.is_absolute() && p.starts_with(&dest))
+    }
+}
+
+/// Counts as the scratch is pruned.
+#[derive(Default)]
+struct Pruned {
+    entries: usize,
+    bytes: u64,
+    skipped: u32,
+    left_out: u32,
+}
+
+fn remove(p: &Path, dir: bool) -> std::io::Result<()> {
+    if dir {
+        std::fs::remove_dir_all(p)
+    } else {
+        std::fs::remove_file(p)
+    }
+}
+
+/// One folder of the scratch, streamed (a folder of millions of names is
+/// never held whole).
+fn walk(dir: &Path, depth: usize, n: &mut Pruned) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
         let p = e.path();
         let name = e.file_name();
         let meta = std::fs::symlink_metadata(&p)?;
-        if name.as_encoded_bytes().starts_with(STAGING) || !(meta.is_dir() || meta.is_file()) {
-            skipped += 1;
-            if meta.is_dir() {
-                std::fs::remove_dir_all(&p)?;
-            } else {
-                std::fs::remove_file(&p)?;
-            }
-            continue;
-        }
-        if meta.is_dir() {
-            walk(&p, &mut files, &mut bytes, &mut skipped, &mut left_out)?;
-        } else if files >= IMPORT_MAX_FILES || bytes + meta.len() > IMPORT_MAX_BYTES {
-            left_out += 1;
-            std::fs::remove_file(&p)?;
-            continue;
+        let bytes = name.as_encoded_bytes();
+        if !(meta.is_dir() || meta.is_file()) || bytes.starts_with(STAGING) || VCS.contains(&bytes)
+        {
+            n.skipped += 1;
+            remove(&p, meta.is_dir())?;
+        } else if n.entries >= IMPORT_MAX_FILES
+            || n.bytes + meta.len() > IMPORT_MAX_BYTES
+            || (meta.is_dir() && depth >= IMPORT_MAX_DEPTH)
+        {
+            n.left_out += 1;
+            remove(&p, meta.is_dir())?;
         } else {
-            files += 1;
-            bytes += meta.len();
+            n.entries += 1;
+            if meta.is_dir() {
+                walk(&p, depth + 1, n)?;
+            } else {
+                n.bytes += meta.len();
+            }
         }
-        kept.push(name);
     }
-    Ok((kept, skipped, left_out))
+    Ok(())
+}
+
+/// The scratch made fit to copy: every link, device, FIFO and socket,
+/// staging and VCS name, name the [`Guard`] refuses, and entry past the
+/// caps (files and folders alike), removed from it — a copy that met a FIFO
+/// would wait on it forever. Returns the top-level entries left, in name
+/// order, and the counts. Blocking.
+fn prune(dir: &Path, guard: &Guard) -> std::io::Result<(Vec<std::ffi::OsString>, u32, u32)> {
+    let mut n = Pruned::default();
+    let mut kept = Vec::new();
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let p = e.path();
+        let name = e.file_name();
+        let meta = std::fs::symlink_metadata(&p)?;
+        let refused = !(meta.is_dir() || meta.is_file())
+            || name.as_encoded_bytes().starts_with(STAGING)
+            || guard.refuses(&name);
+        if refused {
+            n.skipped += 1;
+            remove(&p, meta.is_dir())?;
+        } else if n.entries >= IMPORT_MAX_FILES || n.bytes + meta.len() > IMPORT_MAX_BYTES {
+            n.left_out += 1;
+            remove(&p, meta.is_dir())?;
+        } else {
+            n.entries += 1;
+            if meta.is_dir() {
+                walk(&p, 1, &mut n)?;
+            } else {
+                n.bytes += meta.len();
+            }
+            kept.push(name);
+        }
+    }
+    kept.sort();
+    Ok((kept, n.skipped, n.left_out))
 }
 
 /// A scratch that could not be made or read: logged, the wire gets `Io`.
@@ -180,8 +246,13 @@ impl crate::Engine {
     /// A fresh, empty, owner-only scratch for one command.
     pub(crate) async fn ai_scratch(&self) -> Result<Scratch, Error> {
         let root = self.ai_out_root.get().cloned();
+        // Not guessable ahead: another user cannot pre-create it in a
+        // shared temporary folder (`create_dir` would refuse it, safely).
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
         let name = format!(
-            "norte-ai-out-{}-{}",
+            "norte-ai-out-{}-{}-{nanos:09}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
@@ -214,11 +285,24 @@ impl crate::Engine {
         actor: &Actor,
         cancel: &CancellationToken,
     ) -> Result<Imported, Error> {
+        let native = norte_vfs::native::vpath_to_native(into).map_err(|_| Error::InvalidPath)?;
+        let path = super::exec::scrubbed_env()
+            .into_iter()
+            .find(|(k, _)| k == "PATH")
+            .map(|(_, v)| std::env::split_paths(&v).collect())
+            .unwrap_or_default();
+        let Some(guard) = Guard::for_folder(native, std::env::home_dir().as_deref(), path) else {
+            return Ok(Imported {
+                refused: Some("the folder is inside a hidden folder of the home"),
+                ..Imported::default()
+            });
+        };
         let dir = scratch.dir.clone();
-        let (kept, skipped, left_out) = crate::blocking::spawn_blocking(move || prune(&dir))
-            .await
-            .map_err(|_| Error::Cancelled)?
-            .map_err(|e| scratch_error(&e))?;
+        let (kept, skipped, left_out) =
+            crate::blocking::spawn_blocking(move || prune(&dir, &guard))
+                .await
+                .map_err(|_| Error::Cancelled)?
+                .map_err(|e| scratch_error(&e))?;
         let mut out = Imported {
             skipped,
             left_out,
@@ -445,11 +529,55 @@ mod tests {
         }
         let i = import(&r, &s).await;
         assert!(i.error.is_none(), "{:?}", i.error);
-        assert_eq!(i.left_out, 1);
+        // The folder counts too: it and 999 files fill the cap.
+        assert_eq!(i.left_out, 2);
         let came = std::fs::read_dir(r.folder.path().join("many"))
             .expect("many")
             .count();
-        assert_eq!(came, IMPORT_MAX_FILES);
+        assert_eq!(came, IMPORT_MAX_FILES - 1);
+    }
+
+    /// Security review, BLOCKER: the import writes outside any sandbox, so
+    /// it must refuse what place mode's sandbox keeps read-only.
+    #[test]
+    fn the_guard_refuses_what_place_mode_protects() {
+        let home = Path::new("/home/u");
+        let g = Guard::for_folder(home.into(), Some(home), vec!["/home/u/bin".into()])
+            .expect("a guard");
+        for refused in [".gitconfig", ".zshenv", ".git", "bin"] {
+            assert!(g.refuses(std::ffi::OsStr::new(refused)), "{refused}");
+        }
+        assert!(!g.refuses(std::ffi::OsStr::new("a.pdf")));
+        let g = Guard::for_folder(
+            "/home".into(),
+            Some(home),
+            vec!["/home/u/.local/bin".into()],
+        )
+        .expect("a guard");
+        assert!(!g.refuses(std::ffi::OsStr::new("x")));
+        assert!(
+            Guard::for_folder("/home/u/.config/autostart".into(), Some(home), Vec::new()).is_none()
+        );
+        assert!(Guard::for_folder("/home/u/docs".into(), Some(home), Vec::new()).is_some());
+    }
+
+    #[tokio::test]
+    async fn dot_names_and_nested_repositories_never_come_in() {
+        let r = rig().await;
+        let s = r.engine.ai_scratch().await.expect("scratch");
+        std::fs::write(s.dir.join(".gitconfig"), b"[core]\n").expect("write");
+        std::fs::create_dir_all(s.dir.join("proj/.git")).expect("mkdir");
+        std::fs::write(s.dir.join("proj/.git/config"), b"[core]\n").expect("write");
+        std::fs::write(s.dir.join("proj/.norte-partial.x"), b"p").expect("write");
+        std::fs::write(s.dir.join("proj/main.c"), b"int main;").expect("write");
+        let i = import(&r, &s).await;
+        assert!(i.error.is_none(), "{:?}", i.error);
+        assert_eq!(names(&i), [&b"proj"[..]]);
+        assert_eq!(i.skipped, 3);
+        assert!(!r.folder.path().join(".gitconfig").exists());
+        assert!(!r.folder.path().join("proj/.git").exists());
+        assert!(!r.folder.path().join("proj/.norte-partial.x").exists());
+        assert!(r.folder.path().join("proj/main.c").exists());
     }
 
     #[cfg(unix)]

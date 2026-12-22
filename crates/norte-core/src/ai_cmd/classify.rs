@@ -142,50 +142,29 @@ fn class(prog: &Program<'_>, part: &Part, at: &Where<'_>) -> Class {
 
 /// The folder's file a shell or interpreter of `parts` runs (`sh x.sh`,
 /// `python3 -u y.py`, `. ./z`), so the card shows its text (spec
-/// 2026-12-22 §2). `-c`/`-e`/`-m` run no file; a path outside `cwd`, or one
-/// the shell expands, is not shown.
-// Wired by Task 7 of the scripts plan; drop this then.
-#[allow(dead_code)]
+/// 2026-12-22 §2). Never a guess: an option it does not know (one may take
+/// the next word as its value, or run code inline), more than one part
+/// that runs a file, a path outside `cwd` or one the shell expands — and
+/// nothing is shown.
 pub(crate) fn file_it_runs(parts: &[Part], at: &Where<'_>) -> Option<VPath> {
-    // Options that run code given inline, or a module: no file follows.
-    const INLINE: &[&str] = &[
-        "-c",
-        "-e",
-        "-E",
-        "-m",
-        "-p",
-        "--eval",
-        "--command",
-        "-Command",
-    ];
-    // Options that take the next word as their value (python's).
-    const VALUED: &[&str] = &["-W", "-X", "-Q"];
-    parts.iter().find_map(|part| {
+    // Options that take no value and run no inline code, in every shell
+    // and interpreter of `SHELLS` that accepts them.
+    const PLAIN: &[&str] = &["-u", "-B", "-I", "-O", "-OO", "-s", "-S", "-x", "-v", "--"];
+    let mut runs = parts.iter().filter_map(|part| {
         let prog = program(&part.words);
         let first = prog.name.split(' ').next().unwrap_or_default();
-        if !(lists::SHELLS.contains(&first) || first == "." || first == "source") {
-            return None;
-        }
-        let mut args = prog.args.iter();
-        while let Some(a) = args.next() {
-            if INLINE.contains(&a.as_str()) {
-                return None;
-            }
-            if VALUED.contains(&a.as_str()) {
-                args.next();
-                continue;
-            }
-            if a.starts_with('-') {
-                continue;
-            }
-            if a.contains(['$', '~', '*', '?', '[', '{']) {
-                return None;
-            }
-            let path = crate::ai_chat::resolve_bytes(at.cwd, a.as_bytes())?;
-            return crate::ai_run::within(&[at.cwd], at.denied, &path).then_some(path);
-        }
-        None
-    })
+        (lists::SHELLS.contains(&first) || first == "." || first == "source").then_some(prog.args)
+    });
+    let args = runs.next()?;
+    if runs.next().is_some() {
+        return None;
+    }
+    let a = args.iter().find(|a| !PLAIN.contains(&a.as_str()))?;
+    if a.starts_with('-') || a.contains(['$', '~', '*', '?', '[', '{']) {
+        return None;
+    }
+    let path = crate::ai_chat::resolve_bytes(at.cwd, a.as_bytes())?;
+    crate::ai_run::within(&[at.cwd], at.denied, &path).then_some(path)
 }
 
 /// A vetoed folder lies inside a pane.
@@ -552,6 +531,19 @@ mod tests {
         assert_eq!(runs("sh -c 'ls'"), None);
         assert_eq!(runs("sh /etc/x"), None);
         assert_eq!(runs("cat x.sh"), None);
+        // Security review: an option whose value would be taken for the
+        // file, clustered inline flags, and a second script — nothing is
+        // shown rather than a decoy.
+        for l in [
+            "bash -o errexit evil.sh",
+            "bash --rcfile f evil.sh",
+            "bash -ec 'rm x'",
+            "perl -pe 's/a/b/' f",
+            "node -r m evil.js",
+            "sh ok.sh && sh evil.sh",
+        ] {
+            assert_eq!(runs(l), None, "{l}");
+        }
     }
 
     fn one(l: &str) -> Judged {

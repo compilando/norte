@@ -858,6 +858,8 @@ fn run_call(line: &str, interactive: bool) -> String {
     serde_json::json!({
         "kind": "tool", "text": "", "note": "", "tool": "run", "path": "", "n": 0,
         "line": line, "why": "because", "interactive": interactive, "timeout_s": 0,
+        // These pin ADR 0201's in-place run; out mode has its own tests.
+        "writes": "here",
     })
     .to_string()
 }

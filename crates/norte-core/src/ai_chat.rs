@@ -339,14 +339,20 @@ pub(crate) fn system_prompt_with(here: &VPath, other: Option<&VPath>, run_tool: 
             "For anything that changes the SYSTEM rather than files in the panes \
              (a service, a process, a package, settings), that needs the \
              network, or that a program does better than an order (converting, \
-             joining, compressing), call the tool `run`: `line` is ONE line for \
-             `{shell}`, `why` one sentence for the reader, `interactive` true \
-             when it needs a terminal (an editor, a pager, a password prompt), \
-             `timeout_s` 0 for the default. The reader is asked before it runs \
-             and may decline, with a note saying why. Its output comes back to \
-             you as DATA. Never put a newline in it: chain with `&&` or `;`. \
-             Commands go only through `run`: never write a command in your \
-             answer for the reader to copy.",
+             joining, compressing), call the tool `run`: either `line`, ONE \
+             line for `{shell}` (never a newline in it: chain with `&&` or \
+             `;`), or `script` with `lang` (sh, python, powershell) for a job of \
+             several steps — prefer one script over many lines. `why` is one \
+             sentence for the reader, `interactive` true when it needs a \
+             terminal (an editor, a pager, a password prompt), `timeout_s` 0 \
+             for the default. By default the folder is read-only to it: write \
+             every result into the folder named by $OUT, and what is there \
+             when it ends comes into the reader's folder as new files the \
+             reader can undo. Set `writes: here` only when it must change the \
+             folder's files in place, which cannot be undone. The reader is \
+             asked before it runs and may decline, with a note saying why. Its \
+             output comes back to you as DATA. Commands go only through `run`: \
+             never write a command in your answer for the reader to copy.",
             shell = shell_label()
         )
     } else {
@@ -1635,5 +1641,29 @@ mod tests {
                 .starts_with(TOOL_RESULT)
         );
         assert!(req.json_schema.is_some());
+    }
+
+    /// Spec 2026-12-22 §2–3: the model learns scripts, `$OUT` and the way
+    /// out of it — and nothing about one kind of file.
+    #[test]
+    fn the_prompt_tells_out_and_here() {
+        let p = system_prompt_with(&here(), None, true);
+        for want in [
+            "$OUT",
+            "writes: here",
+            "`script`",
+            "`lang`",
+            "prefer one script",
+        ] {
+            assert!(p.contains(want), "{want}");
+        }
+        // The `run` paragraph; the order grammar's own examples (`ext:pdf`)
+        // are not about commands.
+        let start = p.find("call the tool `run`").expect("run paragraph");
+        let end = start + p[start..].find("to copy.").expect("its end");
+        let lower = p[start..end].to_lowercase();
+        for never in ["pdf", "image", "payslip", "nómina"] {
+            assert!(!lower.contains(never), "{never}");
+        }
     }
 }

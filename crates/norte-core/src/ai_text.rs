@@ -129,7 +129,7 @@ impl Engine {
 
     /// At most `cap` bytes of `path`: `Err` with the first `cap + 1` when
     /// there are more.
-    async fn read_upto(
+    pub(crate) async fn read_upto(
         &self,
         path: &VPath,
         range: Option<norte_proto::ByteRange>,

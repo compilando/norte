@@ -79,10 +79,12 @@ pub(crate) fn probe(path: Option<&OsStr>) -> Vec<&'static str> {
         .collect()
 }
 
-/// The first executable `name` in a folder of `path`. Blocking.
-#[allow(dead_code)] // Task 7 of the scripts plan; drop this then.
+/// The first executable `name` in an absolute folder of `path` (a relative
+/// one would be looked up here and run from the command's folder).
+/// Blocking.
 pub(crate) fn which(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     std::env::split_paths(path?)
+        .filter(|d| d.is_absolute())
         .map(|d| d.join(exe(name)))
         .find(|p| executable(p))
 }

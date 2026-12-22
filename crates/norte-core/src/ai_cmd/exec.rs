@@ -143,7 +143,6 @@ pub(crate) fn warm_shell() {
 
 /// What a command runs: a shell line, or a script file by its interpreter
 /// (spec 2026-12-22 §2).
-#[allow(dead_code)] // Task 7 of the scripts plan wires it; drop this then.
 pub(crate) enum Runnable<'a> {
     Line(&'a str),
     Script {
@@ -154,7 +153,6 @@ pub(crate) enum Runnable<'a> {
 }
 
 /// The scratch a command in out mode writes to (spec 2026-12-22 §3).
-#[allow(dead_code)] // Task 7.
 pub(crate) struct OutDir {
     /// Where it is on the machine, in the daemon's state.
     pub host: PathBuf,
@@ -166,9 +164,9 @@ pub(crate) struct OutDir {
 /// `$OUT` inside the sandbox, on its private `/tmp`.
 pub(crate) const OUT_INSIDE: &str = "/tmp/norte-out";
 
-/// The `XDG_*` homes a sandboxed out-mode command gets, on the private
-/// `/tmp`: the real ones are read-only there, and programs that cannot
-/// write their cache (fontconfig, an office suite) fail.
+/// The `XDG_*` homes a sandboxed command gets, in either mode, on the
+/// private `/tmp`: the real ones are read-only there, and programs that
+/// cannot write their cache (fontconfig, an office suite) fail.
 const XDG: &[(&str, &str)] = &[
     ("XDG_CONFIG_HOME", "/tmp/xdg/config"),
     ("XDG_CACHE_HOME", "/tmp/xdg/cache"),
@@ -176,7 +174,16 @@ const XDG: &[(&str, &str)] = &[
     ("XDG_STATE_HOME", "/tmp/xdg/state"),
 ];
 
+/// Whether a command in `cwd` gets the [`XDG`] homes: only under `bwrap`,
+/// and only when `cwd` does not hold `/tmp` — there the folder's own mount
+/// covers the private `/tmp`, and a `/tmp/xdg` another user planted would
+/// be the command's config.
+pub(crate) fn private_homes(cwd: &Path, sandboxed: bool) -> bool {
+    sandboxed && !Path::new("/tmp").starts_with(cwd)
+}
+
 /// The program and arguments that run `line` in `cwd`, writing in place.
+#[cfg(test)]
 pub(crate) fn argv(line: &str, cwd: &Path, sandbox: Option<&Sandbox>) -> (OsString, Vec<OsString>) {
     argv_for(&Runnable::Line(line), cwd, sandbox, None)
 }
@@ -261,6 +268,8 @@ pub(crate) fn argv_for(
     }
     if let Some(out) = out {
         a.extend(["--bind".into(), (&out.host).into(), OUT_INSIDE.into()]);
+    }
+    if private_homes(cwd, true) {
         for (_, dir) in XDG {
             a.extend(["--dir".into(), (*dir).into()]);
         }
@@ -301,7 +310,6 @@ fn script_flags(interpreter: &Path) -> Vec<OsString> {
 /// The program that runs a script in `lang`: `/bin/sh` by its path, the
 /// first `python3` (then `python`) on `path`, PowerShell only on Windows.
 /// Blocking: call it through `spawn_blocking`.
-#[allow(dead_code)] // Task 7.
 pub(crate) fn interpreter(lang: ScriptLang, path: Option<&OsStr>) -> Option<PathBuf> {
     match lang {
         ScriptLang::Sh => cfg!(unix).then(|| PathBuf::from("/bin/sh")),
@@ -315,23 +323,21 @@ pub(crate) fn interpreter(lang: ScriptLang, path: Option<&OsStr>) -> Option<Path
     }
 }
 
-/// The command's environment: `base`, plus `$OUT` in out mode and, inside
-/// `bwrap`, the [`XDG`] homes on the private `/tmp`.
-#[allow(dead_code)] // Task 7.
+/// The command's environment: `base`, plus `$OUT` in out mode and, with
+/// `homes` ([`private_homes`]), the [`XDG`] homes on the private `/tmp`.
 pub(crate) fn run_env(
     mut base: Vec<(OsString, OsString)>,
     out: Option<&OutDir>,
-    sandboxed: bool,
+    homes: bool,
 ) -> Vec<(OsString, OsString)> {
-    let Some(out) = out else {
-        return base;
-    };
     let mut set = |k: &str, v: OsString| {
         base.retain(|(n, _)| n != k);
         base.push((k.into(), v));
     };
-    set("OUT", out.inside.clone().into_os_string());
-    if sandboxed {
+    if let Some(out) = out {
+        set("OUT", out.inside.clone().into_os_string());
+    }
+    if homes {
         for (k, v) in XDG {
             set(k, (*v).into());
         }
@@ -883,6 +889,14 @@ mod tests {
             "--ro-bind",
             "/dev/null",
             "/w/.netrc",
+            "--dir",
+            "/tmp/xdg/config",
+            "--dir",
+            "/tmp/xdg/cache",
+            "--dir",
+            "/tmp/xdg/data",
+            "--dir",
+            "/tmp/xdg/state",
             "--unshare-pid",
             "--unshare-ipc",
             "--die-with-parent",
@@ -896,6 +910,23 @@ mod tests {
         ]
         .map(OsString::from);
         assert_eq!(a, want);
+    }
+
+    /// Security review: a folder that holds `/tmp` covers the private one;
+    /// a `/tmp/xdg` planted there must not become the command's config.
+    #[test]
+    fn no_private_homes_where_the_folder_holds_tmp() {
+        assert!(private_homes(Path::new("/w"), true));
+        assert!(!private_homes(Path::new("/w"), false));
+        assert!(!private_homes(Path::new("/"), true));
+        assert!(!private_homes(Path::new("/tmp"), true));
+        assert!(private_homes(Path::new("/tmp/x"), true));
+        let sb = Sandbox {
+            bwrap: "/usr/bin/bwrap".into(),
+            ..Sandbox::default()
+        };
+        let (_, a) = argv("ls", Path::new("/"), Some(&sb));
+        assert!(pos(&a, &["--dir", "/tmp/xdg/config"]).is_none(), "{a:?}");
     }
 
     fn out_dir() -> OutDir {
@@ -998,7 +1029,7 @@ mod tests {
     }
 
     #[test]
-    fn run_env_sets_out_and_xdg_only_under_bwrap() {
+    fn run_env_sets_out_in_out_mode_and_xdg_with_private_homes() {
         let base = vec![(OsString::from("PATH"), OsString::from("/usr/bin"))];
         let get = |env: &[(OsString, OsString)], k: &str| {
             env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
@@ -1015,7 +1046,11 @@ mod tests {
         let env = run_env(base.clone(), Some(&unsandboxed), false);
         assert_eq!(get(&env, "OUT"), Some("/state/ai-out/7".into()));
         assert_eq!(get(&env, "XDG_CACHE_HOME"), None);
-        assert_eq!(run_env(base.clone(), None, true), base);
+        // Here mode under bwrap: the homes, no `$OUT`.
+        let env = run_env(base.clone(), None, true);
+        assert_eq!(get(&env, "OUT"), None);
+        assert_eq!(get(&env, "XDG_STATE_HOME"), Some("/tmp/xdg/state".into()));
+        assert_eq!(run_env(base.clone(), None, false), base);
     }
 
     #[cfg(unix)]
@@ -1043,6 +1078,13 @@ mod tests {
             Some(PathBuf::from("/bin/sh"))
         );
         assert_eq!(interpreter(ScriptLang::PowerShell, Some(&path)), None);
+        // A relative folder is never searched: it would run from `cwd`.
+        // `../../scripts` names this repository's executable scripts from
+        // the crate's folder, where tests run.
+        let rel = OsString::from("../../scripts");
+        let abs = std::env::current_dir().expect("cwd").join(&rel);
+        assert!(super::super::env::which("wt.sh", Some(abs.as_os_str())).is_some());
+        assert_eq!(super::super::env::which("wt.sh", Some(&rel)), None);
     }
 
     #[cfg(target_os = "linux")]

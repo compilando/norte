@@ -15,7 +15,7 @@ use norte_core::journal::Actor;
 use norte_core::{Engine, Journal, SqliteJournal, TaskHandle};
 use norte_proto::methods::{
     AiChatMessage, AiChatRole, AiCommandKill, AiConsentHow, AiConsentKind, AiRunAnswer, AiRunAsk,
-    AiRunEvent, AiRunParams,
+    AiRunEvent, AiRunParams, AiScriptLang, AiWrites,
 };
 use norte_proto::{TaskId, TaskKind, TaskState, VPath};
 use norte_vfs::Provider;
@@ -24,12 +24,177 @@ use super::ai_run::{ANSWER, Rig, builtins, enabled, rig_on};
 
 const REMOTE: AiCaps = AiCaps::STREAMING.union(AiCaps::JSON_OUTPUT);
 
+/// A line that writes in place, as every command did before `$OUT`.
 fn run_call(line: &str) -> String {
+    run_writing(line, "here")
+}
+
+fn run_writing(line: &str, writes: &str) -> String {
     serde_json::json!({
         "kind": "tool", "text": "", "note": "", "tool": "run", "path": "", "n": 0,
         "line": line, "why": "because", "interactive": false, "timeout_s": 0,
+        "script": "", "lang": "", "writes": writes,
     })
     .to_string()
+}
+
+fn script_call(lang: &str, body: &str, writes: &str, timeout_s: u64) -> String {
+    serde_json::json!({
+        "kind": "tool", "text": "", "note": "", "tool": "run", "path": "", "n": 0,
+        "line": "", "why": "because", "interactive": false, "timeout_s": timeout_s,
+        "script": body, "lang": lang, "writes": writes,
+    })
+    .to_string()
+}
+
+fn imported(events: &[AiRunEvent]) -> Vec<&AiRunEvent> {
+    events
+        .iter()
+        .filter(|e| matches!(e, AiRunEvent::Imported { .. }))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_script_asks_and_never_offers_always() {
+    let c = cmd(
+        &[
+            &script_call("sh", "printf 'hi\\n'\nprintf 'there\\n'\n", "here", 0),
+            ANSWER,
+        ],
+        enabled(),
+        false,
+    )
+    .await;
+    let (events, end) = go(&c, &c.here, |ask| {
+        // "always" must be refused for a script: answer it and see.
+        assert!(
+            matches!(
+                ask,
+                AiRunAsk::Command {
+                    offers_always: false,
+                    ..
+                }
+            ),
+            "{ask:?}"
+        );
+        (AiRunAnswer::Once, None)
+    })
+    .await;
+    assert_eq!(end, TaskState::Completed);
+    let asked = asks(&events);
+    assert_eq!(asked.len(), 1, "{events:?}");
+    let AiRunAsk::Command { line, script, .. } = asked[0] else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(line, "");
+    let script = script.as_ref().expect("the card shows the script");
+    assert_eq!(script.lang, AiScriptLang::Sh);
+    assert_eq!(script.body, "printf 'hi\\n'\nprintf 'there\\n'\n");
+    assert_eq!(done(&events), Some((Some(0), None)), "{events:?}");
+    let result = request(&c, 1);
+    assert!(result.contains("hi\nthere"), "{result}");
+}
+
+#[tokio::test]
+async fn the_card_shows_the_file_a_line_runs() {
+    let c = cmd(&[&run_call("sh x.sh"), ANSWER], enabled(), false).await;
+    std::fs::write(c.dir.path().join("x.sh"), b"echo hi\n").expect("write");
+    let (events, _) = go(&c, &c.here, |_| (AiRunAnswer::No, None)).await;
+    let AiRunAsk::Command {
+        file_text,
+        file_cut,
+        ..
+    } = asks(&events)[0]
+    else {
+        panic!("{events:?}");
+    };
+    assert_eq!(file_text.as_deref(), Some("echo hi\n"));
+    assert!(!file_cut);
+
+    let c = cmd(&[&run_call("sh big.sh"), ANSWER], enabled(), false).await;
+    std::fs::write(c.dir.path().join("big.sh"), vec![b'#'; 20 * 1024]).expect("write");
+    let (events, _) = go(&c, &c.here, |_| (AiRunAnswer::No, None)).await;
+    let AiRunAsk::Command {
+        file_text,
+        file_cut,
+        ..
+    } = asks(&events)[0]
+    else {
+        panic!("{events:?}");
+    };
+    assert_eq!(
+        file_text.as_ref().map(String::len),
+        Some(norte_proto::methods::AI_RUN_FILE_TEXT_MAX)
+    );
+    assert!(file_cut);
+}
+
+#[tokio::test]
+async fn out_mode_imports_and_the_event_says_so() {
+    let c = cmd(
+        &[&run_writing("printf a > \"$OUT/a.txt\"", "out"), ANSWER],
+        enabled(),
+        false,
+    )
+    .await;
+    let (events, end) = go(&c, &c.here, once).await;
+    assert_eq!(end, TaskState::Completed);
+    let AiRunAsk::Command { writes, .. } = asks(&events)[0] else {
+        panic!("{events:?}");
+    };
+    assert_eq!(*writes, AiWrites::Out);
+    let got = imported(&events);
+    assert_eq!(got.len(), 1, "{events:?}");
+    let AiRunEvent::Imported {
+        files,
+        undo,
+        renamed,
+        ..
+    } = got[0]
+    else {
+        unreachable!()
+    };
+    let want = c
+        .here
+        .join(norte_proto::Segment::new(b"a.txt".to_vec()).expect("seg"));
+    assert_eq!(files, &[want]);
+    assert_eq!(*renamed, 0);
+    let undo = undo.expect("an undo range");
+    assert!(undo.upto_seq > undo.seq);
+    assert_eq!(std::fs::read(c.dir.path().join("a.txt")).expect("in"), b"a");
+    let result = request(&c, 1);
+    assert!(result.contains("added: a.txt"), "{result}");
+}
+
+#[tokio::test]
+async fn here_mode_imports_nothing() {
+    let c = cmd(&[&run_call("printf a > b.txt"), ANSWER], enabled(), false).await;
+    let (events, end) = go(&c, &c.here, once).await;
+    assert_eq!(end, TaskState::Completed);
+    assert!(imported(&events).is_empty(), "{events:?}");
+    assert!(c.dir.path().join("b.txt").exists());
+}
+
+#[tokio::test]
+async fn a_timed_out_command_imports_nothing() {
+    let c = cmd(
+        &[
+            &script_call("sh", "printf a > \"$OUT/a\"\nsleep 30\n", "out", 1),
+            ANSWER,
+        ],
+        enabled(),
+        false,
+    )
+    .await;
+    let (events, _) = go(&c, &c.here, once).await;
+    assert_eq!(
+        done(&events).map(|d| d.1),
+        Some(Some(AiCommandKill::Timeout))
+    );
+    assert!(imported(&events).is_empty(), "{events:?}");
+    assert!(!c.dir.path().join("a").exists());
+    let result = request(&c, 1);
+    assert!(result.contains("timed out; nothing was added"), "{result}");
 }
 
 struct Cmd {

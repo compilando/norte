@@ -970,11 +970,11 @@
               "description": "The folder it runs in."
             },
             "file_cut": {
-              "description": "`file_text` is only the file's first [`AI_RUN_FILE_TEXT_MAX`]\nbytes.",
+              "description": "`file_text` is only the file's first [`AI_RUN_FILE_TEXT_MAX`]\nbytes. Meaningless without `file_text`.",
               "type": "boolean"
             },
             "file_text": {
-              "description": "The text of the folder's file the line hands to an interpreter\n(`sh x.sh`), so the card shows the code that would run.",
+              "description": "The text of the folder's file the line hands to an interpreter\n(`sh x.sh`), so the card shows the code that would run: a lossy\nUTF-8 decode of its first [`AI_RUN_FILE_TEXT_MAX`] bytes. Absent\nwhen the daemon could not tell which file runs — never a guess.",
               "type": [
                 "string",
                 "null"
@@ -1016,7 +1016,7 @@
                   "type": "null"
                 }
               ],
-              "description": "A script instead of a line (`line` is then empty): shown whole.\nA client from before scripts shows an empty line; none was\nreleased (1.1.0 is unreleased)."
+              "description": "A script instead of a line (`line` is then empty): shown whole.\nWhen both are present the script is what runs. A client from\nbefore scripts shows an empty line; none was released (1.1.0 is\nunreleased)."
             },
             "why": {
               "description": "The model's one sentence on why.",
@@ -2005,6 +2005,11 @@
         {
           "const": "out",
           "description": "To a scratch `$OUT`, brought in as new, undoable files.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A mode from a newer daemon: a client shows it as writing in the\nfolder, not undoable — the cautious reading.",
           "type": "string"
         }
       ]

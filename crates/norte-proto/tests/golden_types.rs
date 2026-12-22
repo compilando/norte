@@ -1832,6 +1832,27 @@ fn check_methods_ai_commands(fixtures: &BTreeMap<String, Value>) {
     ] {
         check_one(fixtures, name, &w);
     }
+    // A later language or mode reads as `Unknown`, also inside a command
+    // ask: a failed decode would drop the whole `ai.events` batch and the
+    // ask would never be answered.
+    let later: AiScriptLang =
+        serde_json::from_value(serde_json::json!("ruby")).expect("later lang");
+    assert_eq!(later, AiScriptLang::Unknown);
+    let later: AiWrites =
+        serde_json::from_value(serde_json::json!("sandbox_only")).expect("later mode");
+    assert_eq!(later, AiWrites::Unknown);
+    let ask: AiRunAsk = serde_json::from_value(serde_json::json!({
+        "kind": "command", "line": "", "cwd": "file:///casa", "why": "w",
+        "provider": "p", "sandboxed": true, "offers_always": false,
+        "programs": [], "script": {"lang": "ruby", "body": "puts 1"},
+        "writes": "sandbox_only",
+    }))
+    .expect("a later command ask still reads");
+    let AiRunAsk::Command { script, writes, .. } = ask else {
+        panic!("a command ask");
+    };
+    assert_eq!(script.map(|s| s.lang), Some(AiScriptLang::Unknown));
+    assert_eq!(writes, AiWrites::Unknown);
     check_one(
         fixtures,
         "ai_run_event_imported",

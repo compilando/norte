@@ -4185,6 +4185,10 @@ pub enum AiWrites {
     Here,
     /// To a scratch `$OUT`, brought in as new, undoable files.
     Out,
+    /// A mode from a newer daemon: a client shows it as writing in the
+    /// folder, not undoable — the cautious reading.
+    #[serde(other)]
+    Unknown,
 }
 
 impl AiWrites {
@@ -4282,8 +4286,9 @@ pub enum AiRunAsk {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         programs: Vec<String>,
         /// A script instead of a line (`line` is then empty): shown whole.
-        /// A client from before scripts shows an empty line; none was
-        /// released (1.1.0 is unreleased).
+        /// When both are present the script is what runs. A client from
+        /// before scripts shows an empty line; none was released (1.1.0 is
+        /// unreleased).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         script: Option<AiScript>,
         /// Where it may write. Absent = [`AiWrites::Here`], what a daemon
@@ -4291,11 +4296,13 @@ pub enum AiRunAsk {
         #[serde(default, skip_serializing_if = "AiWrites::is_here")]
         writes: AiWrites,
         /// The text of the folder's file the line hands to an interpreter
-        /// (`sh x.sh`), so the card shows the code that would run.
+        /// (`sh x.sh`), so the card shows the code that would run: a lossy
+        /// UTF-8 decode of its first [`AI_RUN_FILE_TEXT_MAX`] bytes. Absent
+        /// when the daemon could not tell which file runs — never a guess.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file_text: Option<String>,
         /// `file_text` is only the file's first [`AI_RUN_FILE_TEXT_MAX`]
-        /// bytes.
+        /// bytes. Meaningless without `file_text`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         file_cut: bool,
     },
