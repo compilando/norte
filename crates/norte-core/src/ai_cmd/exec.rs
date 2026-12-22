@@ -133,6 +133,13 @@ fn is_executable(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file())
 }
 
+/// Resolves the shell [`argv`] uses where that touches the disk (Windows'
+/// `PATH` lookup), so `argv` does not on an async thread. Blocking: call it
+/// through `spawn_blocking`.
+pub(crate) fn warm_shell() {
+    let _ = shell();
+}
+
 /// The program and arguments that run `line` in `cwd`.
 pub(crate) fn argv(line: &str, cwd: &Path, sandbox: Option<&Sandbox>) -> (OsString, Vec<OsString>) {
     let (shell, mut shell_args) = shell();
@@ -196,13 +203,20 @@ fn shell() -> (OsString, Vec<OsString>) {
     ("/bin/sh".into(), vec!["-c".into()])
 }
 
+/// Which PowerShell, looked up on `PATH` once: the lookup touches the disk
+/// once per `PATH` folder, so [`warm_shell`] does it off the async threads.
+#[cfg(windows)]
+static WINDOWS_SHELL: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
 #[cfg(windows)]
 fn shell() -> (OsString, Vec<OsString>) {
-    let program = if find_on_path(OsStr::new("pwsh.exe")).is_some() {
-        "pwsh.exe"
-    } else {
-        "powershell.exe"
-    };
+    let program = *WINDOWS_SHELL.get_or_init(|| {
+        if find_on_path(OsStr::new("pwsh.exe")).is_some() {
+            "pwsh.exe"
+        } else {
+            "powershell.exe"
+        }
+    });
     (
         program.into(),
         vec![

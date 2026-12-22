@@ -60,10 +60,13 @@ impl crate::Engine {
         let home = home_dir
             .as_deref()
             .and_then(crate::policy::local_root_vpath);
-        let bwrap = crate::blocking::spawn_blocking(exec::find_bwrap)
-            .await
-            .ok()
-            .flatten();
+        let bwrap = crate::blocking::spawn_blocking(|| {
+            exec::warm_shell();
+            exec::find_bwrap()
+        })
+        .await
+        .ok()
+        .flatten();
         let judged = judge_line(
             line,
             &Where {
@@ -150,6 +153,7 @@ impl crate::Engine {
             t => t.min(exec::TIMEOUT_MAX_S),
         });
         let (done_tx, mut done_rx) = oneshot::channel::<std::io::Result<Ran>>();
+        let (started_tx, started_rx) = oneshot::channel::<()>();
         let (tail_tx, mut tail_rx) = mpsc::channel::<Vec<String>>(4);
         let at = cwd.to_path_buf();
         let handle = self.sched.submit(
@@ -159,6 +163,7 @@ impl crate::Engine {
             ctx.actor.clone(),
             Box::new(move |tctx| {
                 Box::pin(async move {
+                    let _ = started_tx.send(());
                     let env = exec::scrubbed_env();
                     let ran =
                         exec::run_line(shell, &at, env, timeout, &tctx.cancel, &tail_tx).await;
@@ -179,6 +184,15 @@ impl crate::Engine {
         // the command goes with it.
         let _stop = handle.cancel_token().drop_guard();
         self.adopt_task(handle, ctx.actor.clone());
+        // Said once it runs, not once queued: the run's clock pauses on it
+        // for the command's ceiling, and time in the queue would eat what
+        // the command's own timeout counts on. Stopped before its turn, the
+        // sender drops and this goes on to say how it ended.
+        tokio::select! {
+            biased;
+            () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
+            _ = started_rx => {}
+        }
         rc.out
             .send(vec![AiRunEvent::CommandStarted {
                 step: rc.step,
@@ -251,6 +265,42 @@ impl crate::Engine {
         {
             tracing::warn!(error = %e, "ai command: not journaled");
         }
+    }
+
+    /// Fills the queue the assistant's commands run on until `release` is
+    /// cancelled, and returns once every slot is taken: a test's way to see
+    /// a command wait for its turn.
+    #[cfg(feature = "testing")]
+    pub async fn hold_ai_command_queue_for_test(
+        &self,
+        release: &tokio_util::sync::CancellationToken,
+    ) -> Vec<crate::scheduler::TaskHandle> {
+        // The scheduler's per-key permits (`Scheduler::new(4)`).
+        const SLOTS: usize = 4;
+        let (in_tx, mut in_rx) = mpsc::channel::<()>(SLOTS);
+        let holders = (0..SLOTS)
+            .map(|_| {
+                let release = release.clone();
+                let in_tx = in_tx.clone();
+                self.sched.submit(
+                    TASK_KEY,
+                    TaskKind::AiCommand,
+                    Priority::Normal,
+                    crate::journal::Actor::User,
+                    Box::new(move |_| {
+                        Box::pin(async move {
+                            let _ = in_tx.send(()).await;
+                            release.cancelled().await;
+                            Ok(())
+                        })
+                    }),
+                )
+            })
+            .collect();
+        for _ in 0..SLOTS {
+            let _ = in_rx.recv().await;
+        }
+        holders
     }
 }
 

@@ -510,6 +510,46 @@ async fn the_engine_stops_a_command_by_its_id() {
     assert!(!c.r.engine.stop_ai_command(task), "forgotten once it ends");
 }
 
+/// The run's clock pauses on `CommandStarted` for the command's ceiling: a
+/// command still waiting in the queue must not say it started, or the wait
+/// eats the time its own timeout counts on.
+#[tokio::test]
+async fn a_queued_command_says_it_started_only_when_it_runs() {
+    let c = cmd(&[&run_call("ls"), ANSWER], enabled(), false).await;
+    let release = tokio_util::sync::CancellationToken::new();
+    let holders = c.r.engine.hold_ai_command_queue_for_test(&release).await;
+    let (handle, mut rx, _answers) =
+        c.r.engine
+            .ai_run_as(
+                params(&c.here),
+                builtins(),
+                AiRunLimits::default(),
+                Actor::User,
+            )
+            .expect("starts");
+    let mut events = Vec::new();
+    // While the queue is full the command cannot run: no CommandStarted.
+    let _ = tokio::time::timeout(Duration::from_millis(500), async {
+        while let Some(batch) = rx.recv().await {
+            events.extend(batch.events);
+        }
+    })
+    .await;
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, AiRunEvent::CommandStarted { .. })),
+        "{events:?}"
+    );
+    release.cancel();
+    while let Some(batch) = rx.recv().await {
+        events.extend(batch.events);
+    }
+    assert_eq!(handle.join().await, TaskState::Completed);
+    assert_eq!(done(&events), Some((Some(0), None)), "{events:?}");
+    drop(holders);
+}
+
 /// `task.cancel` on the command's id, as the daemon does it.
 fn stop(adopted: &Mutex<Vec<TaskHandle>>, task: TaskId) {
     adopted
