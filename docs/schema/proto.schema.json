@@ -1723,7 +1723,7 @@
       "properties": {
         "at_least": {
           "default": false,
-          "description": "The selection stopped at its cap: there were more files.",
+          "description": "There were more files than rows: the selection stopped at its cap,\nor the reader kept some back (said no, or stopped at a read cap).\nThe counts are a floor.",
           "type": "boolean"
         },
         "columns": {
@@ -1746,7 +1746,7 @@
         },
         "truncated": {
           "default": false,
-          "description": "Rows were left out to stay under [`AI_TABLE_MAX_BYTES`].",
+          "description": "Rows were left out to stay under [`AI_TABLE_MAX_ROWS`] or\n[`AI_TABLE_MAX_BYTES`].",
           "type": "boolean"
         }
       },

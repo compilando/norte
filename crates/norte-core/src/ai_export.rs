@@ -84,7 +84,10 @@ pub(crate) fn csv_bytes(t: &AiTable) -> Vec<u8> {
 /// renders it would otherwise run what a file wrote.
 pub(crate) fn markdown_bytes(t: &AiTable) -> Vec<u8> {
     let cell = |c: &str| {
-        c.replace('&', "&amp;")
+        // `\` first: `x\|y` would otherwise end as an escaped backslash
+        // followed by a real separator.
+        c.replace('\\', "\\\\")
+            .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
             .replace('|', "\\|")
@@ -421,6 +424,11 @@ mod tests {
             md,
             "| file | issuer |\n| --- | --- |\n| a\\|b | x<br>y |\n| &lt;img src=x&gt; | a&amp;b |\n"
         );
+        // `x\|y` written as is would be an escaped backslash and then a
+        // real separator: one more column, put there by a file.
+        let t = table(&[&["a.pdf", "x\\|y"]], false);
+        let md = String::from_utf8(markdown_bytes(&t)).expect("utf-8");
+        assert!(md.contains("| a.pdf | x\\\\\\|y |"), "{md}");
     }
 
     fn u16_at(b: &[u8], at: usize) -> usize {

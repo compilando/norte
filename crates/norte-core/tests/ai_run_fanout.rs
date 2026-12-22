@@ -175,15 +175,25 @@ async fn go(r: &Rig, answer: AiRunAnswer) -> (Vec<AiRunEvent>, TaskState) {
 }
 
 async fn go_with(r: &Rig, p: AiRunParams, answer: AiRunAnswer) -> (Vec<AiRunEvent>, TaskState) {
+    go_full(r, p, AiRunLimits::default(), |_| answer).await
+}
+
+/// A run with `limits`, each question answered by `answer`.
+async fn go_full(
+    r: &Rig,
+    p: AiRunParams,
+    limits: AiRunLimits,
+    answer: impl Fn(&norte_proto::methods::AiRunAsk) -> AiRunAnswer,
+) -> (Vec<AiRunEvent>, TaskState) {
     let (handle, mut rx, answers) = r
         .engine
-        .ai_run_as(p, skills(), AiRunLimits::default(), Actor::User)
+        .ai_run_as(p, skills(), limits, Actor::User)
         .expect("starts");
     let mut events = Vec::new();
     while let Some(batch) = rx.recv().await {
         for e in batch.events {
-            if let AiRunEvent::Ask { id, .. } = &e {
-                answers.answer(*id, answer).expect("the pending ask");
+            if let AiRunEvent::Ask { id, ask } = &e {
+                answers.answer(*id, answer(ask)).expect("the pending ask");
             }
             events.push(e);
         }
@@ -237,6 +247,40 @@ fn by_word(pairs: &'static [(&'static str, &'static str)]) -> PerFile {
             .map_or("not json", |(_, a)| a)
             .to_owned())
     })
+}
+
+/// The reader stopping at the cap leaves fewer rows than files: the table
+/// says it is a floor, or the panel's counts read as the whole folder.
+#[tokio::test]
+async fn a_table_the_reader_cut_short_says_at_least() {
+    let c = classify(&["a", "b"]);
+    let r = rig(
+        ABC,
+        &[&c, ANSWER],
+        by_word(&[
+            ("alpha", r#"{"label":"a"}"#),
+            ("beta", r#"{"label":"b"}"#),
+            ("gamma", r#"{"label":"a"}"#),
+        ]),
+    )
+    .await;
+    let limits = AiRunLimits {
+        read_max_files: 2,
+        ..AiRunLimits::default()
+    };
+    let (events, _) = go_full(
+        &r,
+        run("sort these", Some("sort")),
+        limits,
+        |ask| match ask {
+            norte_proto::methods::AiRunAsk::Cap { .. } => AiRunAnswer::No,
+            _ => AiRunAnswer::Once,
+        },
+    )
+    .await;
+    let t = table(&events).expect("a table");
+    assert_eq!(t.rows.len(), 2, "{t:?}");
+    assert!(t.at_least, "{t:?}");
 }
 
 #[tokio::test]

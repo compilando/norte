@@ -444,6 +444,29 @@ pub(crate) fn bidi_control(c: char) -> bool {
     )
 }
 
+/// `extract`'s fields: [`names`], and they and the `file` column fit a
+/// table the daemon takes back (`AiTable::check_carried`); none is named
+/// like a column the table or its export already has.
+fn fields(raw: Vec<String>) -> Result<Vec<String>, ReplyError> {
+    use norte_proto::methods::{AI_TABLE_FILE_COLUMN, AI_TABLE_MAX_COLUMNS};
+    let out = names("fields", raw, 1)?;
+    if out.len() >= AI_TABLE_MAX_COLUMNS {
+        return Err(ReplyError::BadArguments(format!(
+            "at most {} fields",
+            AI_TABLE_MAX_COLUMNS - 1
+        )));
+    }
+    if let Some(n) = out
+        .iter()
+        .find(|n| n.eq_ignore_ascii_case(AI_TABLE_FILE_COLUMN) || n.eq_ignore_ascii_case("failed"))
+    {
+        return Err(ReplyError::BadArguments(format!(
+            "the field {n:?} names a column the table already has"
+        )));
+    }
+    Ok(out)
+}
+
 /// `export`'s file name: one name, nothing a path could make of it. A
 /// leading dot hides the file, or names it like a staging one
 /// (`.norte-partial.…`) that a sweep may remove.
@@ -539,7 +562,7 @@ pub fn parse_reply(raw: &str, here: &VPath) -> Result<Reply, ReplyError> {
                 }),
                 "extract" => ToolCall::Extract(ExtractArgs {
                     find: files()?,
-                    fields: names("fields", raw.fields.clone(), 1)?,
+                    fields: fields(raw.fields.clone())?,
                     question: raw.question.trim().to_owned(),
                 }),
                 "export" => ToolCall::Export(ExportArgs {
@@ -1156,6 +1179,34 @@ mod tests {
             r#""tool":"extract","fields":["{long}"],"question":"q""#
         ));
         assert!(matches!(r, Err(ReplyError::BadArguments(_))), "{r:?}");
+    }
+
+    /// The fields and the `file` column fit a table the daemon takes back,
+    /// and no field takes a name the table already uses.
+    #[test]
+    fn extract_fields_fit_a_table_and_never_name_its_own_columns() {
+        use norte_proto::methods::AI_TABLE_MAX_COLUMNS;
+        let fields = |n: usize| {
+            (0..n)
+                .map(|i| format!("\"f{i}\""))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let ask = |list: String| {
+            tool(&format!(
+                r#""tool":"extract","fields":[{list}],"question":"q""#
+            ))
+        };
+        let r = ask(fields(AI_TABLE_MAX_COLUMNS));
+        assert!(matches!(r, Err(ReplyError::BadArguments(_))), "{r:?}");
+        assert!(ask(fields(AI_TABLE_MAX_COLUMNS - 1)).is_ok());
+        for bad in ["file", "Failed"] {
+            let r = ask(format!(r#""{bad}","x""#));
+            assert!(
+                matches!(r, Err(ReplyError::BadArguments(_))),
+                "{bad}: {r:?}"
+            );
+        }
     }
 
     #[test]

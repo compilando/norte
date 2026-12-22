@@ -4400,10 +4400,13 @@ pub struct AiTable {
     pub columns: Vec<String>,
     /// In the order the files were found; at most [`AI_TABLE_MAX_ROWS`].
     pub rows: Vec<AiTableRow>,
-    /// The selection stopped at its cap: there were more files.
+    /// There were more files than rows: the selection stopped at its cap,
+    /// or the reader kept some back (said no, or stopped at a read cap).
+    /// The counts are a floor.
     #[serde(default)]
     pub at_least: bool,
-    /// Rows were left out to stay under [`AI_TABLE_MAX_BYTES`].
+    /// Rows were left out to stay under [`AI_TABLE_MAX_ROWS`] or
+    /// [`AI_TABLE_MAX_BYTES`].
     #[serde(default)]
     pub truncated: bool,
 }

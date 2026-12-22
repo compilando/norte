@@ -181,9 +181,8 @@ fn table_turn(
     if !unfolded {
         return;
     }
-    let cells = norte_frontend::assistant::table_cells(table, lang);
-    let shown = &cells[..cells.len().min(TABLE_ROWS_SHOWN + 1)];
-    let widths = column_widths(shown, width.saturating_sub(2));
+    let shown = norte_frontend::assistant::table_cells(table, lang, TABLE_ROWS_SHOWN);
+    let widths = column_widths(&shown, width.saturating_sub(2));
     for (i, row) in shown.iter().enumerate() {
         let line: Vec<String> = row
             .iter()

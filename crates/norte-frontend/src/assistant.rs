@@ -386,7 +386,12 @@ impl Assistant {
             here: here.clone(),
             other: other.cloned(),
             skill,
-            table: self.last_table().cloned(),
+            // Only one the daemon takes: a table it refuses would fail
+            // this request and every later one.
+            table: self
+                .last_table()
+                .filter(|t| t.check_carried().is_ok())
+                .cloned(),
         })
     }
 
@@ -690,7 +695,9 @@ impl Assistant {
         let rows = std::mem::take(&mut self.live);
         let find = self.live_find.take();
         let egress = self.live_egress.take().map(|e| *e);
-        let table = self.live_table.take();
+        // A run that ended in an error — cancelled from anywhere — leaves
+        // no table, as a cancel here does.
+        let table = self.live_table.take().filter(|_| res.is_ok());
         self.end_card();
         if !rows.is_empty() {
             let ms = rows.iter().map(|r| r.ms).sum();
@@ -934,15 +941,16 @@ pub fn table_summary(t: &AiTable, lang: norte_i18n::Lang) -> String {
     s
 }
 
-/// The table to paint: the header, then a row per file, every cell masked
-/// (`crate::display_name`); a failed row's empty cells say why.
+/// The table to paint: the header, then a row per file up to `max_rows`,
+/// every cell masked (`crate::display_name`); a failed row's empty cells
+/// say why. Only the rows shown are masked: a table may hold thousands.
 #[must_use]
-pub fn table_cells(t: &AiTable, lang: norte_i18n::Lang) -> Vec<Vec<String>> {
+pub fn table_cells(t: &AiTable, lang: norte_i18n::Lang, max_rows: usize) -> Vec<Vec<String>> {
     let width = t.columns.len();
     let mask = |c: &str| crate::display_name(c.as_bytes()).0;
-    let mut out = Vec::with_capacity(t.rows.len() + 1);
+    let mut out = Vec::with_capacity(t.rows.len().min(max_rows) + 1);
     out.push(t.columns.iter().map(|c| mask(c)).collect());
-    for r in &t.rows {
+    for r in t.rows.iter().take(max_rows) {
         let why = r.failed.map(|f| norte_i18n::t_in(lang, failure_key(f)));
         out.push(
             (0..width)
@@ -2251,6 +2259,34 @@ mod tests {
         assert_eq!(a.last_table(), None);
     }
 
+    /// A run that ended in an error leaves no table, wherever it was
+    /// stopped from (another client, the daemon).
+    #[test]
+    fn a_run_that_failed_leaves_no_table() {
+        let mut a = Assistant::default();
+        a.ask("sort these", &here(), None).expect("request");
+        let g = a.generation();
+        a.on_events(g, &[step(1, "classify"), table_event(classified())]);
+        a.land_for(g, Err("cancelled".into()));
+        assert_eq!(a.last_table(), None);
+    }
+
+    /// A table the daemon would refuse is not carried: one bad table must
+    /// not make every later request fail.
+    #[test]
+    fn a_table_the_daemon_would_refuse_is_not_carried() {
+        let mut a = Assistant::default();
+        a.ask("sort these", &here(), None).expect("request");
+        let mut wide = classified();
+        wide.columns = (0..=norte_proto::methods::AI_TABLE_MAX_COLUMNS)
+            .map(|i| format!("c{i}"))
+            .collect();
+        let g = a.generation();
+        a.on_events(g, &[step(1, "extract"), table_event(wide), answer("done")]);
+        let next = a.ask("export it", &here(), None).expect("request");
+        assert_eq!(next.table, None);
+    }
+
     #[test]
     fn the_summary_counts_failed_rows_and_labels() {
         let s = table_summary(&classified(), EN);
@@ -2273,7 +2309,8 @@ mod tests {
     fn cells_are_masked() {
         let mut t = classified();
         t.rows[0].cells[1] = "bi\u{1b}[31mll\u{202e}".into();
-        let cells = table_cells(&t, EN);
+        let cells = table_cells(&t, EN, usize::MAX);
+        assert_eq!(table_cells(&t, EN, 2).len(), 3, "the header and two rows");
         assert_eq!(cells[0], ["file", "label"], "the header first");
         assert!(
             !cells[1][1].contains(['\u{1b}', '\u{202e}']),

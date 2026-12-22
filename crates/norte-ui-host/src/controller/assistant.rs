@@ -129,16 +129,15 @@ fn table_view(
     table: &norte_proto::methods::AiTable,
     lang: norte_i18n::Lang,
 ) -> (Vec<String>, Vec<Vec<String>>, Vec<bool>) {
-    let mut grid = norte_frontend::assistant::table_cells(table, lang).into_iter();
+    let rows = crate::dto::ASSISTANT_TABLE_ROWS;
+    let mut grid = norte_frontend::assistant::table_cells(table, lang, rows).into_iter();
     let columns = grid
         .next()
         .unwrap_or_default()
         .into_iter()
         .map(clamp_display)
         .collect();
-    let rows = crate::dto::ASSISTANT_TABLE_ROWS;
     let cells = grid
-        .take(rows)
         .map(|r| r.into_iter().map(clamp_display).collect())
         .collect();
     let failed = table
@@ -269,7 +268,9 @@ impl State {
             _ => (Vec::new(), false, String::new()),
         };
         let (columns, cells, failed) = match t {
-            Turn::Table { table } => table_view(table, self.lang),
+            // Folded, only the summary: masking and sending thousands of
+            // cells on every snapshot is what the window never shows.
+            Turn::Table { table } if unfolded => table_view(table, self.lang),
             _ => (Vec::new(), Vec::new(), Vec::new()),
         };
         crate::dto::AssistantTurnView {

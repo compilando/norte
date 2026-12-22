@@ -102,10 +102,19 @@ pub(crate) fn per_file_contract(ask: &Ask) -> JsonContract {
     }
 }
 
-/// A value fit for a cell: no control or bidirectional-override
-/// characters (a viewer must not be steered by a model's answer), trimmed.
+/// A value fit for a cell: line breaks and tabs as spaces (an address on
+/// two lines stays two words), no other control or bidirectional-override
+/// character (a viewer must not be steered by a model's answer), trimmed.
 fn clean(s: &str) -> String {
-    s.chars()
+    s.replace("\r\n", " ")
+        .chars()
+        .map(|c| {
+            if matches!(c, '\r' | '\n' | '\t') {
+                ' '
+            } else {
+                c
+            }
+        })
         .filter(|&c| !c.is_control() && !crate::ai_chat::bidi_control(c))
         .collect::<String>()
         .trim()
@@ -430,13 +439,19 @@ impl crate::Engine {
             let _ = write!(text, "\n<<<end {nonce}>>>");
         }
         let count = rows.rows.len() as u64;
+        // Files the reader kept back are files the table lacks: its counts
+        // are a floor, and the panel must say so.
+        let partial = sel.at_least || sel.declined || sel.capped || sel.not_selected() > 0;
         let table = (!rows.rows.is_empty()).then(|| AiTable {
             tool: ask.tool().to_owned(),
             columns,
             rows: rows.rows,
-            at_least: sel.at_least,
+            at_least: partial,
             truncated: rows.truncated,
         });
+        // The client sends this table back; one it would be refused for
+        // would block every later request (ADR 0202).
+        debug_assert!(table.as_ref().is_none_or(|t| t.check_carried().is_ok()));
         (
             Outcome {
                 text,
@@ -460,6 +475,15 @@ mod tests {
             labels: vec!["payslip".to_owned(), "invoice".to_owned()],
             question: "which".to_owned(),
         }
+    }
+
+    /// A line break inside a value is a space, not glued words: an address
+    /// "Calle 1\nMadrid" must not become "Calle 1Madrid".
+    #[test]
+    fn a_line_break_in_a_value_is_a_space() {
+        assert_eq!(clean("Calle 1\nMadrid"), "Calle 1 Madrid");
+        assert_eq!(clean("a\r\nb\tc"), "a b c");
+        assert_eq!(clean("a\u{1b}[31mb\u{202e}"), "a[31mb");
     }
 
     #[test]

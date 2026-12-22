@@ -615,6 +615,19 @@ async fn a_table_turn_reaches_the_window() {
     assert_eq!(kinds, ["reader", "steps", "table", "answer"]);
     let t = &a.turns[2];
     assert!(t.text.contains('2') && t.text.contains('1'), "{}", t.text);
+    // Folded, the snapshot carries the summary only: a table of thousands
+    // of rows is not masked and sent on every keystroke.
+    assert!(t.cells.is_empty() && t.columns.is_empty() && !t.unfolded);
+    let slot_id = a.slot_id;
+    let turn = a.first + 2;
+    h.dispatch(UiAction::AssistantUnfold { slot_id, turn })
+        .await
+        .expect("host alive");
+    let snap = wait_snapshot(&h, &mut sub, "unfolded", |s| {
+        assistant_of(s).is_some_and(|a| a.turns[2].unfolded)
+    })
+    .await;
+    let t = &assistant_of(&snap).expect("open").turns[2];
     assert_eq!(t.columns, ["file", "issuer"]);
     assert_eq!(t.cells.len(), 2, "rows only, the header is `columns`");
     assert!(
