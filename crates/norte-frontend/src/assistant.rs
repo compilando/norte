@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use norte_proto::methods::{
     AI_ANSWER_NOTE_MAX, AI_CHAT_MAX_MESSAGES, AI_CHAT_MAX_TEXT_BYTES, AI_SKILL_NAME_MAX,
-    AiChatMessage, AiChatRole, AiChatTurn, AiCommandKill, AiConsentHow, AiFindQuery, AiRunAnswer,
-    AiRunAsk, AiRunCap, AiRunEvent, AiRunParams, AiSkillInfo,
+    AiChatMessage, AiChatRole, AiChatTurn, AiCommandKill, AiConsentHow, AiFindQuery, AiRowFailure,
+    AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent, AiRunParams, AiSkillInfo, AiTable,
 };
 use norte_proto::{TaskId, VPath};
 
@@ -171,6 +171,14 @@ pub enum Turn {
         /// not.
         egress: Option<Egress>,
     },
+    /// The table a run built (ADR 0202): after its steps, before its
+    /// answer. Never sent back as a message; the newest one rides in the
+    /// next request, for `export`.
+    Table {
+        /// As the daemon sent it; cells are masked when painted
+        /// ([`table_cells`]).
+        table: AiTable,
+    },
 }
 
 /// What Apply acts on: an order runs in the panes, a command opens in a
@@ -218,6 +226,8 @@ pub struct Assistant {
     asking: Option<Box<(u32, Asking, std::time::Instant)>>,
     /// What the run in flight said it sent.
     live_egress: Option<Box<Egress>>,
+    /// The run in flight's newest table. Boxed like the egress.
+    live_table: Option<Box<AiTable>>,
     /// "3" on a command card: the input is the note to the model, and this
     /// is the draft it replaced, given back after.
     noting: Option<String>,
@@ -346,6 +356,7 @@ impl Assistant {
         self.live.clear();
         self.live_find = None;
         self.live_egress = None;
+        self.live_table = None;
         self.asking = None;
         let mut messages: Vec<AiChatMessage> = self
             .turns
@@ -356,7 +367,7 @@ impl Assistant {
                     Turn::Order { text, .. } => (AiChatRole::Assistant, text.as_str()),
                     Turn::Answer(s) => (AiChatRole::Assistant, s.as_str()),
                     Turn::Command { line, .. } => (AiChatRole::Assistant, line.as_str()),
-                    Turn::Failed(_) | Turn::Steps { .. } => return None,
+                    Turn::Failed(_) | Turn::Steps { .. } | Turn::Table { .. } => return None,
                 };
                 Some(AiChatMessage {
                     role,
@@ -375,7 +386,17 @@ impl Assistant {
             here: here.clone(),
             other: other.cloned(),
             skill,
-            table: None,
+            table: self.last_table().cloned(),
+        })
+    }
+
+    /// The newest table the conversation still keeps: what `export`
+    /// writes when the next run has none of its own.
+    #[must_use]
+    pub fn last_table(&self) -> Option<&AiTable> {
+        self.turns.iter().rev().find_map(|t| match t {
+            Turn::Table { table } => Some(table),
+            _ => None,
         })
     }
 
@@ -535,6 +556,9 @@ impl Assistant {
                         how: *how,
                     }));
                 }
+                AiRunEvent::Table { table, .. } => {
+                    self.live_table = Some(Box::new(table.clone()));
+                }
                 AiRunEvent::Turn { turn } => self.land_for(generation, Ok(turn.clone())),
                 // A later daemon's event: nothing this panel can show.
                 _ => {}
@@ -666,6 +690,7 @@ impl Assistant {
         let rows = std::mem::take(&mut self.live);
         let find = self.live_find.take();
         let egress = self.live_egress.take().map(|e| *e);
+        let table = self.live_table.take();
         self.end_card();
         if !rows.is_empty() {
             let ms = rows.iter().map(|r| r.ms).sum();
@@ -675,6 +700,9 @@ impl Assistant {
                 find,
                 egress,
             });
+        }
+        if let Some(table) = table {
+            self.push(Turn::Table { table: *table });
         }
         let turn = match res {
             Ok(AiChatTurn::Order { text, note }) => Turn::Order {
@@ -716,6 +744,7 @@ impl Assistant {
         self.generation += 1;
         self.live.clear();
         self.live_find = None;
+        self.live_table = None;
         self.end_card();
         // A cancelled run may still have sent: the egress line says so even
         // with no turn to carry it.
@@ -851,6 +880,80 @@ pub fn steps_summary(rows: &[StepRow], ms: u64, lang: norte_i18n::Lang) -> Strin
         "assistant-steps"
     };
     norte_i18n::ta_in(lang, id, &[("n", &n), ("secs", &secs)])
+}
+
+/// The Fluent id of a failed row's category.
+#[must_use]
+pub fn failure_key(f: AiRowFailure) -> &'static str {
+    match f {
+        AiRowFailure::Unreadable => "assistant-table-failed-unreadable",
+        AiRowFailure::NoText => "assistant-table-failed-no-text",
+        AiRowFailure::Provider => "assistant-table-failed-provider",
+        AiRowFailure::Invalid => "assistant-table-failed-invalid",
+        // `Unknown`, and whatever a later daemon names.
+        _ => "assistant-table-failed-unknown",
+    }
+}
+
+/// A table in one line: `12 rows · 2 failed`, and for `classify` the
+/// count per label, most first (`bill 7 · letter 3`). Counted here from
+/// the rows: the numbers are the table's, never the model's. Not masked —
+/// labels are the model's words, masked as each frontend paints.
+#[must_use]
+pub fn table_summary(t: &AiTable, lang: norte_i18n::Lang) -> String {
+    let mut rows = t.rows.len().to_string();
+    if t.at_least || t.truncated {
+        rows = norte_i18n::ta_in(lang, "assistant-at-least", &[("n", &rows)]);
+    }
+    let failed = t.failed().to_string();
+    let mut s = norte_i18n::ta_in(
+        lang,
+        "assistant-table-summary",
+        &[("rows", &rows), ("failed", &failed)],
+    );
+    if t.tool == "classify" {
+        let mut by: Vec<(&str, usize)> = Vec::new();
+        for r in t.rows.iter().filter(|r| r.failed.is_none()) {
+            let label = r.cells.get(1).map_or("", String::as_str);
+            match by.iter_mut().find(|(l, _)| *l == label) {
+                Some((_, n)) => *n += 1,
+                None => by.push((label, 1)),
+            }
+        }
+        // Most first; ties keep the order the files came in.
+        by.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+        for (label, n) in by {
+            s.push_str(" · ");
+            s.push_str(&norte_i18n::ta_in(
+                lang,
+                "assistant-table-label-count",
+                &[("label", label), ("n", &n.to_string())],
+            ));
+        }
+    }
+    s
+}
+
+/// The table to paint: the header, then a row per file, every cell masked
+/// (`crate::display_name`); a failed row's empty cells say why.
+#[must_use]
+pub fn table_cells(t: &AiTable, lang: norte_i18n::Lang) -> Vec<Vec<String>> {
+    let width = t.columns.len();
+    let mask = |c: &str| crate::display_name(c.as_bytes()).0;
+    let mut out = Vec::with_capacity(t.rows.len() + 1);
+    out.push(t.columns.iter().map(|c| mask(c)).collect());
+    for r in &t.rows {
+        let why = r.failed.map(|f| norte_i18n::t_in(lang, failure_key(f)));
+        out.push(
+            (0..width)
+                .map(|i| match (r.cells.get(i).map(String::as_str), &why) {
+                    (None | Some(""), Some(why)) => why.clone(),
+                    (cell, _) => mask(cell.unwrap_or("")),
+                })
+                .collect(),
+        );
+    }
+    out
 }
 
 /// A count as the panel says it: `212`, or `at least 5000` at the cap.
@@ -1149,7 +1252,9 @@ pub fn setup_help(lang: norte_i18n::Lang) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use norte_proto::methods::{AiFindKind, AiRunAsk, AiSkillContent, AiSkillSource};
+    use norte_proto::methods::{
+        AI_TABLE_FILE_COLUMN, AiFindKind, AiRunAsk, AiSkillContent, AiSkillSource, AiTableRow,
+    };
 
     fn here() -> VPath {
         VPath::parse("file:///home").expect("vpath")
@@ -2042,6 +2147,159 @@ mod tests {
             a.on_events(a.generation(), &[step(1, "run"), killed]);
             let row = step_line(&a.live_steps()[0], EN);
             assert!(row.contains(&norte_i18n::t_in(EN, says)), "{row}");
+        }
+    }
+
+    // ---------- tables (ADR 0202) ----------
+
+    fn row(file: &str, cell: &str, failed: Option<AiRowFailure>) -> AiTableRow {
+        AiTableRow {
+            path: Some(here()),
+            cells: vec![file.into(), cell.into()],
+            failed,
+        }
+    }
+
+    fn classified() -> AiTable {
+        AiTable {
+            tool: "classify".into(),
+            columns: vec![AI_TABLE_FILE_COLUMN.into(), "label".into()],
+            rows: vec![
+                row("a.pdf", "bill", None),
+                row("b.pdf", "bill", None),
+                row("c.pdf", "letter", None),
+                row("d.pdf", "", Some(AiRowFailure::NoText)),
+            ],
+            at_least: false,
+            truncated: false,
+        }
+    }
+
+    fn table_event(t: AiTable) -> AiRunEvent {
+        AiRunEvent::Table { step: 1, table: t }
+    }
+
+    /// A run that classified, then answered.
+    fn ran_a_table(a: &mut Assistant) {
+        let g = a.generation();
+        a.on_events(
+            g,
+            &[
+                step(1, "classify"),
+                done(1, 10, None),
+                table_event(classified()),
+                answer("4 files: 2 bill, 1 letter, 1 failed"),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_table_lands_between_the_steps_and_the_answer() {
+        let mut a = Assistant::default();
+        a.ask("sort these", &here(), None).expect("request");
+        ran_a_table(&mut a);
+        let kinds: Vec<&str> = a
+            .turns()
+            .iter()
+            .map(|t| match t {
+                Turn::Reader(_) => "reader",
+                Turn::Steps { .. } => "steps",
+                Turn::Table { .. } => "table",
+                Turn::Answer(_) => "answer",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["reader", "steps", "table", "answer"]);
+        assert_eq!(a.last_table(), Some(&classified()));
+    }
+
+    #[test]
+    fn the_next_request_carries_the_last_table() {
+        let mut a = Assistant::default();
+        let first = a.ask("sort these", &here(), None).expect("request");
+        assert_eq!(first.table, None, "no table yet");
+        ran_a_table(&mut a);
+        let next = a.ask("export it", &here(), None).expect("request");
+        assert_eq!(next.table, Some(classified()));
+    }
+
+    #[test]
+    fn a_table_is_never_sent_as_a_message() {
+        let mut a = Assistant::default();
+        a.ask("sort these", &here(), None).expect("request");
+        ran_a_table(&mut a);
+        let next = a.ask("export it", &here(), None).expect("request");
+        let texts: Vec<&str> = next.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "sort these",
+                "4 files: 2 bill, 1 letter, 1 failed",
+                "export it"
+            ]
+        );
+    }
+
+    /// A cancelled run's table is not the conversation's: nothing shows it.
+    #[test]
+    fn a_cancelled_run_leaves_no_table() {
+        let mut a = Assistant::default();
+        a.ask("sort these", &here(), None).expect("request");
+        let g = a.generation();
+        a.on_events(g, &[step(1, "classify"), table_event(classified())]);
+        assert!(a.cancel(EN));
+        assert_eq!(a.last_table(), None);
+    }
+
+    #[test]
+    fn the_summary_counts_failed_rows_and_labels() {
+        let s = table_summary(&classified(), EN);
+        assert!(s.contains('4') && s.contains('1'), "{s}");
+        assert!(s.contains("bill 2"), "{s}");
+        assert!(s.contains("letter 1"), "{s}");
+        assert!(
+            s.find("bill").expect("bill") < s.find("letter").expect("letter"),
+            "most first: {s}"
+        );
+        let mut x = classified();
+        x.tool = "extract".into();
+        assert!(
+            !table_summary(&x, EN).contains("bill 2"),
+            "labels are classify's"
+        );
+    }
+
+    #[test]
+    fn cells_are_masked() {
+        let mut t = classified();
+        t.rows[0].cells[1] = "bi\u{1b}[31mll\u{202e}".into();
+        let cells = table_cells(&t, EN);
+        assert_eq!(cells[0], ["file", "label"], "the header first");
+        assert!(
+            !cells[1][1].contains(['\u{1b}', '\u{202e}']),
+            "{:?}",
+            cells[1][1]
+        );
+        assert_eq!(
+            cells[4][1],
+            norte_i18n::t_in(EN, "assistant-table-failed-no-text")
+        );
+    }
+
+    /// Every category the wire declares is translated in both locales.
+    #[test]
+    fn every_row_failure_is_translated() {
+        for f in [
+            AiRowFailure::Unreadable,
+            AiRowFailure::NoText,
+            AiRowFailure::Provider,
+            AiRowFailure::Invalid,
+            AiRowFailure::Unknown,
+        ] {
+            let id = failure_key(f);
+            for lang in [EN, norte_i18n::Lang::Es] {
+                assert_ne!(norte_i18n::t_in(lang, id), id, "{id} in {lang:?}");
+            }
         }
     }
 }

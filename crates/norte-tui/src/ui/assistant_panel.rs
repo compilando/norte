@@ -4,6 +4,7 @@
 
 use norte_frontend::assistant::{Found, StepRow, Turn};
 use norte_i18n::t;
+use norte_proto::methods::AiTable;
 use norte_theme::Role;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -161,6 +162,12 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
 /// the model chose is in it.
 fn step_text(row: &StepRow) -> String {
     norte_frontend::assistant::step_line(row, norte_i18n::active())
+}
+
+/// A run's table (ADR 0202): its summary line (`push` masks it).
+fn table_turn(table: &AiTable, push: &mut dyn FnMut(&str, &str, Role)) {
+    let summary = norte_frontend::assistant::table_summary(table, norte_i18n::active());
+    push("▦ ", &summary, Role::Info);
 }
 
 /// A `Steps` turn: one line folded, a row per step unfolded, and what a
@@ -345,6 +352,7 @@ fn conversation(
                     push("  ↗ ", &line, role);
                 }
             }
+            Turn::Table { table } => table_turn(table, &mut push),
         }
     }
     after_the_turns(app, width, with_keyboard, &mut lines);

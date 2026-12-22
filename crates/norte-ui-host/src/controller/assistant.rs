@@ -177,6 +177,12 @@ impl State {
                         egress_note(egress.as_ref(), self.lang),
                         String::new(),
                     ),
+                    Turn::Table { table } => (
+                        "table",
+                        norte_frontend::assistant::table_summary(table, self.lang),
+                        String::new(),
+                        String::new(),
+                    ),
                 };
                 // An order or a command is ONE line the reader applies: a
                 // break in it stays visible as `�`. Prose keeps its lines.
