@@ -81,13 +81,15 @@ An empty list makes the model ask the reader.
 ### Consequences
 
 - Good: counts that are right by construction; a hostile file affects only
-  its own row; tables survive across turns with no daemon state; a file a
+  its own row in `classify` (a label from the closed list); tables survive across turns with no daemon state; a file a
   spreadsheet opens, without a new dependency.
 - Bad: N files are N requests (time and cost); a carried table can be
   edited by the client before `export` writes it, which only changes what
   the reader's own file says; if the table fills mid-batch, that batch's
   remaining answers are dropped after their files were sent (counted in
-  the egress line).
+  the egress line); an `extract` value (at most 500 characters, inside the
+  run's markers) still reaches the loop's model, as `read` content does,
+  and may steer its next choice within the skill's tools.
 
 ### Not covered
 
