@@ -607,7 +607,23 @@ pub struct AssistantTurnView {
     /// otherwise.
     #[serde(default)]
     pub found: String,
+    /// For `table` (bridge 131, ADR 0202), the header, masked; `text` is
+    /// the summary, the toggle that unfolds it, and `note` says how many
+    /// rows were not sent (`… 12 more`).
+    #[serde(default)]
+    pub columns: Vec<String>,
+    /// For `table`, the rows' cells, masked, at most
+    /// [`ASSISTANT_TABLE_ROWS`]; a failed row's empty cells say why.
+    #[serde(default)]
+    pub cells: Vec<Vec<String>>,
+    /// For `table`, one per row of `cells`: whether that file failed.
+    #[serde(default)]
+    pub failed: Vec<bool>,
 }
+
+/// The most table rows a snapshot carries: the window shows them, the
+/// rest are counted in the turn's `note`.
+pub const ASSISTANT_TABLE_ROWS: usize = 200;
 
 /// An order typed in the box (bridge 115, ADR 0185).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

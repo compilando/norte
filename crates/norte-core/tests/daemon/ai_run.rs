@@ -16,6 +16,7 @@ fn run(skill: Option<&str>) -> methods::AiRunParams {
         here: vp("mem:///"),
         other: None,
         skill: skill.map(str::to_owned),
+        table: None,
     }
 }
 
@@ -214,6 +215,52 @@ async fn an_unknown_or_broken_skill_is_refused_before_the_task() {
         .await
         .expect("task.list");
     assert!(list.tasks.is_empty(), "{:?}", list.tasks);
+}
+
+/// A table the client carries back (ADR 0202) is client input: a ragged
+/// one is refused before any task, a well-formed one starts the run.
+#[tokio::test]
+async fn a_carried_table_out_of_shape_is_refused_before_the_task() {
+    let d = spawn_daemon_ai(ANSWER).await;
+    let mut c = connected_client(&d).await;
+    let table = methods::AiTable {
+        tool: "extract".to_owned(),
+        columns: vec!["file".to_owned(), "issuer".to_owned()],
+        rows: vec![methods::AiTableRow {
+            path: None,
+            cells: vec!["a.pdf".to_owned()],
+            failed: None,
+        }],
+        at_least: false,
+        truncated: false,
+    };
+    let ragged = methods::AiRunParams {
+        table: Some(table.clone()),
+        ..run(None)
+    };
+    let err = c
+        .call::<_, FsTaskResult>(methods::AI_RUN, &ragged)
+        .await
+        .expect_err("refused");
+    assert_eq!(rpc_code(err).0, codes::INVALID_PARAMS);
+    let list: methods::TaskListResult = c
+        .call(methods::TASK_LIST, &methods::TaskListParams {})
+        .await
+        .expect("task.list");
+    assert!(list.tasks.is_empty(), "{:?}", list.tasks);
+    let mut fine = table;
+    fine.rows[0].cells.push("ACME".to_owned());
+    let started: FsTaskResult = c
+        .call(
+            methods::AI_RUN,
+            &methods::AiRunParams {
+                table: Some(fine),
+                ..run(None)
+            },
+        )
+        .await
+        .expect("starts");
+    let _ = drain_run(&mut c, started.task_id.get()).await;
 }
 
 // ---------- ai.answer, ai.consents, ai.consent_revoke (ADR 0200) ----------

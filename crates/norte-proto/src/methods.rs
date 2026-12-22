@@ -1493,7 +1493,8 @@ use crate::{
 /// A run may read file content and ASK first ([`AiRunEvent::Ask`],
 /// answered by [`AI_ANSWER`]), says what left ([`AiRunEvent::Egress`]), and
 /// the standing grants are [`AI_CONSENTS`] and [`AI_CONSENT_REVOKE`]
-/// (ADR 0200).
+/// (ADR 0200). And tables (ADR 0202): [`AiRunEvent::Table`], and
+/// [`AiRunParams::table`], the last one a client carries back.
 ///
 /// A **1.0 client against a 1.1 daemon** never calls them and loses nothing
 /// it had: `[ai]` is still read at start-up — except that `ai.chat` may now
@@ -3901,6 +3902,7 @@ pub const AI_SKILL_NAME_MAX: usize = 64;
 ///     here: norte_proto::VPath::parse("file:///home").unwrap(),
 ///     other: None,
 ///     skill: Some("count".into()),
+///     table: None,
 /// };
 /// assert!(serde_json::to_string(&p).unwrap().contains("\"skill\":\"count\""));
 /// ```
@@ -3920,6 +3922,14 @@ pub struct AiRunParams {
     /// one is `INVALID_PARAMS`, and no task starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
+    /// The conversation's last [`AiTable`], which the client keeps (runs
+    /// hold no state between turns, ADR 0186): what `export` writes when
+    /// this run builds no table of its own (ADR 0202). Absent: none. One
+    /// that fails [`AiTable::check_carried`] is `INVALID_PARAMS`, and no
+    /// task starts. Its row paths are the client's word: nothing acts on
+    /// them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<AiTable>,
 }
 
 /// Payload of [`AI_EVENTS`]: a batch of one run's events, in order.
@@ -4082,6 +4092,16 @@ pub enum AiRunEvent {
         shell: String,
         /// The folder the tab opens in: the run's working folder.
         cwd: VPath,
+    },
+    /// What a `classify` or `extract` step found (ADR 0202), in the batch
+    /// of its `StepDone`, right AFTER it. A run may send several; the last
+    /// one is the run's result. A client from before tables skips it as
+    /// [`Self::Unknown`].
+    Table {
+        /// The step that built it.
+        step: u32,
+        /// The rows.
+        table: AiTable,
     },
     /// A kind from a newer daemon: skipped, never emitted. A newer daemon
     /// waits on the reader only through [`Self::Ask`], so skipping an
@@ -4316,6 +4336,168 @@ pub const AI_RUN_OUTPUT_LINES: usize = 5;
 /// The longest line an [`AiRunEvent::Output`] carries, in characters; a
 /// longer one is cut.
 pub const AI_RUN_OUTPUT_LINE_MAX: usize = 400;
+
+/// The most rows an [`AiTable`] carries: a `find`'s own cap. A larger
+/// selection says so with [`AiTable::at_least`].
+pub const AI_TABLE_MAX_ROWS: usize = 5000;
+
+/// The most columns an [`AiTable`] carries, the `file` column included.
+pub const AI_TABLE_MAX_COLUMNS: usize = 32;
+
+/// The longest cell of an [`AiTable`], in characters (`chars()`): a value
+/// the model returns longer than this is a failed row, never a cut one.
+pub const AI_TABLE_CELL_MAX: usize = 500;
+
+/// The longest header of an [`AiTable`], in characters.
+pub const AI_TABLE_HEADER_MAX: usize = 64;
+
+/// The most an [`AiTable`] weighs as JSON. The row, column and cell caps
+/// multiply past a frame (`MAX_FRAME_BYTES`, 16 MiB); this is the bound
+/// that holds: a table stops adding rows at it ([`AiTable::truncated`]),
+/// with room in the frame for the rest of an [`AiRunParams`].
+pub const AI_TABLE_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// The first column of every [`AiTable`]: a stable key, not a label — a
+/// frontend translates it, `export` writes it as it is.
+pub const AI_TABLE_FILE_COLUMN: &str = "file";
+
+/// What `classify` or `extract` found, one row per file (1.1.0, ADR 0202).
+///
+/// The core builds it from validated per-file answers: the counts a reader
+/// sees are counted from these rows, never written by a model. A CARRIED
+/// one ([`AiRunParams::table`]) is client input, checked against the caps
+/// ([`AiTable::check_carried`]). Cells are DATA from files and models: a
+/// frontend masks them like any model text.
+///
+/// A carried table may come from an older client that dropped fields it
+/// did not know: every field added later must be `#[serde(default)]`.
+///
+/// ```
+/// use norte_proto::methods::{AiRowFailure, AiTable, AiTableRow};
+/// let t = AiTable {
+///     tool: "extract".into(),
+///     columns: vec!["file".into(), "issuer".into()],
+///     rows: vec![AiTableRow {
+///         path: Some(norte_proto::VPath::parse("file:///d/a.pdf").unwrap()),
+///         cells: vec!["a.pdf".into(), String::new()],
+///         failed: Some(AiRowFailure::NoText),
+///     }],
+///     at_least: false,
+///     truncated: false,
+/// };
+/// assert_eq!(t.failed(), 1);
+/// assert!(t.check_carried().is_ok());
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiTable {
+    /// The tool that built it: `classify` or `extract`.
+    pub tool: String,
+    /// The headers, stable keys: the first is always
+    /// [`AI_TABLE_FILE_COLUMN`], the row's name below the folder the files
+    /// were selected under; then `label`, or one per field. At most
+    /// [`AI_TABLE_MAX_COLUMNS`], each at most [`AI_TABLE_HEADER_MAX`].
+    pub columns: Vec<String>,
+    /// In the order the files were found; at most [`AI_TABLE_MAX_ROWS`].
+    pub rows: Vec<AiTableRow>,
+    /// There were more files than rows: the selection stopped at its cap,
+    /// or the reader kept some back (said no, or stopped at a read cap).
+    /// The counts are a floor.
+    #[serde(default)]
+    pub at_least: bool,
+    /// Rows were left out to stay under [`AI_TABLE_MAX_ROWS`] or
+    /// [`AI_TABLE_MAX_BYTES`].
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+impl AiTable {
+    /// How many rows failed.
+    #[must_use]
+    pub fn failed(&self) -> usize {
+        self.rows.iter().filter(|r| r.failed.is_some()).count()
+    }
+
+    /// A table a client carries back is within every cap and well formed:
+    /// the `file` column first, as many cells per row as columns. `Err`
+    /// says which; the daemon answers `INVALID_PARAMS` and starts nothing.
+    ///
+    /// # Errors
+    /// The first cap or shape the table breaks.
+    pub fn check_carried(&self) -> Result<(), &'static str> {
+        if !matches!(self.tool.as_str(), "classify" | "extract") {
+            return Err("table: tool is classify or extract");
+        }
+        if self.columns.first().map(String::as_str) != Some(AI_TABLE_FILE_COLUMN)
+            || self.columns.len() > AI_TABLE_MAX_COLUMNS
+            || self
+                .columns
+                .iter()
+                .any(|c| c.chars().count() > AI_TABLE_HEADER_MAX)
+        {
+            return Err("table: columns");
+        }
+        if self.rows.len() > AI_TABLE_MAX_ROWS {
+            return Err("table: too many rows");
+        }
+        let width = self.columns.len();
+        if self.rows.iter().any(|r| {
+            r.cells.len() != width
+                || r.cells
+                    .iter()
+                    .any(|c| c.chars().count() > AI_TABLE_CELL_MAX)
+        }) {
+            return Err("table: a row's cells");
+        }
+        if serde_json::to_vec(self).map_or(usize::MAX, |v| v.len()) > AI_TABLE_MAX_BYTES {
+            return Err("table: too big");
+        }
+        Ok(())
+    }
+}
+
+/// One row of an [`AiTable`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiTableRow {
+    /// The file the row is about; absent for a row about no file (a total).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<VPath>,
+    /// One per column, each at most [`AI_TABLE_CELL_MAX`] characters. A
+    /// failed row has its name and empty cells.
+    pub cells: Vec<String>,
+    /// Why there is no answer for this file, when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<AiRowFailure>,
+}
+
+/// Why a row of an [`AiTable`] has no answer.
+///
+/// ```
+/// use norte_proto::methods::AiRowFailure;
+/// assert_eq!(serde_json::to_string(&AiRowFailure::NoText).unwrap(), "\"no_text\"");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiRowFailure {
+    /// The file could not be read, or the model cannot take its kind.
+    Unreadable,
+    /// It has no text to read (a scan, an image-only PDF) and the model
+    /// takes no file.
+    NoText,
+    /// The provider failed for this file, also after one retry.
+    Provider,
+    /// The model answered outside what was asked: a label not in the list,
+    /// a missing field, a value too long, not the JSON asked for.
+    Invalid,
+    /// A category from a newer daemon. Never emitted; it may come back in
+    /// a table an older client carries, and `export` writes it as
+    /// `unknown`. Stays a plain string: an older client must read it.
+    #[serde(other)]
+    Unknown,
+}
 
 /// Params of [`AI_CONSENTS`]: none.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

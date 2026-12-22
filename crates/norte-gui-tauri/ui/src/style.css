@@ -2008,10 +2008,12 @@ button.status-item:hover {
 
 /* A run's steps (ADR 0199): the trail of what it looked at, folded to one
    muted line that opens; what a find counted is the one thing to act on. */
-.assistant-turn[data-kind="steps"] {
+.assistant-turn[data-kind="steps"],
+.assistant-turn[data-kind="table"] {
   padding-left: var(--assistant-gutter);
 }
-.assistant-steps {
+.assistant-steps,
+.assistant-table-toggle {
   display: flex;
   align-items: baseline;
   padding: 0;
@@ -2023,14 +2025,18 @@ button.status-item:hover {
   cursor: pointer;
 }
 .assistant-steps .assistant-prompt,
-.assistant-steps .assistant-text {
+.assistant-steps .assistant-text,
+.assistant-table-toggle .assistant-prompt,
+.assistant-table-toggle .assistant-text {
   color: inherit;
   font-weight: 400;
 }
-.assistant-steps:hover {
+.assistant-steps:hover,
+.assistant-table-toggle:hover {
   color: var(--fg);
 }
 .assistant-steps:focus-visible,
+.assistant-table-toggle:focus-visible,
 .assistant-found:focus-visible {
   outline: 2px solid var(--focus-border, var(--border-focus));
   outline-offset: 2px;
@@ -2042,6 +2048,40 @@ button.status-item:hover {
   list-style: none;
   color: var(--info-fg);
   font-size: 0.92em;
+}
+/* A run's table (ADR 0202): a terminal grid, scrolled sideways inside the
+   turn rather than squeezed; a failed row in the warning color. */
+.assistant-table-wrap {
+  margin: 0.35em 0 0 0.3ch;
+  max-width: 100%;
+  overflow-x: auto;
+  border-left: 1px solid var(--separator, var(--border));
+}
+.assistant-table {
+  border-collapse: collapse;
+  font-size: 0.92em;
+  color: var(--fg);
+}
+.assistant-table th,
+.assistant-table td {
+  padding: 0.1em 1.5ch 0.1em calc(var(--assistant-gutter) - 0.3ch);
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  vertical-align: baseline;
+}
+.assistant-table th {
+  color: var(--title-fg);
+  font-weight: 600;
+  border-bottom: 1px solid var(--separator, var(--border));
+}
+.assistant-table tbody tr:nth-child(even) {
+  background: var(--stripe-bg, transparent);
+}
+.assistant-table tr[data-failed] td {
+  color: var(--warning-fg);
 }
 .assistant-step-row,
 .assistant-live-row {

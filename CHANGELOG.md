@@ -9,6 +9,16 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **The assistant answers with tables** (ADR 0202). `/classify` sorts files
+  into kinds you name and `/extract-fields` takes the values you name from
+  each; every file goes to the model on its own, after the same card as
+  reading, and the counts are norte's, from the rows. The table folds to one
+  line (Space or a click unfolds it); a file that failed is a row saying
+  why. `/export` writes the last table to a NEW CSV, Excel or Markdown file
+  in your folder, never over another (`name (2).csv`), journaled; cells a
+  spreadsheet would run as formulas are written as text. Protocol 1.1.0
+  gains `AiRunEvent::Table` and `AiRunParams::table`; bridge 131.
+
 - **The assistant runs commands, asking first** (ADR 0201). While it works
   it may ask to run a shell line in the active pane's folder: a card shows
   the whole line, the folder, whether it is sandboxed and why. Answer once

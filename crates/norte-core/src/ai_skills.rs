@@ -16,9 +16,16 @@ use norte_proto::methods::{
 };
 use serde::Deserialize;
 
-/// The tools a skill may list in this version. `read` only in a skill
-/// with `content = "send"`, and the loop never offers it without one.
-pub const TOOLS_KNOWN: &[&str] = &["list", "stat", "sizes", "log", "find", "read", "run"];
+/// The tools a skill may list in this version. `read`, `classify` and
+/// `extract` only in a skill with `content = "send"`, and the loop never
+/// offers them without one.
+pub const TOOLS_KNOWN: &[&str] = &[
+    "list", "stat", "sizes", "log", "find", "read", "run", "classify", "extract", "export",
+];
+
+/// The tools that send file content to the model, so only a skill with
+/// `content = "send"` may list them.
+const TOOLS_SENDING: &[&str] = &["read", "classify", "extract"];
 
 /// The largest skill file read; a bigger one is broken.
 pub const SKILL_MAX_BYTES: u64 = 64 * 1024;
@@ -149,8 +156,13 @@ pub fn parse(file: &str, bytes: &[u8], source: AiSkillSource) -> Result<Skill, S
         "send" => AiSkillContent::Send,
         other => return Err(format!("{file}: content must be none or send, not {other}")),
     };
-    if content == AiSkillContent::None && front.tools.iter().any(|t| t == "read") {
-        return Err(format!("{file}: the tool read needs content = \"send\""));
+    if content == AiSkillContent::None
+        && let Some(t) = front
+            .tools
+            .iter()
+            .find(|t| TOOLS_SENDING.contains(&t.as_str()))
+    {
+        return Err(format!("{file}: the tool {t} needs content = \"send\""));
     }
     let mut body = body.to_owned();
     for p in &front.params {
@@ -194,7 +206,13 @@ fn sha256_hex(bytes: &[u8]) -> String {
 #[must_use]
 pub fn builtins() -> Vec<Skill> {
     [
+        ("classify.md", include_str!("../skills/classify.md")),
         ("count.md", include_str!("../skills/count.md")),
+        ("export.md", include_str!("../skills/export.md")),
+        (
+            "extract-fields.md",
+            include_str!("../skills/extract-fields.md"),
+        ),
         ("find.md", include_str!("../skills/find.md")),
         ("largest.md", include_str!("../skills/largest.md")),
         ("read.md", include_str!("../skills/read.md")),
@@ -450,9 +468,21 @@ mod tests {
     fn the_builtins_all_parse() {
         let b = builtins();
         let names: Vec<&str> = b.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["count", "find", "largest", "read", "summarise"]);
+        assert_eq!(
+            names,
+            [
+                "classify",
+                "count",
+                "export",
+                "extract-fields",
+                "find",
+                "largest",
+                "read",
+                "summarise"
+            ]
+        );
         for s in &b {
-            let sends = s.tools.iter().any(|t| t == "read");
+            let sends = s.tools.iter().any(|t| TOOLS_SENDING.contains(&t.as_str()));
             assert_eq!(s.content == AiSkillContent::Send, sends, "{}", s.name);
         }
         assert!(b.iter().all(|s| s.source == AiSkillSource::Builtin));
@@ -465,6 +495,23 @@ mod tests {
         let text = "+++\nname = \"x\"\ntitle = \"X\"\ndescription = \"d\"\nfamily = \"basic\"\ntools = [\"read\"]\ncontent = \"none\"\n+++\nbody\n";
         let e = parse("x.md", text.as_bytes(), AiSkillSource::User).expect_err("refused");
         assert!(e.contains("read"), "{e}");
+    }
+
+    /// `classify` and `extract` send each file to the model, as `read`
+    /// does; `export` sends nothing.
+    #[test]
+    fn classify_and_extract_need_content_send() {
+        let with = |tool: &str| {
+            format!(
+                "+++\nname = \"x\"\ntitle = \"X\"\ndescription = \"d\"\nfamily = \"basic\"\ntools = [\"{tool}\"]\ncontent = \"none\"\n+++\nbody\n"
+            )
+        };
+        for tool in ["classify", "extract"] {
+            let e = parse("x.md", with(tool).as_bytes(), AiSkillSource::User).expect_err("refused");
+            assert!(e.contains(tool), "{e}");
+        }
+        parse("x.md", with("export").as_bytes(), AiSkillSource::User)
+            .expect("export sends nothing");
     }
 
     #[test]

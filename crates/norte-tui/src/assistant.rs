@@ -267,8 +267,8 @@ pub async fn on_key(
     }
     let empty = app.assistant.input().is_empty();
     match code {
-        // With nothing typed, Space folds or unfolds the steps under the
-        // cursor; on any other turn it types.
+        // With nothing typed, Space folds or unfolds the steps or the table
+        // under the cursor; on any other turn it types.
         KeyCode::Char(' ')
             if plain && empty && {
                 let abs = app.assistant.first() + app.assistant.cursor();

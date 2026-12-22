@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 130;
+export const BRIDGE_VERSION = 131;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -699,8 +699,9 @@ export interface AssistantSkillView {
 
 /** One turn. `note` is painted below and smaller than `text`. */
 export interface AssistantTurnView {
-  /** `steps` (bridge 127): `text` is the folded line. */
-  kind: "reader" | "order" | "answer" | "command" | "failed" | "steps";
+  /** `steps` (bridge 127): `text` is the folded line. `table` (131): `text`
+   *  is the summary, `note` counts the rows left out. */
+  kind: "reader" | "order" | "answer" | "command" | "failed" | "steps" | "table";
   text: string;
   note: string;
   written_for: string;
@@ -711,6 +712,12 @@ export interface AssistantTurnView {
   unfolded?: boolean;
   /** For `steps` whose find counted something, `See the N`; else empty. */
   found?: string;
+  /** For `table` (131): the header, masked. */
+  columns?: string[];
+  /** For `table`: the rows' cells, masked; a failed row's say why. */
+  cells?: string[][];
+  /** For `table`: one per row of `cells`, whether that file failed. */
+  failed?: boolean[];
 }
 
 /** A color exactly as the shell SAID it, unresolved (bridge 95).

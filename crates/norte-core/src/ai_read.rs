@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use norte_ai::{AiCaps, Attachment};
 use norte_proto::methods::{
-    AiConsentHow, AiFindKind, AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent, AiRunEvents,
+    AiConsentHow, AiFindKind, AiRowFailure, AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent,
+    AiRunEvents,
 };
 use norte_proto::{Error, TaskId, VPath};
 use tokio::sync::{mpsc, oneshot};
@@ -322,12 +323,40 @@ pub(crate) struct ReadCtx<'a> {
     pub(crate) caps: AiCaps,
     pub(crate) consent: &'a Arc<Mutex<ConsentStore>>,
     pub(crate) out: Out<'a>,
+    /// The run's provider: `classify` and `extract` call it once per file.
+    pub(crate) provider: &'a norte_ai::SharedAiProvider,
 }
 
 /// One file as it goes to the model.
-enum Content {
+pub(crate) enum Content {
     Text { text: String, truncated: bool },
     File(Attachment),
+}
+
+impl Content {
+    /// What it weighs as it leaves.
+    pub(crate) fn bytes(&self) -> u64 {
+        match self {
+            Self::Text { text, .. } => text.len() as u64,
+            Self::File(att) => att.bytes.len() as u64,
+        }
+    }
+}
+
+/// Why a file was not sent: the words for the model and the table's
+/// category.
+pub(crate) struct NotRead {
+    pub(crate) why: String,
+    pub(crate) failure: AiRowFailure,
+}
+
+impl NotRead {
+    fn unreadable(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            failure: AiRowFailure::Unreadable,
+        }
+    }
 }
 
 /// What a `read` call gathered for the model.
@@ -346,12 +375,14 @@ impl Got {
         &mut self,
         reading: &mut Reading,
         name: &str,
-        content: Result<(DocKind, Content), String>,
+        content: Result<(DocKind, Content), NotRead>,
     ) {
+        if let Ok((_, c)) = &content {
+            reading.count_sent(c.bytes());
+        }
         let n = &reading.nonce;
         match content {
             Ok((kind, Content::Text { text, truncated })) => {
-                reading.bytes += text.len() as u64;
                 let head = serde_json::json!({
                     "path": name, "kind": kind_name(kind), "truncated": truncated,
                 });
@@ -361,21 +392,28 @@ impl Got {
                 );
             }
             Ok((kind, Content::File(att))) => {
-                reading.bytes += att.bytes.len() as u64;
                 let head = serde_json::json!({
                     "path": name, "kind": kind_name(kind), "attached": true,
                 });
                 let _ = write!(self.body, "\n<<<file {n} {head}>>>\n");
                 self.atts.push(att);
             }
-            Err(why) => {
+            Err(not) => {
                 self.unread
-                    .push(serde_json::json!({"path": name, "why": why}));
+                    .push(serde_json::json!({"path": name, "why": not.why}));
                 return;
             }
         }
-        reading.files += 1;
         self.read += 1;
+    }
+}
+
+impl Reading {
+    /// One file is about to reach the model: it counts in the caps and in
+    /// what left, once however many times its call is retried.
+    pub(crate) fn count_sent(&mut self, bytes: u64) {
+        self.files += 1;
+        self.bytes += bytes;
     }
 }
 
@@ -440,16 +478,19 @@ impl Reading {
     }
 }
 
-fn unread_why(u: &Unread) -> String {
+fn unread_why(u: &Unread) -> NotRead {
     match u {
-        Unread::NoText => "no text (a scan or an image-only file)".to_owned(),
-        Unread::Unsupported => "not a kind this reader reads".to_owned(),
-        Unread::Unreadable(why) => format!("unreadable: {why}"),
-        Unread::TooBig => "too big to read".to_owned(),
+        Unread::NoText => NotRead {
+            why: "no text (a scan or an image-only file)".to_owned(),
+            failure: AiRowFailure::NoText,
+        },
+        Unread::Unsupported => NotRead::unreadable("not a kind this reader reads"),
+        Unread::Unreadable(why) => NotRead::unreadable(format!("unreadable: {why}")),
+        Unread::TooBig => NotRead::unreadable("too big to read"),
     }
 }
 
-fn kind_name(kind: DocKind) -> &'static str {
+pub(crate) fn kind_name(kind: DocKind) -> &'static str {
     match kind {
         DocKind::Pdf => "pdf",
         DocKind::Docx => "docx",
@@ -460,17 +501,73 @@ fn kind_name(kind: DocKind) -> &'static str {
     }
 }
 
-impl crate::Engine {
-    /// `read`: the files a `find` with `args` selects, asked for, capped,
-    /// and turned into the tool's result plus the attachments that ride on
-    /// it.
-    pub(crate) async fn ai_read(
-        &self,
-        args: &FindArgs,
+/// What a `find` selected for content to leave: walked once, then taken
+/// batch by batch, each covered by a grant or carded on its own — a card
+/// describes exactly what its yes lets through.
+pub(crate) struct Selection {
+    pub(crate) root: VPath,
+    queue: VecDeque<(VPath, u64)>,
+    /// The reader said no to a batch.
+    pub(crate) declined: bool,
+    /// The reader did not let the run past a cap.
+    pub(crate) capped: bool,
+    /// The walk stopped at its own cap.
+    pub(crate) at_least: bool,
+    /// Folders the walk could not read.
+    pub(crate) unreadable: u64,
+}
+
+impl Selection {
+    /// The next batch the reader let through, or `None` when there is
+    /// nothing left or the reader stopped it. A batch is all that fits the
+    /// caps, which grow only as files are counted sent
+    /// ([`Reading::count_sent`]): take a batch's files before asking for
+    /// the next one.
+    pub(crate) async fn next_batch(
+        &mut self,
+        engine: &crate::Engine,
         rc: &ReadCtx<'_>,
         reading: &mut Reading,
         ctx: &TaskCtx,
-    ) -> Result<(Outcome, Vec<Attachment>), Error> {
+    ) -> Result<Option<Vec<VPath>>, Error> {
+        while !self.queue.is_empty() && !self.declined && !self.capped {
+            let (batch, est) = reading.take_batch(&mut self.queue);
+            if batch.is_empty() {
+                if !reading.cross_cap(rc, ctx).await? {
+                    self.capped = true;
+                }
+                continue;
+            }
+            if !reading.local
+                && !covered(rc, reading, &batch)
+                && !engine
+                    .consent(rc, reading, &self.root, &batch, est, ctx)
+                    .await?
+            {
+                self.declined = true;
+                continue;
+            }
+            return Ok(Some(batch.into_iter().map(|(p, _)| p).collect()));
+        }
+        Ok(None)
+    }
+
+    /// Files selected and never taken.
+    pub(crate) fn not_selected(&self) -> usize {
+        self.queue.len()
+    }
+}
+
+impl crate::Engine {
+    /// The files a `find` with `args` selects, confined to the panes, to
+    /// be taken in consented batches ([`Selection::next_batch`]); `Err` is
+    /// the walk's refusal, for the model.
+    pub(crate) async fn select_files(
+        &self,
+        args: &FindArgs,
+        rc: &ReadCtx<'_>,
+        ctx: &TaskCtx,
+    ) -> Result<Result<Selection, String>, Error> {
         let files_only = FindArgs {
             kind: AiFindKind::File,
             ..args.clone()
@@ -481,58 +578,71 @@ impl crate::Engine {
             .await?
         {
             Ok(w) => w,
+            Err(text) => return Ok(Err(text)),
+        };
+        Ok(Ok(Selection {
+            // The folder read, not the pane: an "always" covers what the
+            // reader saw on the card, and a pane at `~` must not grant all
+            // of `~`.
+            root: args.root.clone(),
+            queue: walk
+                .hits
+                .into_iter()
+                .filter(|(p, _)| within(rc.roots, &rc.config.denied_prefixes, p))
+                .map(|(p, s)| (p, s.unwrap_or(0)))
+                .collect(),
+            declined: false,
+            capped: false,
+            at_least: walk.at_least,
+            unreadable: walk.unreadable.unwrap_or(0),
+        }))
+    }
+
+    /// One file's content as the model would take it, or why not: a file
+    /// swapped for a link since the walk is not followed.
+    pub(crate) async fn content_for_ai(
+        &self,
+        path: &VPath,
+        rc: &ReadCtx<'_>,
+        ctx: &TaskCtx,
+    ) -> Result<Result<(DocKind, Content), NotRead>, Error> {
+        ctx.checkpoint().await?;
+        if self.through_a_link(rc.roots, path, true).await {
+            return Ok(Err(NotRead::unreadable("a link; links are not followed")));
+        }
+        self.ai_content(path, rc, ctx).await
+    }
+
+    /// `read`: the files a `find` with `args` selects, asked for, capped,
+    /// and turned into the tool's result plus the attachments that ride on
+    /// it.
+    pub(crate) async fn ai_read(
+        &self,
+        args: &FindArgs,
+        rc: &ReadCtx<'_>,
+        reading: &mut Reading,
+        ctx: &TaskCtx,
+    ) -> Result<(Outcome, Vec<Attachment>), Error> {
+        let mut sel = match self.select_files(args, rc, ctx).await? {
+            Ok(s) => s,
             Err(text) => return Ok((Outcome::text(text), Vec::new())),
         };
-        // The folder read, not the pane: an "always" covers what the reader
-        // saw on the card, and a pane at `~` must not grant all of `~`.
-        let root = &args.root;
-        let mut queue: VecDeque<(VPath, u64)> = walk
-            .hits
-            .into_iter()
-            .filter(|(p, _)| within(rc.roots, &rc.config.denied_prefixes, p))
-            .map(|(p, s)| (p, s.unwrap_or(0)))
-            .collect();
         let mut got = Got::default();
-        let (mut declined, mut capped) = (false, false);
-        while !queue.is_empty() {
-            // Every batch is all that fits the caps; what does not fit asks
-            // to go on first. Each batch is covered or carded on its own:
-            // a card describes exactly what its yes lets through.
-            let (batch, est) = reading.take_batch(&mut queue);
-            if batch.is_empty() {
-                if !reading.cross_cap(rc, ctx).await? {
-                    capped = true;
-                    break;
-                }
-                continue;
-            }
-            if !reading.local
-                && !covered(rc, reading, &batch)
-                && !self.consent(rc, reading, root, &batch, est, ctx).await?
-            {
-                declined = true;
-                break;
-            }
-            for (path, _) in batch {
-                ctx.checkpoint().await?;
-                let name = relative(root, &path);
-                // Checked again right before the read: a file swapped for a
-                // link since the walk is not followed.
-                let content = if self.through_a_link(rc.roots, &path, true).await {
-                    Err("a link; links are not followed".to_owned())
-                } else {
-                    self.ai_content(&path, rc, ctx).await?
-                };
+        while let Some(batch) = sel.next_batch(self, rc, reading, ctx).await? {
+            for path in batch {
+                let name = relative(&sel.root, &path);
+                let content = self.content_for_ai(&path, rc, ctx).await?;
                 got.add(reading, &name, content);
             }
         }
+        let (declined, capped) = (sel.declined, sel.capped);
         let mut text = serde_json::json!({
             "read": got.read,
             "unread": got.unread,
             "declined": declined,
             "stopped_at_cap": capped,
-            "not_read": queue.len(),
-            "at_least": walk.at_least,
+            "not_read": sel.not_selected(),
+            "at_least": sel.at_least,
         })
         .to_string();
         if declined {
@@ -553,8 +663,8 @@ impl crate::Engine {
             Outcome {
                 text,
                 count: Some(got.read),
-                at_least: walk.at_least,
-                unreadable: Some(walk.unreadable.unwrap_or(0) + not_read),
+                at_least: sel.at_least,
+                unreadable: Some(sel.unreadable + not_read),
                 refused: false,
                 find: None,
             },
@@ -623,16 +733,16 @@ impl crate::Engine {
 
     /// One file as the model takes it: an attachment when the provider
     /// takes that kind, its text otherwise; `Err` says why it was not read.
-    async fn ai_content(
+    pub(crate) async fn ai_content(
         &self,
         path: &VPath,
         rc: &ReadCtx<'_>,
         ctx: &TaskCtx,
-    ) -> Result<Result<(DocKind, Content), String>, Error> {
+    ) -> Result<Result<(DocKind, Content), NotRead>, Error> {
         let cancel = &ctx.cancel;
         let soft = |e: Error| match e {
             Error::Cancelled => Err(Error::Cancelled),
-            e => Ok(Err(format!("unreadable: {e}"))),
+            e => Ok(Err(NotRead::unreadable(format!("unreadable: {e}")))),
         };
         let kind = match self.doc_kind(path, cancel).await {
             Ok(k) => k,
@@ -645,7 +755,9 @@ impl crate::Engine {
             DocKind::Pdf if rc.caps.contains(AiCaps::DOCUMENTS) => Some("application/pdf"),
             DocKind::Image(mime) if rc.caps.contains(AiCaps::VISION) => Some(mime),
             DocKind::Image(_) => {
-                return Ok(Err("an image; this model does not take images".into()));
+                return Ok(Err(NotRead::unreadable(
+                    "an image; this model does not take images",
+                )));
             }
             _ => None,
         };

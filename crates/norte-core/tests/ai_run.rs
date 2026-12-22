@@ -154,6 +154,7 @@ pub(crate) fn run(text: &str, skill: Option<&str>) -> AiRunParams {
         here: vp("mem:///d"),
         other: Some(vp("mem:///o")),
         skill: skill.map(str::to_owned),
+        table: None,
     }
 }
 

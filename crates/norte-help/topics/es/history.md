@@ -321,3 +321,22 @@ content = "none"          # "send" para usar "read": siempre pregunta antes
 
 seguido de las instrucciones, en palabras normales. Un fichero que norte no
 puede usar sigue en la lista, marcado como roto, con el motivo.
+
+### Tablas
+
+`/classify` reparte ficheros en las clases que nombres («facturas, recibos,
+otros»); `/extract-fields` saca de cada uno los valores que nombres (una
+fecha, un total, quién lo envía). Cada fichero va al modelo POR SEPARADO,
+tras la misma tarjeta que leer, así que un fichero nunca puede influir en lo
+que se dice de otro. La respuesta es una tabla: su línea dice cuántas filas
+y cuántas fallaron, y con `/classify` cuántas de cada clase — contadas por
+norte a partir de las filas, nunca por el modelo. Espacio sobre esa línea
+(un clic en la ventana) la despliega. Un fichero que no se pudo leer, no
+tenía texto o no obtuvo una respuesta válida es una fila que dice por qué.
+
+`/export` escribe la última tabla en un fichero NUEVO en la carpeta en la
+que estás: CSV, Excel (`xlsx`) o Markdown. Nunca escribe encima de un
+fichero: si `facturas.csv` existe, escribe `facturas (2).csv`. El fichero
+queda en el journal, como cualquier fichero que crea norte. Una celda que una hoja de
+cálculo ejecutaría como fórmula (empieza por `=`, `+`, `-`, `@`) se escribe
+con un `'` delante en CSV.

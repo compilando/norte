@@ -675,7 +675,11 @@ use serde::{Deserialize, Serialize};
 ///   and `.tail`, `assistant_answer`'s `note`, and the action
 ///   `assistant_stop_command { slot_id }`. A line handed over opens a
 ///   terminal tab with it typed, as Apply on a command turn does.
-pub const BRIDGE_VERSION: u32 = 130;
+/// - **131**: the assistant's table (ADR 0202): a turn of kind `table`,
+///   its summary as `text`, `AssistantTurnView.columns`, `.cells` and
+///   `.failed`, and the rows left out counted in `note`; `assistant_unfold`
+///   folds it as it does `steps`.
+pub const BRIDGE_VERSION: u32 = 131;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

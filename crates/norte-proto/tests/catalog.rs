@@ -18,6 +18,8 @@ use norte_proto::catalog::{CATALOG, Kind};
 const NOT_METHODS: &[&str] = &[
     // The protocol version, which is a number and not a call.
     "PROTOCOL_VERSION",
+    // A table's first column key (ADR 0202), which is data and not a call.
+    "AI_TABLE_FILE_COLUMN",
 ];
 
 /// The method constants declared in `methods.rs`: `NAME` → `wire`.

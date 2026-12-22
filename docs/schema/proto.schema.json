@@ -825,6 +825,36 @@
       ],
       "type": "object"
     },
+    "AiRowFailure": {
+      "description": "Why a row of an [`AiTable`] has no answer.\n\n```\nuse norte_proto::methods::AiRowFailure;\nassert_eq!(serde_json::to_string(&AiRowFailure::NoText).unwrap(), \"\\\"no_text\\\"\");\n```",
+      "oneOf": [
+        {
+          "const": "unreadable",
+          "description": "The file could not be read, or the model cannot take its kind.",
+          "type": "string"
+        },
+        {
+          "const": "no_text",
+          "description": "It has no text to read (a scan, an image-only PDF) and the model\ntakes no file.",
+          "type": "string"
+        },
+        {
+          "const": "provider",
+          "description": "The provider failed for this file, also after one retry.",
+          "type": "string"
+        },
+        {
+          "const": "invalid",
+          "description": "The model answered outside what was asked: a label not in the list,\na missing field, a value too long, not the JSON asked for.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A category from a newer daemon. Never emitted; it may come back in\na table an older client carries, and `export` writes it as\n`unknown`. Stays a plain string: an older client must read it.",
+          "type": "string"
+        }
+      ]
+    },
     "AiRunAnswer": {
       "description": "The reader's answer to an [`AiRunAsk`].\n\n```\nuse norte_proto::methods::AiRunAnswer;\nassert_eq!(serde_json::to_string(&AiRunAnswer::Always).unwrap(), \"\\\"always\\\"\");\n```",
       "oneOf": [
@@ -1354,6 +1384,31 @@
           "type": "object"
         },
         {
+          "description": "What a `classify` or `extract` step found (ADR 0202), in the batch\nof its `StepDone`, right AFTER it. A run may send several; the last\none is the run's result. A client from before tables skips it as\n[`Self::Unknown`].",
+          "properties": {
+            "kind": {
+              "const": "table",
+              "type": "string"
+            },
+            "step": {
+              "description": "The step that built it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "table": {
+              "$ref": "#/$defs/AiTable",
+              "description": "The rows."
+            }
+          },
+          "required": [
+            "kind",
+            "step",
+            "table"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A kind from a newer daemon: skipped, never emitted. A newer daemon\nwaits on the reader only through [`Self::Ask`], so skipping an\nunknown kind never leaves a run waiting.",
           "properties": {
             "kind": {
@@ -1390,7 +1445,7 @@
       "type": "object"
     },
     "AiRunParams": {
-      "description": "Params of [`AI_RUN`] (1.1.0): an [`AI_CHAT`] conversation, run as a task\nthat may follow a skill.\n\n```\nuse norte_proto::methods::{AiChatMessage, AiChatRole, AiRunParams};\nlet p = AiRunParams {\n    messages: vec![AiChatMessage { role: AiChatRole::User, text: \"cuántos pdf\".into() }],\n    here: norte_proto::VPath::parse(\"file:///home\").unwrap(),\n    other: None,\n    skill: Some(\"count\".into()),\n};\nassert!(serde_json::to_string(&p).unwrap().contains(\"\\\"skill\\\":\\\"count\\\"\"));\n```",
+      "description": "Params of [`AI_RUN`] (1.1.0): an [`AI_CHAT`] conversation, run as a task\nthat may follow a skill.\n\n```\nuse norte_proto::methods::{AiChatMessage, AiChatRole, AiRunParams};\nlet p = AiRunParams {\n    messages: vec![AiChatMessage { role: AiChatRole::User, text: \"cuántos pdf\".into() }],\n    here: norte_proto::VPath::parse(\"file:///home\").unwrap(),\n    other: None,\n    skill: Some(\"count\".into()),\n    table: None,\n};\nassert!(serde_json::to_string(&p).unwrap().contains(\"\\\"skill\\\":\\\"count\\\"\"));\n```",
       "properties": {
         "here": {
           "$ref": "#/$defs/VPath",
@@ -1421,6 +1476,17 @@
             "string",
             "null"
           ]
+        },
+        "table": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AiTable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The conversation's last [`AiTable`], which the client keeps (runs\nhold no state between turns, ADR 0186): what `export` writes when\nthis run builds no table of its own (ADR 0202). Absent: none. One\nthat fails [`AiTable::check_carried`] is `INVALID_PARAMS`, and no\ntask starts. Its row paths are the client's word: nothing acts on\nthem."
         }
       },
       "required": [
@@ -1649,6 +1715,83 @@
         "enabled",
         "local_only",
         "providers"
+      ],
+      "type": "object"
+    },
+    "AiTable": {
+      "description": "What `classify` or `extract` found, one row per file (1.1.0, ADR 0202).\n\nThe core builds it from validated per-file answers: the counts a reader\nsees are counted from these rows, never written by a model. A CARRIED\none ([`AiRunParams::table`]) is client input, checked against the caps\n([`AiTable::check_carried`]). Cells are DATA from files and models: a\nfrontend masks them like any model text.\n\nA carried table may come from an older client that dropped fields it\ndid not know: every field added later must be `#[serde(default)]`.\n\n```\nuse norte_proto::methods::{AiRowFailure, AiTable, AiTableRow};\nlet t = AiTable {\n    tool: \"extract\".into(),\n    columns: vec![\"file\".into(), \"issuer\".into()],\n    rows: vec![AiTableRow {\n        path: Some(norte_proto::VPath::parse(\"file:///d/a.pdf\").unwrap()),\n        cells: vec![\"a.pdf\".into(), String::new()],\n        failed: Some(AiRowFailure::NoText),\n    }],\n    at_least: false,\n    truncated: false,\n};\nassert_eq!(t.failed(), 1);\nassert!(t.check_carried().is_ok());\n```",
+      "properties": {
+        "at_least": {
+          "default": false,
+          "description": "There were more files than rows: the selection stopped at its cap,\nor the reader kept some back (said no, or stopped at a read cap).\nThe counts are a floor.",
+          "type": "boolean"
+        },
+        "columns": {
+          "description": "The headers, stable keys: the first is always\n[`AI_TABLE_FILE_COLUMN`], the row's name below the folder the files\nwere selected under; then `label`, or one per field. At most\n[`AI_TABLE_MAX_COLUMNS`], each at most [`AI_TABLE_HEADER_MAX`].",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "description": "In the order the files were found; at most [`AI_TABLE_MAX_ROWS`].",
+          "items": {
+            "$ref": "#/$defs/AiTableRow"
+          },
+          "type": "array"
+        },
+        "tool": {
+          "description": "The tool that built it: `classify` or `extract`.",
+          "type": "string"
+        },
+        "truncated": {
+          "default": false,
+          "description": "Rows were left out to stay under [`AI_TABLE_MAX_ROWS`] or\n[`AI_TABLE_MAX_BYTES`].",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "tool",
+        "columns",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "AiTableRow": {
+      "description": "One row of an [`AiTable`].",
+      "properties": {
+        "cells": {
+          "description": "One per column, each at most [`AI_TABLE_CELL_MAX`] characters. A\nfailed row has its name and empty cells.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "failed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AiRowFailure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why there is no answer for this file, when there is none."
+        },
+        "path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VPath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file the row is about; absent for a row about no file (a total)."
+        }
+      },
+      "required": [
+        "cells"
       ],
       "type": "object"
     },
