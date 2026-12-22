@@ -206,7 +206,13 @@ fn sha256_hex(bytes: &[u8]) -> String {
 #[must_use]
 pub fn builtins() -> Vec<Skill> {
     [
+        ("classify.md", include_str!("../skills/classify.md")),
         ("count.md", include_str!("../skills/count.md")),
+        ("export.md", include_str!("../skills/export.md")),
+        (
+            "extract-fields.md",
+            include_str!("../skills/extract-fields.md"),
+        ),
         ("find.md", include_str!("../skills/find.md")),
         ("largest.md", include_str!("../skills/largest.md")),
         ("read.md", include_str!("../skills/read.md")),
@@ -462,9 +468,21 @@ mod tests {
     fn the_builtins_all_parse() {
         let b = builtins();
         let names: Vec<&str> = b.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["count", "find", "largest", "read", "summarise"]);
+        assert_eq!(
+            names,
+            [
+                "classify",
+                "count",
+                "export",
+                "extract-fields",
+                "find",
+                "largest",
+                "read",
+                "summarise"
+            ]
+        );
         for s in &b {
-            let sends = s.tools.iter().any(|t| t == "read");
+            let sends = s.tools.iter().any(|t| TOOLS_SENDING.contains(&t.as_str()));
             assert_eq!(s.content == AiSkillContent::Send, sends, "{}", s.name);
         }
         assert!(b.iter().all(|s| s.source == AiSkillSource::Builtin));

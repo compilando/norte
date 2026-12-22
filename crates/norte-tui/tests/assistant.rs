@@ -272,7 +272,8 @@ async fn a_slash_shows_the_matching_skills() {
     let (mut app, backend) = rig(&[], true);
     let mut work = InFlight::default();
     app.open_assistant();
-    for c in ['/', 'c'] {
+    // `/co`: `/c` matches `classify` too.
+    for c in ['/', 'c', 'o'] {
         press(
             &mut app,
             &backend,
