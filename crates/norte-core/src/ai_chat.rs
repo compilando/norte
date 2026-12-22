@@ -435,14 +435,24 @@ fn names(what: &str, raw: Vec<String>, min: usize) -> Result<Vec<String>, ReplyE
     Ok(out)
 }
 
-/// `export`'s file name: one name, nothing a path could make of it.
+/// A character that reorders how text reads (U+202E and its kin): a name
+/// or a value with one can be made to look like another.
+pub(crate) fn bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// `export`'s file name: one name, nothing a path could make of it. A
+/// leading dot hides the file, or names it like a staging one
+/// (`.norte-partial.…`) that a sweep may remove.
 fn export_name(raw: &str) -> Result<String, ReplyError> {
     let n = raw.trim();
     let bad = n.is_empty()
-        || n == "."
-        || n == ".."
+        || n.starts_with('.')
         || n.contains(['/', '\\'])
-        || n.chars().any(char::is_control)
+        || n.chars().any(|c| c.is_control() || bidi_control(c))
         || n.chars().count() > ASK_NAME_MAX_CHARS;
     if bad {
         return Err(ReplyError::BadArguments(
@@ -1175,7 +1185,19 @@ mod tests {
             a.folder,
             VPath::parse("file:///home/ana/out").expect("vpath")
         );
-        for bad in ["../x", "a/b", "", "..", ".", "a\\b"] {
+        // A leading dot hides the file, or names it like staging
+        // (`.norte-partial.…`); a bidi control makes it read as another.
+        for bad in [
+            "../x",
+            "a/b",
+            "",
+            "..",
+            ".",
+            "a\\b",
+            ".hidden",
+            ".norte-partial",
+            "a\u{202e}b",
+        ] {
             let r = tool(
                 &format!(r#""tool":"export","format":"csv","name":"{bad}""#).replace('\\', "\\\\"),
             );

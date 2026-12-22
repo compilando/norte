@@ -106,14 +106,7 @@ pub(crate) fn per_file_contract(ask: &Ask) -> JsonContract {
 /// characters (a viewer must not be steered by a model's answer), trimmed.
 fn clean(s: &str) -> String {
     s.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(
-                    c,
-                    '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}'
-                        | '\u{2066}'..='\u{2069}'
-                )
-        })
+        .filter(|&c| !c.is_control() && !crate::ai_chat::bidi_control(c))
         .collect::<String>()
         .trim()
         .to_owned()
@@ -140,7 +133,9 @@ pub(crate) fn validate(ask: &Ask, raw: &str) -> Result<Vec<String>, ()> {
             .iter()
             .map(|f| {
                 let v = clean(field(f)?);
-                if v.chars().count() > AI_TABLE_CELL_MAX {
+                // `<<<` is how a DATA block opens or closes: a value with it
+                // is a file trying to speak to the loop's model.
+                if v.chars().count() > AI_TABLE_CELL_MAX || v.contains("<<<") {
                     Err(())
                 } else {
                     Ok(v)
@@ -172,16 +167,26 @@ fn failed_row(path: &VPath, name: String, width: usize, why: AiRowFailure) -> Ai
     }
 }
 
+/// A marker for one file's call. Never the run's: a file that learnt the
+/// marker fencing the rows could write a value closing that block.
+fn fresh_nonce() -> String {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let n = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
+    format!("{n:016x}")
+}
+
 /// One file's request: the skill, the question, and this file alone
-/// between the run's markers (or attached).
+/// between markers of its own (or attached).
 fn request(
     ask: &Ask,
     rc: &ReadCtx<'_>,
-    nonce: &str,
     name: &str,
     kind: DocKind,
     content: Content,
 ) -> ChatRequest {
+    let nonce = fresh_nonce();
     let (instruction, list, question) = match ask {
         Ask::Classify { labels, question } => (
             "You label ONE file. Answer only with the JSON object {\"label\": …}, \
@@ -330,7 +335,7 @@ impl crate::Engine {
                         // same file, and a cancelled run still says it.
                         reading.count_sent(content.bytes());
                         let name = crate::ai_run::relative(&sel.root, path);
-                        calls.push((i, request(ask, rc, reading.nonce(), &name, kind, content)));
+                        calls.push((i, request(ask, rc, &name, kind, content)));
                     }
                 }
             }

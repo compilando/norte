@@ -4649,6 +4649,44 @@ impl Engine {
         ))
     }
 
+    /// Writes `content` to `path` as a NEW file (ADR 0202): never over an
+    /// existing one — that is [`Error::Conflict`], also when the name is
+    /// taken while writing. Gated PRE-effect by
+    /// [`crate::policy::PolicyOp::Create`] and journaled as a creation.
+    ///
+    /// # Errors
+    /// [`Error::InvalidPath`] if `content` is over 16 MiB;
+    /// [`Error::PolicyDenied`] if policy denies; [`Error::Unsupported`]
+    /// with no provider for the scheme.
+    #[tracing::instrument(skip(self, actor, content), fields(path = %span_path(path)))]
+    pub async fn write_new_file_as(
+        &self,
+        path: &VPath,
+        content: Vec<u8>,
+        actor: crate::journal::Actor,
+    ) -> Result<TaskHandle, Error> {
+        if content.len() > crate::ai_export::EXPORT_MAX_BYTES {
+            return Err(Error::InvalidPath);
+        }
+        self.gate(&actor, crate::policy::PolicyOp::Create, &[path])
+            .await?;
+        let provider = self.provider_for(path).await?;
+        let observer = Arc::clone(&self.observer);
+        let path = path.clone();
+        let key = path.scheme().to_owned();
+        Ok(self.sched.submit(
+            &key,
+            TaskKind::Create,
+            Priority::Normal,
+            actor,
+            Box::new(move |ctx| {
+                Box::pin(async move {
+                    ops::write_task(provider, path, content, OnExists::Refuse, observer, &ctx).await
+                })
+            }),
+        ))
+    }
+
     /// Changes the POSIX permissions of a batch of paths (#314, ADR 0081).
     ///
     /// # Errors

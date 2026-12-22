@@ -433,6 +433,8 @@ async fn run_loop(
     let mut bad_replies = 0;
     let mut vetted_out = false;
     let mut step: u32 = 0;
+    // What `export` writes: this run's last table, else the conversation's.
+    let mut table = p.table.clone();
     loop {
         ctx.checkpoint().await?;
         let tools = allowed_tools(active.as_ref(), skills, config.commands);
@@ -559,6 +561,11 @@ async fn run_loop(
                     built = gave.table;
                     gave.out
                 }
+                ToolCall::Export(args) => {
+                    engine
+                        .ai_export(args, table.as_ref(), &roots, config, ctx)
+                        .await?
+                }
                 ToolCall::Run(args) => {
                     let cc = crate::ai_cmd::engine::CmdCtx {
                         roots: &roots,
@@ -598,8 +605,12 @@ async fn run_loop(
             ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             find: out.find,
         }];
-        // The table rides right after its step's end (ADR 0202).
-        events.extend(built.map(|table| AiRunEvent::Table { step, table }));
+        // The table rides right after its step's end, and is what a later
+        // `export` writes (ADR 0202).
+        if let Some(t) = built {
+            table = Some(t.clone());
+            events.push(AiRunEvent::Table { step, table: t });
+        }
         events.extend(reading.egress());
         send(events).await?;
         ctx.progress.update(|pr| pr.entries_done = u64::from(step));
