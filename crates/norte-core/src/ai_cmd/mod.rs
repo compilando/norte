@@ -3,6 +3,7 @@
 
 pub(crate) mod classify;
 pub(crate) mod engine;
+pub(crate) mod env;
 pub(crate) mod exec;
 pub(crate) mod lex;
 pub(crate) mod lists;

@@ -185,6 +185,10 @@ pub struct Engine {
     /// stop one without a daemon's `task.cancel` ([`Self::stop_ai_command`]).
     pub(crate) ai_commands:
         std::sync::Mutex<std::collections::HashMap<TaskId, tokio_util::sync::CancellationToken>>,
+    /// The last probe of the machine the assistant is told about
+    /// ([`Self::ai_env`]).
+    pub(crate) ai_env:
+        std::sync::Mutex<Option<(std::time::Instant, Arc<crate::ai_cmd::env::AiEnv>)>>,
     /// Search index (M4, ADR 0034). `None` = no index (`index.*` →
     /// `Unsupported`, fail-closed like AI). Injected with
     /// [`Self::with_index`]; the daemon installs it.
@@ -430,6 +434,7 @@ impl Engine {
             ai_run_max_ms: std::sync::atomic::AtomicU64::new(5 * 60 * 1000),
             task_sink: std::sync::Mutex::new(None),
             ai_commands: std::sync::Mutex::new(std::collections::HashMap::new()),
+            ai_env: std::sync::Mutex::new(None),
             index: None,
             spool: RwLock::new(None),
             batch_reports: std::sync::Mutex::new(std::collections::VecDeque::new()),

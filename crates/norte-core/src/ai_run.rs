@@ -180,9 +180,25 @@ fn contract(tools: &[String]) -> JsonContract {
     )
 }
 
+#[cfg(test)]
 fn prompt(p: &AiRunParams, tools: &[String], active: Option<&Skill>, skills: &Catalogue) -> String {
+    prompt_in(p, tools, active, skills, None)
+}
+
+/// The run's system prompt; with `run` allowed, `env` describes the
+/// machine the commands would run on.
+fn prompt_in(
+    p: &AiRunParams,
+    tools: &[String],
+    active: Option<&Skill>,
+    skills: &Catalogue,
+    env: Option<&crate::ai_cmd::env::AiEnv>,
+) -> String {
     let run_tool = tools.iter().any(|t| t == "run");
     let mut s = system_prompt_with(&p.here, p.other.as_ref(), run_tool);
+    if let Some(env) = env.filter(|_| run_tool) {
+        let _ = write!(s, "\n\n{}", crate::ai_cmd::env::env_line(env));
+    }
     let _ = write!(
         s,
         "\n\nThis is a RUN: you may call tools several times before you reply. \
@@ -435,6 +451,7 @@ async fn run_loop(
     let mut step: u32 = 0;
     // What `export` writes: this run's last table, else the conversation's.
     let mut table = p.table.clone();
+    let env = engine.ai_env().await;
     loop {
         ctx.checkpoint().await?;
         let tools = allowed_tools(active.as_ref(), skills, config.commands);
@@ -446,7 +463,7 @@ async fn run_loop(
                 m.attachments.clone_from(atts);
             }
         }
-        req.system = Some(prompt(p, &tools, active.as_ref(), skills));
+        req.system = Some(prompt_in(p, &tools, active.as_ref(), skills, Some(&env)));
         req.json_schema = Some(contract(&tools));
         config.cap_output(&mut req);
         let raw = tokio::select! {
@@ -879,5 +896,21 @@ mod tests {
         let off = allowed_tools(None, &skills, AiCommandsMode::Off);
         let s = prompt(&params(), &off, None, &skills);
         assert!(s.contains("reply with kind `command`"), "{s}");
+    }
+
+    /// The machine is described only when the model may run commands.
+    #[test]
+    fn the_prompt_carries_the_environment_with_run() {
+        let skills = catalogue();
+        let env = crate::ai_cmd::env::AiEnv {
+            programs: vec!["pandoc"],
+            sandboxed: false,
+        };
+        let tools = allowed_tools(None, &skills, AiCommandsMode::Ask);
+        let s = prompt_in(&params(), &tools, None, &skills, Some(&env));
+        assert!(s.contains("Programs found: pandoc"), "{s}");
+        let off = allowed_tools(None, &skills, AiCommandsMode::Off);
+        let s = prompt_in(&params(), &off, None, &skills, Some(&env));
+        assert!(!s.contains("Programs found"), "{s}");
     }
 }
