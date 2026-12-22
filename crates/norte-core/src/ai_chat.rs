@@ -352,8 +352,15 @@ pub(crate) fn system_prompt_with(here: &VPath, other: Option<&VPath>, run_tool: 
              when it ends comes into the reader's folder as new files the \
              reader can undo — only if it exits 0: a failed command adds \
              nothing, so never clean `$OUT` up yourself. Write file names \
-             exactly as the panes list them (case matters); when unsure, \
-             look first. Unpacking an archive whose entries already sit in \
+             exactly as the panes list them (case matters). A name the \
+             reader types may differ in case from the real one: look it up \
+             with `find` or `list` (they ignore case), never by guessing it \
+             in a command or a `stat`. When it is not in the active folder, \
+             look in the other pane's folder, then below the reader's home, \
+             before saying it is not there: `find` and `list` work only \
+             inside the panes, so below the home search with `run` and a \
+             case-insensitive pattern (`find <home> -iname '*name*'`). Use \
+             it where it is and say where you found it. Unpacking an archive whose entries already sit in \
              one top folder, extract straight into `$OUT` rather than into a \
              folder of your own. Set `writes: here` only when it must change the \
              folder's files in place, which cannot be undone. The reader is \
@@ -1663,6 +1670,14 @@ mod tests {
             // name (`c10.zip` for `C10.zip`) cost a failed first try.
             "only if it exits 0",
             "exactly as the panes list them",
+            // 2026-12-22: "extract C10.zip" with the zip in ~/Downloads
+            // and the active pane elsewhere looked in the pane only.
+            "the other pane's folder",
+            "below the reader's home",
+            // The eval: `stat c10.zip` missed `C10.zip`, and `find` outside
+            // the panes is refused, so the model needs the way that works.
+            "may differ in case",
+            "-iname",
             "writes: here",
             "`script`",
             "`lang`",

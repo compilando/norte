@@ -928,6 +928,7 @@ mod tests {
         let env = crate::ai_cmd::env::AiEnv {
             programs: vec!["pandoc"],
             sandboxed: false,
+            home: None,
         };
         let tools = allowed_tools(None, &skills, AiCommandsMode::Ask);
         let s = prompt_in(&params(), &tools, None, &skills, Some(&env));

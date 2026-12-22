@@ -531,6 +531,15 @@ cli *args:
 t crate:
     CARGO_INCREMENTAL=0 cargo nextest run {{core_pkgs}} {{features}} -E 'package({{crate}})'
 
+# The assistant's everyday jobs (crates/norte-core/tests/
+# ai_scenarios.rs) against YOUR configured chat provider: a PASS/FAIL report
+# with each case's steps and answer. Spends that provider's tokens and runs
+# the model's commands, only those bwrap isolates, in folders under
+# target/tmp. Never part of the gate. `just ai-eval zip_in_the_other_pane`
+# runs one case.
+ai-eval case="":
+    NORTE_AI_EVAL=1 NORTE_AI_EVAL_ONLY={{case}} CARGO_INCREMENTAL=0 cargo nextest run {{core_pkgs}} {{features}} -E 'package(norte-core) & test(ai_eval_live)' --run-ignored only --no-capture
+
 # Clippy with the gate's features. WITHOUT a crate argument, and not by
 # oversight: clippy lacks the filter `nextest` has, and trimming the
 # packages changes the feature unification —i.e. the artifact universe—
