@@ -8,7 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::StreamExt;
-use norte_ai::{AiCaps, AiError, AiProvider, ChatRequest, ChatStream, ModelInfo};
+use norte_ai::{AiCaps, AiError, AiProvider, AttachLimits, ChatRequest, ChatStream, ModelInfo};
 use norte_core::Engine;
 use norte_core::ai::AiConfig;
 use norte_core::ai_run::AiRunLimits;
@@ -30,6 +30,7 @@ struct Scripted {
     files: Arc<Mutex<Vec<Vec<String>>>>,
     local: bool,
     caps: AiCaps,
+    attach: AttachLimits,
 }
 
 #[async_trait]
@@ -40,6 +41,9 @@ impl AiProvider for Scripted {
     }
     fn capabilities(&self) -> AiCaps {
         self.caps
+    }
+    fn attach_limits(&self) -> AttachLimits {
+        self.attach
     }
     fn is_local(&self) -> bool {
         self.local
@@ -112,6 +116,18 @@ pub(crate) fn rig_on(
     local: bool,
     caps: AiCaps,
 ) -> Rig {
+    rig_attach(engine, script, config, local, caps, AttachLimits::default())
+}
+
+/// [`rig_on`] with the provider's attachment limits.
+pub(crate) fn rig_attach(
+    engine: Arc<Engine>,
+    script: &[Option<&str>],
+    config: AiConfig,
+    local: bool,
+    caps: AiCaps,
+    attach: AttachLimits,
+) -> Rig {
     let mem = Arc::new(MemProvider::new());
     engine.register_provider(Arc::clone(&mem) as Arc<dyn Provider>);
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -122,6 +138,7 @@ pub(crate) fn rig_on(
         files: Arc::clone(&files),
         local,
         caps,
+        attach,
     }));
     engine.set_ai_config(config);
     Rig {

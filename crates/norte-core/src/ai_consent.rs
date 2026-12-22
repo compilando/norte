@@ -50,6 +50,18 @@ struct CommandGrant {
     provider: String,
     root: VPath,
     granted_ms: i64,
+    /// `"out"` or `"here"` (spec 2026-12-22 §3): an "always" given for a
+    /// command that writes only to a scratch must not cover one that writes
+    /// in the folder. Absent = granted before modes existed: both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode: Option<String>,
+}
+
+fn mode_name(w: crate::ai_chat::Writes) -> &'static str {
+    match w {
+        crate::ai_chat::Writes::Out => "out",
+        crate::ai_chat::Writes::Here => "here",
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -153,18 +165,26 @@ impl ConsentStore {
         }
     }
 
-    /// A command grant for `program` and `provider` covers `folder`.
+    /// A command grant for `program` and `provider` covers `folder` when it
+    /// writes as `writes` does.
     #[must_use]
-    pub fn covers_command(&self, program: &str, provider: &str, folder: &VPath) -> bool {
+    pub fn covers_command(
+        &self,
+        program: &str,
+        provider: &str,
+        folder: &VPath,
+        writes: crate::ai_chat::Writes,
+    ) -> bool {
         self.commands.iter().any(|g| {
             g.program == program
                 && g.provider == provider
                 && crate::policy::is_under(&g.root, folder)
+                && g.mode.as_deref().is_none_or(|m| m == mode_name(writes))
         })
     }
 
-    /// Records "always run `program` under `root`", replacing one for the
-    /// same program, provider and root.
+    /// Records "always run `program` under `root`, writing as `writes`",
+    /// replacing one for the same program, provider, root and mode.
     ///
     /// # Errors
     /// Writing the file.
@@ -173,15 +193,19 @@ impl ConsentStore {
         program: &str,
         provider: &str,
         root: &VPath,
+        writes: crate::ai_chat::Writes,
         now_ms: i64,
     ) -> io::Result<()> {
-        self.commands
-            .retain(|g| !same_command(g, program, provider, root));
+        let mode = mode_name(writes);
+        self.commands.retain(|g| {
+            !(same_command(g, program, provider, root) && g.mode.as_deref() == Some(mode))
+        });
         self.commands.push(CommandGrant {
             program: program.to_owned(),
             provider: provider.to_owned(),
             root: root.clone(),
             granted_ms: now_ms,
+            mode: Some(mode.to_owned()),
         });
         self.save()
     }

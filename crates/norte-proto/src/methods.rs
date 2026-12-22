@@ -4103,12 +4103,120 @@ pub enum AiRunEvent {
         /// The rows.
         table: AiTable,
     },
+    /// What a command of step `step` left in `$OUT`, now in the run's
+    /// folder as new files (spec 2026-12-22 §3), in the batch of its
+    /// `CommandDone`. A client from before skips it as [`Self::Unknown`]:
+    /// the files are there, its panel just does not say so.
+    Imported {
+        /// The step whose command wrote them.
+        step: u32,
+        /// The files and folders brought in, by their final names.
+        files: Vec<VPath>,
+        /// How many took ` (n)` because the name was taken.
+        renamed: u32,
+        /// Entries not brought in: links, devices, staging names.
+        skipped: u32,
+        /// Entries past the import's caps.
+        left_out: u32,
+        /// The journal range that undoes them all
+        /// (`journal.undo_after`); absent when nothing came in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo: Option<AiUndoRange>,
+    },
     /// A kind from a newer daemon: skipped, never emitted. A newer daemon
     /// waits on the reader only through [`Self::Ask`], so skipping an
     /// unknown kind never leaves a run waiting.
     #[serde(other)]
     Unknown,
 }
+
+/// A script on a command card (spec 2026-12-22 §2).
+///
+/// ```
+/// use norte_proto::methods::{AiScript, AiScriptLang};
+/// let s: AiScript = serde_json::from_str(r#"{"lang":"python","body":"print(1)"}"#).unwrap();
+/// assert_eq!(s.lang, AiScriptLang::Python);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AiScript {
+    /// What runs it.
+    pub lang: AiScriptLang,
+    /// Its text, exactly as it would run.
+    pub body: String,
+}
+
+/// What runs an [`AiScript`].
+///
+/// ```
+/// use norte_proto::methods::AiScriptLang;
+/// let l: AiScriptLang = serde_json::from_str(r#""cobol""#).unwrap();
+/// assert_eq!(l, AiScriptLang::Unknown);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AiScriptLang {
+    /// `/bin/sh`.
+    Sh,
+    /// Python 3.
+    Python,
+    /// PowerShell.
+    Powershell,
+    /// A language from a newer daemon: shown by its body alone.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Where a command may write (spec 2026-12-22 §3).
+///
+/// ```
+/// use norte_proto::methods::AiWrites;
+/// assert_eq!(AiWrites::default(), AiWrites::Here);
+/// assert_eq!(serde_json::to_string(&AiWrites::Out).unwrap(), r#""out""#);
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AiWrites {
+    /// In the folder, as ADR 0201: not undoable. The default, because a
+    /// daemon from before the mode wrote there.
+    #[default]
+    Here,
+    /// To a scratch `$OUT`, brought in as new, undoable files.
+    Out,
+    /// A mode from a newer daemon: a client shows it as writing in the
+    /// folder, not undoable — the cautious reading.
+    #[serde(other)]
+    Unknown,
+}
+
+impl AiWrites {
+    /// For `skip_serializing_if`.
+    #[must_use]
+    pub fn is_here(&self) -> bool {
+        *self == Self::Here
+    }
+}
+
+/// A journal range a client undoes with `journal.undo_after`.
+///
+/// ```
+/// use norte_proto::methods::AiUndoRange;
+/// let r = AiUndoRange { seq: 1, upto_seq: 3 };
+/// assert!(r.upto_seq > r.seq);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AiUndoRange {
+    /// The entry it keeps: what comes AFTER it is undone.
+    pub seq: i64,
+    /// The newest entry undone.
+    pub upto_seq: i64,
+}
+
+/// The most of a file's text a command card carries, in bytes.
+pub const AI_RUN_FILE_TEXT_MAX: usize = 16 * 1024;
 
 /// What an [`AiRunEvent::Ask`] asks (1.1.0).
 ///
@@ -4177,6 +4285,26 @@ pub enum AiRunAsk {
         /// The programs an "always" would grant.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         programs: Vec<String>,
+        /// A script instead of a line (`line` is then empty): shown whole.
+        /// When both are present the script is what runs. A client from
+        /// before scripts shows an empty line; none was released (1.1.0 is
+        /// unreleased).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script: Option<AiScript>,
+        /// Where it may write. Absent = [`AiWrites::Here`], what a daemon
+        /// from before the mode did.
+        #[serde(default, skip_serializing_if = "AiWrites::is_here")]
+        writes: AiWrites,
+        /// The text of the folder's file the line hands to an interpreter
+        /// (`sh x.sh`), so the card shows the code that would run: a lossy
+        /// UTF-8 decode of its first [`AI_RUN_FILE_TEXT_MAX`] bytes. Absent
+        /// when the daemon could not tell which file runs — never a guess.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file_text: Option<String>,
+        /// `file_text` is only the file's first [`AI_RUN_FILE_TEXT_MAX`]
+        /// bytes. Meaningless without `file_text`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        file_cut: bool,
     },
     /// A kind from a newer daemon: a client answers [`AiRunAnswer::No`].
     /// Every ask kind makes `No` the safe answer: it has no side effect.

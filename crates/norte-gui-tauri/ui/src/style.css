@@ -2251,6 +2251,44 @@ button.status-item:hover {
   font: inherit;
   min-width: 0;
 }
+/* A script is read before a yes: long ones scroll inside the card, which
+   keeps its answers in view. */
+.assistant-ask-script + .assistant-ask-command {
+  max-height: 18em;
+  overflow-y: auto;
+}
+/* Where a command writes (spec 2026-12-22): quiet when only new, undoable
+   files come of it; a warning otherwise. */
+.assistant-ask-writes {
+  padding-left: 1.1em;
+  color: var(--info-fg);
+}
+.assistant-ask-writes.warn {
+  color: var(--warning-fg);
+  font-weight: 600;
+}
+.assistant-ask-script {
+  padding-left: 1.1em;
+  color: var(--muted, var(--fg));
+}
+/* The file a line runs, as text. */
+.assistant-ask-file {
+  margin: 0.2em 0 0.3em 1.1em;
+  padding: 0.35em 0.6em;
+  max-height: 12em;
+  overflow: auto;
+  border-left: 2px solid var(--separator, var(--border));
+  color: var(--muted, var(--fg));
+  font: inherit;
+  white-space: pre;
+}
+/* What a command brought in: the summary and its Undo. */
+.assistant-imported {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  color: var(--info-fg);
+}
 /* A command running: its last lines, as a terminal would show them. */
 .assistant-tail {
   display: flex;

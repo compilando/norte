@@ -106,4 +106,25 @@ escriben en `norte.toml` bajo `[ai]`, de eso va [[settings]]. Un rechazo
 dice cuál de los tres paró la petición, porque «la IA falló» no es algo sobre
 lo que puedas actuar.
 
+# Órdenes, scripts y ficheros nuevos
+
+El asistente puede ejecutar una orden, o un script entero (`sh`, `python`,
+`powershell`), cuando dices que sí en su tarjeta. La tarjeta enseña cada
+línea que se ejecutaría, y las primeras líneas de cualquier fichero que una
+orden ejecute; un script pregunta siempre y nunca ofrece *siempre*. Sabe qué
+herramientas comunes hay instaladas, así que elige lo que hay.
+
+Por defecto una orden **escribe en `$OUT`**, una carpeta temporal privada:
+al terminar, lo que dejó ahí entra en la carpeta como ficheros nuevos —nunca
+encima de un nombre que ya existe— y el asistente muestra *N ficheros
+nuevos* con **Deshacer**, que los retira todos de una vez con la misma
+confirmación del journal. En Linux con `bwrap` la carpeta queda de solo
+lectura mientras tanto; la tarjeta avisa cuando nada aísla la orden. Una
+orden que el modelo marca para escribir en el sitio dice, en su tarjeta, que
+no se puede deshacer.
+
+Una imagen o un PDF demasiado grande para el modelo, o en un formato que no
+acepta, no se envía: al asistente se le dice que haga antes una copia más
+pequeña en `$OUT`.
+
 > 💡 Esto no es lo mismo que un agente pilotando norte desde fuera. Aquello es otra puerta, con sus propias aprobaciones y su propio deshacer, y está en [[agents]].

@@ -58,9 +58,13 @@ function stopNoting(dom: SlotDom, input: HTMLInputElement): void {
   draftBeforeNote.delete(dom);
 }
 
+/** What a command card runs, as one text: the line, or a script's rows. */
+const askedCode = (ask: AssistantAskView | null | undefined): string =>
+  (ask?.body ?? []).length > 0 ? (ask?.body ?? []).join("\n") : (ask?.command ?? "");
+
 /** A command card is up: its "no" asks why first. */
 const commandAsked = (slot: AssistantSlotView | undefined): boolean =>
-  (slot?.ask?.command ?? "") !== "";
+  askedCode(slot?.ask) !== "";
 
 /** Turn the field into the note of a "no" to the command on the card. */
 function startNoting(this: Screen, dom: SlotDom): void {
@@ -87,7 +91,8 @@ function actionable(turn: AssistantTurnView | undefined): boolean {
   return (
     turn.kind === "order" ||
     turn.kind === "command" ||
-    (turn.kind === "steps" && (turn.found ?? "") !== "")
+    (turn.kind === "steps" && (turn.found ?? "") !== "") ||
+    (turn.kind === "imported" && (turn.undo ?? "") !== "")
   );
 }
 
@@ -222,14 +227,46 @@ function paintAsk(
   title.append(promptMark("?"), head ?? "");
   card.setAttribute("aria-labelledby", title.id);
   card.append(title);
+  // Where it writes, a warning unless only new, undoable files come of it.
+  const writes = ask.writes ?? "";
+  if (writes !== "") {
+    const w = document.createElement("div");
+    w.className = "assistant-ask-writes";
+    w.classList.toggle("warn", ask.writes_warn !== false);
+    w.textContent = writes;
+    card.append(w);
+  }
   // The command, whole: what runs is read before the yes, never a summary.
-  const command = ask.command ?? "";
+  const command = askedCode(ask);
   if (command !== "") {
+    const script = ask.script ?? "";
+    if (script !== "") {
+      const s = document.createElement("div");
+      s.className = "assistant-ask-script";
+      s.textContent = script;
+      card.append(s);
+    }
     const pre = document.createElement("pre");
     pre.className = "assistant-ask-command";
     const code = document.createElement("code");
-    code.append(...markNonAscii(command));
-    pre.append(promptMark("$"), code);
+    const body = ask.body ?? [];
+    if (body.length > 0) {
+      // A script's line breaks are its structure, not a hazard to mark.
+      body.forEach((row, k) => {
+        code.append(...(k > 0 ? ["\n"] : []), ...markNonAscii(row));
+      });
+    } else {
+      code.append(...markNonAscii(command));
+    }
+    pre.append(promptMark(script !== "" ? "▌" : "$"), code);
+    card.append(pre);
+  }
+  // The file a line runs: its first lines, as text.
+  const file = ask.file_text ?? [];
+  if (file.length > 0) {
+    const pre = document.createElement("pre");
+    pre.className = "assistant-ask-file";
+    pre.textContent = file.join("\n");
     card.append(pre);
   }
   for (const line of rest) {
@@ -587,6 +624,40 @@ function paintSteps(
   }
 }
 
+/** What a command brought in (bridge 132): the summary, and its Undo — the
+ *  host asks with the timeline's count before undoing anything. */
+function paintImported(
+  this: Screen,
+  item: HTMLElement,
+  slot: AssistantSlotView,
+  turn: AssistantTurnView,
+  i: number,
+  newest: boolean,
+): void {
+  const row = document.createElement("div");
+  row.className = "assistant-imported";
+  const text = document.createElement("span");
+  text.className = "assistant-text";
+  text.textContent = turn.text;
+  row.append(promptMark("⇣"), text);
+  const label = turn.undo ?? "";
+  if (label !== "") {
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.className = "assistant-apply";
+    if (newest) {
+      undo.append(kbd("↵"), " ");
+    }
+    undo.append(label);
+    undo.addEventListener("click", () => {
+      const turn = (slot.first ?? 0) + i;
+      this.send({ action: "assistant_apply", slot_id: slot.slot_id, turn });
+    });
+    row.append(undo);
+  }
+  item.append(row);
+}
+
 export function paintAssistant(
   this: Screen,
   dom: SlotDom,
@@ -681,6 +752,8 @@ export function paintAssistant(
     } else if (turn.kind === "table") {
       // Its note ("… 5 more") belongs to the unfolded rows: painted there.
       paintTable.call(this, item, slot, turn, i);
+    } else if (turn.kind === "imported") {
+      paintImported.call(this, item, slot, turn, i, i === newestActionable);
     } else {
       item.append(text);
     }

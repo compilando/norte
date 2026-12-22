@@ -556,11 +556,40 @@ pub struct AssistantAskView {
     /// question; `lines` then hold where, how isolated, and why.
     #[serde(default)]
     pub command: String,
+    /// For a script (bridge 132, spec 2026-12-22), its text instead of
+    /// `command`: masked rows, all of it — a line longer than
+    /// [`ASSISTANT_CODE_ROW_BYTES`] continues on the next row (the cut one
+    /// ends in `↩`), and three or more blank lines are one row counting
+    /// them.
+    #[serde(default)]
+    pub body: Vec<String>,
     /// The "always" answer's label when it names programs (`always img2pdf
     /// here`), translated; empty = the plain `assistant-ask-always`.
     #[serde(default)]
     pub always: String,
+    /// For a script (bridge 132), what runs it (`sh script`), translated;
+    /// empty for a line.
+    #[serde(default)]
+    pub script: String,
+    /// For a line that runs a file (bridge 132): `Runs this file:`, then
+    /// its first 16 KiB as rows like `body`'s, with `… cut` when there is
+    /// more; empty otherwise.
+    #[serde(default)]
+    pub file_text: Vec<String>,
+    /// Where a command writes (bridge 132), translated; empty for any
+    /// other question.
+    #[serde(default)]
+    pub writes: String,
+    /// Whether `writes` is a warning: it writes in the folder, or nothing
+    /// isolates it. `false` only when new, undoable files are all that can
+    /// come of it.
+    #[serde(default)]
+    pub writes_warn: bool,
 }
+
+/// The most bytes in one row of a command card's code: under the bridge's
+/// string cap, so a long line is split rather than clamped with `…`.
+pub const ASSISTANT_CODE_ROW_BYTES: usize = 1024;
 
 /// A skill the `/` picker offers (bridge 127).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -619,6 +648,11 @@ pub struct AssistantTurnView {
     /// For `table`, one per row of `cells`: whether that file failed.
     #[serde(default)]
     pub failed: Vec<bool>,
+    /// For `imported` (bridge 132), the Undo button's label, translated:
+    /// it goes through `assistant_apply`, which asks with the timeline's
+    /// count before undoing the range. Empty when nothing can be undone.
+    #[serde(default)]
+    pub undo: String,
 }
 
 /// The most table rows a snapshot carries: the window shows them, the

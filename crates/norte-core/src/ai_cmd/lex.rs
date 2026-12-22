@@ -15,6 +15,10 @@ pub(crate) enum Redirect {
     DevNull,
     /// It reads a file on stdin (`< f`).
     In,
+    /// Into the run's scratch: a target the shell expands from `$OUT`
+    /// (`"$OUT/a"`, `${OUT}/a`), with no `..`, variable or glob after it.
+    /// Above `In`: `< f > $OUT/a` must not hide the write in place mode.
+    Scratch,
     /// It writes a file (`> f`, `>> f`, `&> f`, `2> f`).
     File,
 }
@@ -52,7 +56,24 @@ struct Lexer {
     word: String,
     /// A word has started (`''` is a word, though empty).
     started: bool,
+    /// The word began with a `$` the shell expands (not quoted with `'`
+    /// nor escaped): only then is `$OUT` the scratch.
+    expands: bool,
     next: Next,
+}
+
+/// `$OUT`, `${OUT}`, alone or followed by `/` and a plain path: no `..`,
+/// no further expansion or glob.
+fn is_scratch_target(word: &str) -> bool {
+    let Some(rest) = word
+        .strip_prefix("${OUT}")
+        .or_else(|| word.strip_prefix("$OUT"))
+    else {
+        return false;
+    };
+    (rest.is_empty() || rest.starts_with('/'))
+        && !rest.contains(['$', '*', '?', '[', '~', '{'])
+        && !rest.split('/').any(|seg| seg == "..")
 }
 
 impl Lexer {
@@ -61,11 +82,14 @@ impl Lexer {
             return;
         }
         let word = std::mem::take(&mut self.word);
+        let expands = std::mem::take(&mut self.expands);
         self.started = false;
         match self.next {
             Next::Word => self.part.words.push(word),
             Next::OutTarget => self.part.redirect(if word == "/dev/null" {
                 Redirect::DevNull
+            } else if expands && is_scratch_target(&word) {
+                Redirect::Scratch
             } else {
                 Redirect::File
             }),
@@ -91,6 +115,7 @@ impl Lexer {
         if self.started && !self.word.is_empty() && self.word.bytes().all(|b| b.is_ascii_digit()) {
             self.word.clear();
             self.started = false;
+            self.expands = false;
         } else {
             self.flush();
         }
@@ -131,6 +156,7 @@ pub(crate) fn split(line: &str) -> Result<Vec<Part>, Unparsed> {
         part: Part::default(),
         word: String::new(),
         started: false,
+        expands: false,
         next: Next::Word,
     };
     let mut chars = line.chars().peekable();
@@ -161,7 +187,17 @@ pub(crate) fn split(line: &str) -> Result<Vec<Part>, Unparsed> {
                         },
                         Some('`') | None => return Err(Unparsed),
                         Some('$') if chars.peek() == Some(&'(') => return Err(Unparsed),
-                        Some(ch) => lx.word.push(ch),
+                        Some(ch) => {
+                            // `"$"OUT` is a literal `$`: only a name after it
+                            // expands.
+                            if ch == '$'
+                                && lx.word.is_empty()
+                                && matches!(chars.peek(), Some('O' | '{'))
+                            {
+                                lx.expands = true;
+                            }
+                            lx.word.push(ch);
+                        }
                     }
                 }
             }
@@ -240,6 +276,9 @@ pub(crate) fn split(line: &str) -> Result<Vec<Part>, Unparsed> {
             // A comment: the shell runs nothing after it.
             '#' if !lx.started => break,
             _ => {
+                if c == '$' && lx.word.is_empty() && matches!(chars.peek(), Some('O' | '{')) {
+                    lx.expands = true;
+                }
                 lx.started = true;
                 lx.word.push(c);
             }
@@ -317,6 +356,36 @@ mod tests {
         ] {
             assert_eq!(split(line), Err(Unparsed), "{line:?}");
         }
+    }
+
+    #[test]
+    fn out_redirect_is_scratch() {
+        let r = |line: &str| split(line).expect("parses")[0].redirect;
+        for scratch in [
+            r#"x > "$OUT/a""#,
+            "x >${OUT}/a",
+            "x 2>$OUT/e",
+            "x >> $OUT/sub/a.txt",
+            "x &> $OUT/log",
+        ] {
+            assert_eq!(r(scratch), Some(Redirect::Scratch), "{scratch}");
+        }
+        for file in [
+            "x > $OUTX/a",
+            "x > $HOME/a",
+            "x > '$OUT/a'",
+            r"x > \$OUT/a",
+            "x > $OUT/../a",
+            "x > $OUT/$Y",
+            "x > $OUT/*.txt",
+            "x > a$OUT/b",
+            r#"x > "$"OUT/a"#,
+            r#"x > $"OUT"/a"#,
+        ] {
+            assert_eq!(r(file), Some(Redirect::File), "{file}");
+        }
+        // The worst redirection wins.
+        assert_eq!(r("x > $OUT/a > b"), Some(Redirect::File));
     }
 
     #[test]

@@ -152,6 +152,7 @@ impl State {
                 .into_iter()
                 .collect(),
             Background::OrderUndo(generation, n, res) => self.order_undo_landed(generation, n, res),
+            Background::ImportUndo(range, res) => self.import_undo_landed(range, res),
             Background::OrderMeasured(landed) => self.order_measured(*landed, backend, mailbox),
             Background::AssistantEvents(generation, events) => {
                 self.assistant_events(generation, &events, backend, mailbox)

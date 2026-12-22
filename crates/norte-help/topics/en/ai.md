@@ -107,4 +107,24 @@ The first two are switches in Settings → AI; denied prefixes are written in
 which of the three stopped the request, because "AI failed" is not something
 you can act on.
 
+# Commands, scripts and new files
+
+The assistant can run a command, or a whole script (`sh`, `python`,
+`powershell`), when you say yes on its card. The card shows every line that
+would run, and the first lines of any file a command runs; a script asks
+every time and never offers *always*. It knows which common tools are
+installed, so it picks what is there.
+
+By default a command **writes into `$OUT`**, a private scratch folder: when
+it ends, what it left there comes into the folder as new files — never over
+an existing name — and the assistant shows *N new files* with **Undo**,
+which takes them all back in one step through the journal's own
+confirmation. On Linux with `bwrap` the folder is read-only meanwhile; the
+card says when nothing isolates the command. A command the model marks to
+write in place says, on its card, that it cannot be undone.
+
+An image or PDF too large for the model, or in a format it does not take,
+is not sent: the assistant is told to make a smaller copy into `$OUT`
+first.
+
 > 💡 This is not the same thing as an agent driving norte from outside. That is a different door with its own approvals and its own undo, and it is on [[agents]].

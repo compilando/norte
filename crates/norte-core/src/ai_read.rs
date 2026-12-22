@@ -321,6 +321,8 @@ pub(crate) struct ReadCtx<'a> {
     pub(crate) config: &'a crate::ai::AiConfig,
     pub(crate) limits: AiRunLimits,
     pub(crate) caps: AiCaps,
+    /// What the provider takes as a file ([`norte_ai::AiProvider::attach_limits`]).
+    pub(crate) attach: norte_ai::AttachLimits,
     pub(crate) consent: &'a Arc<Mutex<ConsentStore>>,
     pub(crate) out: Out<'a>,
     /// The run's provider: `classify` and `extract` call it once per file.
@@ -476,6 +478,16 @@ impl Reading {
         }
         (batch, est)
     }
+}
+
+/// A file over what the provider takes, with the way past it.
+fn too_large(size: u64, max: u64) -> NotRead {
+    const MB: f64 = 1024.0 * 1024.0;
+    #[allow(clippy::cast_precision_loss)] // A size shown to one decimal.
+    let (n, m) = (size as f64 / MB, max as f64 / MB);
+    NotRead::unreadable(format!(
+        "too large for this model ({n:.1} MB, limit {m:.0} MB); make a smaller copy into $OUT first"
+    ))
 }
 
 fn unread_why(u: &Unread) -> NotRead {
@@ -751,9 +763,19 @@ impl crate::Engine {
         let name = path.file_name().map_or_else(String::new, |n| {
             String::from_utf8_lossy(n.as_bytes()).into_owned()
         });
+        let limits = &rc.attach;
         let attach = match kind {
-            DocKind::Pdf if rc.caps.contains(AiCaps::DOCUMENTS) => Some("application/pdf"),
-            DocKind::Image(mime) if rc.caps.contains(AiCaps::VISION) => Some(mime),
+            DocKind::Pdf if rc.caps.contains(AiCaps::DOCUMENTS) => {
+                Some(("application/pdf", limits.pdf_max))
+            }
+            DocKind::Image(mime) if rc.caps.contains(AiCaps::VISION) => {
+                if !limits.image_mimes.contains(&mime) {
+                    return Ok(Err(NotRead::unreadable(format!(
+                        "not a format this model takes ({mime}); convert a copy into $OUT first"
+                    ))));
+                }
+                Some((mime, limits.image_max))
+            }
             DocKind::Image(_) => {
                 return Ok(Err(NotRead::unreadable(
                     "an image; this model does not take images",
@@ -761,13 +783,20 @@ impl crate::Engine {
             }
             _ => None,
         };
-        if let Some(mime) = attach {
-            return match self.read_for_ai(path, cancel).await {
+        if let Some((mime, max)) = attach {
+            return match self.read_upto(path, None, max, cancel).await {
                 Ok(Ok(bytes)) => Ok(Ok((
                     kind,
                     Content::File(Attachment::new(mime, name, bytes)),
                 ))),
-                Ok(Err(u)) => Ok(Err(unread_why(&u))),
+                Ok(Err(_)) => {
+                    let size = match self.stat(path).await {
+                        // Past the cap it was; a size unknown is at least that.
+                        Ok(e) => e.size.unwrap_or(max + 1),
+                        Err(e) => return soft(e),
+                    };
+                    Ok(Err(too_large(size, max)))
+                }
                 Err(e) => soft(e),
             };
         }
@@ -814,6 +843,10 @@ mod tests {
             sandboxed: true,
             offers_always,
             programs: vec!["img2pdf".to_owned()],
+            script: None,
+            writes: norte_proto::methods::AiWrites::Here,
+            file_text: None,
+            file_cut: false,
         }
     }
 

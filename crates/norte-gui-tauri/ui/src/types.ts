@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 131;
+export const BRIDGE_VERSION = 132;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -686,6 +686,15 @@ export interface AssistantAskView {
   command?: string;
   /** The label of "always" on a command card: which programs, where. */
   always?: string;
+  /** A script's text instead of `command`, a masked row per line (132). */
+  body?: string[];
+  /** What runs a script (`sh script`); empty for a line (132). */
+  script?: string;
+  /** For a line that runs a file: its header, first lines, `… cut` (132). */
+  file_text?: string[];
+  /** Where a command writes (132); a warning unless `writes_warn` is false. */
+  writes?: string;
+  writes_warn?: boolean;
 }
 
 /** A skill `/` offers (bridge 127). */
@@ -701,7 +710,8 @@ export interface AssistantSkillView {
 export interface AssistantTurnView {
   /** `steps` (bridge 127): `text` is the folded line. `table` (131): `text`
    *  is the summary, `note` counts the rows left out. */
-  kind: "reader" | "order" | "answer" | "command" | "failed" | "steps" | "table";
+  kind:
+    "reader" | "order" | "answer" | "command" | "failed" | "steps" | "table" | "imported";
   text: string;
   note: string;
   written_for: string;
@@ -718,6 +728,9 @@ export interface AssistantTurnView {
   cells?: string[][];
   /** For `table`: one per row of `cells`, whether that file failed. */
   failed?: boolean[];
+  /** For `imported` (132): the Undo button's label, through
+   *  `assistant_apply`; empty when nothing can be undone. */
+  undo?: string;
 }
 
 /** A color exactly as the shell SAID it, unresolved (bridge 95).

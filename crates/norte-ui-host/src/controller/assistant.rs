@@ -171,6 +171,50 @@ fn shown(s: &str) -> String {
     clamp_display(norte_encoding::mask_terminal_hazards(s))
 }
 
+/// Code as the card's rows, hiding none of it: each line masked and cut
+/// into rows of at most [`crate::dto::ASSISTANT_CODE_ROW_BYTES`] (a cut
+/// row ends in `↩`), never clamped with `…`; a run of three or more blank
+/// lines is one row that counts them, so padding cannot push code out of
+/// sight. The core already bounds the whole (16 KiB).
+fn code_rows(code: &str, lang: norte_i18n::Lang) -> Vec<String> {
+    let max = crate::dto::ASSISTANT_CODE_ROW_BYTES;
+    let mut rows = Vec::new();
+    let mut blank = 0usize;
+    let flush = |rows: &mut Vec<String>, blank: &mut usize| {
+        if *blank >= 3 {
+            let n = blank.to_string();
+            rows.push(norte_i18n::ta_in(
+                lang,
+                "assistant-code-blank",
+                &[("n", &n)],
+            ));
+        } else {
+            rows.extend(std::iter::repeat_n(String::new(), *blank));
+        }
+        *blank = 0;
+    };
+    for line in code.lines() {
+        if line.trim().is_empty() {
+            blank += 1;
+            continue;
+        }
+        flush(&mut rows, &mut blank);
+        let masked = norte_encoding::mask_terminal_hazards(line);
+        let mut rest = masked.as_str();
+        while rest.len() > max {
+            let mut cut = max;
+            while !rest.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            rows.push(format!("{}↩", &rest[..cut]));
+            rest = &rest[cut..];
+        }
+        rows.push(rest.to_owned());
+    }
+    flush(&mut rows, &mut blank);
+    rows
+}
+
 impl State {
     /// The panel's projection.
     pub(super) fn assistant_view(&self, id: u32) -> crate::dto::AssistantSlotView {
@@ -242,6 +286,12 @@ impl State {
                 more_rows(table.rows.len(), self.lang),
                 String::new(),
             ),
+            Turn::Imported { .. } => (
+                "imported",
+                norte_frontend::assistant::imported_summary(t, self.lang),
+                String::new(),
+                String::new(),
+            ),
         };
         // An order or a command is ONE line the reader applies: a
         // break in it stays visible as `�`. Prose keeps its lines.
@@ -273,6 +323,12 @@ impl State {
             Turn::Table { table } if unfolded => table_view(table, self.lang),
             _ => (Vec::new(), Vec::new(), Vec::new()),
         };
+        let undo = match t {
+            Turn::Imported { undo: Some(_), .. } => {
+                norte_i18n::t_in(self.lang, "assistant-imported-undo-button")
+            }
+            _ => String::new(),
+        };
         crate::dto::AssistantTurnView {
             kind: kind.to_owned(),
             text: clamp_display(text),
@@ -285,6 +341,7 @@ impl State {
             columns,
             cells,
             failed,
+            undo,
         }
     }
 
@@ -318,36 +375,67 @@ impl State {
     fn ask_view(&self) -> Option<crate::dto::AssistantAskView> {
         use norte_frontend::assistant::Asking;
         let a = self.assistant.asking()?;
-        let mut lines = norte_frontend::assistant::ask_lines(a, self.lang);
-        // The last line is the terminal's key legend; the window paints
-        // buttons instead.
-        lines.pop();
-        let (command, always) = match a {
-            // The line travels apart, whole, to be shown as code: the rows
-            // keep where and how isolated (first) and why (last).
-            Asking::Command { line, programs, .. } => {
-                let why = lines.pop().unwrap_or_default();
-                lines.truncate(1);
-                lines.push(why);
-                let always = norte_i18n::ta_in(
-                    self.lang,
-                    "assistant-ask-command-always",
-                    &[("programs", &programs.join(" "))],
-                );
-                (
-                    norte_encoding::mask_terminal_hazards_keep_lines(line),
-                    shown(&always),
-                )
-            }
-            _ => (String::new(), String::new()),
-        };
-        Some(crate::dto::AssistantAskView {
-            lines: lines.iter().map(|l| shown(l)).collect(),
+        let mut view = crate::dto::AssistantAskView {
+            lines: Vec::new(),
             offers_always: a.offers_always(),
             cap: matches!(a, Asking::Cap { .. }),
-            command,
-            always,
-        })
+            command: String::new(),
+            body: Vec::new(),
+            always: String::new(),
+            script: String::new(),
+            file_text: Vec::new(),
+            writes: String::new(),
+            writes_warn: false,
+        };
+        let (
+            Asking::Command {
+                line,
+                programs,
+                script,
+                file_text,
+                ..
+            },
+            Some(card),
+        ) = (a, norte_frontend::assistant::command_card(a, self.lang))
+        else {
+            let mut lines = norte_frontend::assistant::ask_lines(a, self.lang);
+            // The last line is the terminal's key legend; the window paints
+            // buttons instead.
+            lines.pop();
+            view.lines = lines.iter().map(|l| shown(l)).collect();
+            return Some(view);
+        };
+        // What runs travels apart, whole, to be shown as code: the rows
+        // keep where and how isolated, and why.
+        view.lines = vec![shown(&card.head), shown(&card.why)];
+        let always = norte_i18n::ta_in(
+            self.lang,
+            "assistant-ask-command-always",
+            &[("programs", &programs.join(" "))],
+        );
+        view.always = shown(&always);
+        view.writes = shown(&card.writes);
+        view.writes_warn = !card.writes_safe;
+        match script {
+            Some(s) => {
+                view.body = code_rows(&s.body, self.lang);
+                view.script = shown(&norte_i18n::ta_in(
+                    self.lang,
+                    "assistant-card-script",
+                    &[("lang", norte_frontend::assistant::script_lang_name(s.lang))],
+                ));
+            }
+            None => view.command = norte_encoding::mask_terminal_hazards_keep_lines(line),
+        }
+        if let Some((text, cut)) = file_text {
+            let head = norte_i18n::t_in(self.lang, "assistant-card-runs-file");
+            let tail = cut.then(|| norte_i18n::t_in(self.lang, "assistant-card-cut"));
+            view.file_text = std::iter::once(head)
+                .chain(code_rows(text, self.lang))
+                .chain(tail)
+                .collect();
+        }
+        Some(view)
     }
 
     /// The panel changed: its slot travels alone.
@@ -537,6 +625,10 @@ impl State {
                 if let Some(Actionable::Found(q)) = target {
                     let q = q.clone();
                     return self.open_found(&q, backend, mailbox);
+                }
+                if let Some(Actionable::Undo(range)) = target {
+                    Self::import_undo(range, backend, mailbox);
+                    return (self.applied(), Vec::new());
                 }
                 let numbered = match target {
                     Some(Actionable::Order(t)) => Some(t),

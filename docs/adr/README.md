@@ -203,3 +203,4 @@ edits.
 | [0200](0200-file-content-leaves-only-with-consent-per-skill-provider-and-folder.md) | File content leaves only with consent, per skill, provider and folder | accepted |
 | [0201](0201-the-assistant-runs-commands-with-permission.md) | The assistant runs commands, with the reader's permission | accepted |
 | [0202](0202-the-assistant-classifies-extracts-and-exports.md) | The assistant classifies, extracts and exports, as a table | accepted |
+| [0203](0203-the-assistant-runs-scripts-and-writes-to-out.md) | The assistant runs scripts and writes to `$OUT`, undoably | accepted |

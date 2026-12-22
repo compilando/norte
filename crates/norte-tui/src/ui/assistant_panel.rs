@@ -280,6 +280,18 @@ fn steps_turn(
     }
 }
 
+/// An import turn's line (spec 2026-12-22 §3), and under it, once selected
+/// and undoable, what Enter does.
+fn imported_row(turn: &Turn, selected: bool) -> String {
+    let summary = norte_frontend::assistant::imported_summary(turn, norte_i18n::active());
+    match turn {
+        Turn::Imported { undo: Some(_), .. } if selected => {
+            format!("{summary}\n{}", t("assistant-imported-undo"))
+        }
+        _ => summary,
+    }
+}
+
 /// The egress line and its role: a warning when content went to a remote
 /// model.
 fn egress_row(e: &norte_frontend::assistant::Egress) -> (String, Role) {
@@ -438,10 +450,63 @@ fn conversation(
                 let unfolded = a.unfolded(a.first() + i);
                 table_turn(table, unfolded, width, &mut push);
             }
+            Turn::Imported { .. } => push("  ⇣ ", &imported_row(turn, selected), Role::Info),
         }
     }
     after_the_turns(app, width, with_keyboard, &mut lines);
     (lines, selected_from)
+}
+
+/// The most code rows a command card shows at once; ↑/↓ scroll the rest.
+const CARD_CODE_ROWS: usize = 12;
+
+/// A command card (spec 2026-12-22 §2–3): where it writes in its own colour
+/// (a warning unless only new, undoable files come of it), and the code in
+/// a window of [`CARD_CODE_ROWS`], cut by cells so nothing is lost at a
+/// cut, saying how much lies above and below.
+fn command_card(
+    app: &App,
+    card: &norte_frontend::assistant::CommandCard,
+    width: usize,
+    lines: &mut Vec<Line<'static>>,
+) {
+    let warn = app.theme.role(Role::Warning);
+    let info = app.theme.role(Role::Info);
+    let say = |lines: &mut Vec<Line<'static>>, mark: &str, text: &str, style| {
+        for (r, l) in wrapped(text, width).into_iter().enumerate() {
+            let m = if r == 0 { mark } else { "  " };
+            lines.push(Line::styled(format!("{m}{l}"), style));
+        }
+    };
+    say(lines, "? ", &card.head, warn);
+    let writes = if card.writes_safe { info } else { warn };
+    say(lines, "  ", &card.writes, writes);
+    // Cut by cells, never re-wrapped: indentation and every space stay.
+    let rows: Vec<String> = card
+        .code
+        .iter()
+        .flat_map(|c| command_rows(c, width.saturating_sub(2)))
+        .collect();
+    let top = app
+        .assistant
+        .card_scroll()
+        .min(rows.len().saturating_sub(CARD_CODE_ROWS));
+    let shown = rows.len().min(top + CARD_CODE_ROWS);
+    if top > 0 {
+        let above = norte_i18n::ta("assistant-card-above", &[("n", &top.to_string())]);
+        say(lines, "  ", &above, info);
+    }
+    let code = app.theme.role(Role::Match);
+    for r in &rows[top..shown] {
+        lines.push(Line::styled(format!("  {r}"), code));
+    }
+    if shown < rows.len() {
+        let n = (rows.len() - shown).to_string();
+        let more = norte_i18n::ta("assistant-card-more", &[("n", &n)]);
+        say(lines, "  ", &more, info);
+    }
+    say(lines, "  ", &card.why, warn);
+    say(lines, "  ", &card.answers, warn);
 }
 
 /// Below the turns: the run in flight's steps and its spinner line, or the
@@ -465,13 +530,17 @@ fn after_the_turns(app: &App, width: usize, with_keyboard: bool, lines: &mut Vec
         // model's choice, masked by `wrapped`.
         if let Some(asking) = a.asking() {
             let warn = app.theme.role(Role::Warning);
-            for (k, text) in norte_frontend::assistant::ask_lines(asking, norte_i18n::active())
-                .iter()
-                .enumerate()
+            if let Some(card) =
+                norte_frontend::assistant::command_card(asking, norte_i18n::active())
             {
-                for (r, l) in wrapped(text, width).into_iter().enumerate() {
-                    let mark = if k == 0 && r == 0 { "? " } else { "  " };
-                    lines.push(Line::styled(format!("{mark}{l}"), warn));
+                command_card(app, &card, width, lines);
+            } else {
+                let rows = norte_frontend::assistant::ask_lines(asking, norte_i18n::active());
+                for (k, text) in rows.iter().enumerate() {
+                    for (r, l) in wrapped(text, width).into_iter().enumerate() {
+                        let mark = if k == 0 && r == 0 { "? " } else { "  " };
+                        lines.push(Line::styled(format!("{mark}{l}"), warn));
+                    }
                 }
             }
             // `3` on a command card: the input below is the note.

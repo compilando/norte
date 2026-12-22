@@ -333,4 +333,73 @@ impl State {
             Err(orders::UndoRefusal::TooFar) => self.say("msg-order-undo-too-far"),
         }
     }
+
+    /// An assistant import's Undo (spec 2026-12-22 §3): the journal from
+    /// the import's last entry down; the answer opens the timeline's own
+    /// confirmation ([`Self::import_undo_landed`]).
+    pub(super) fn import_undo(
+        range: norte_proto::methods::AiUndoRange,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) {
+        let backend = Arc::clone(backend);
+        let mailbox = mailbox.clone();
+        tokio::spawn(async move {
+            // Page on until the range's floor: a large import is more
+            // than one page, and the count must reach the range's floor.
+            let mut res = Ok(norte_proto::methods::JournalListResult {
+                rows: Vec::new(),
+                next_before_seq: Some(range.upto_seq.saturating_add(1)),
+            });
+            for _ in 0..orders::IMPORT_UNDO_MAX_PAGES {
+                let Ok(acc) = &mut res else { break };
+                let Some(before) = acc.next_before_seq else {
+                    break;
+                };
+                if acc.rows.last().is_some_and(|r| r.seq <= range.seq) {
+                    break;
+                }
+                match backend
+                    .journal_list(Some(before), norte_proto::methods::JOURNAL_LIST_MAX_PAGE)
+                    .await
+                {
+                    Ok(page) => {
+                        acc.rows.extend(page.rows);
+                        acc.next_before_seq = page.next_before_seq;
+                    }
+                    Err(e) => res = Err(e),
+                }
+            }
+            let _ = mailbox
+                .send(Message::Background(Box::new(Background::ImportUndo(
+                    range, res,
+                ))))
+                .await;
+        });
+    }
+
+    /// The page for an import's Undo arrived: count the range and ask,
+    /// with the ceiling at the import's last entry.
+    pub(super) fn import_undo_landed(
+        &mut self,
+        range: norte_proto::methods::AiUndoRange,
+        res: Result<norte_proto::methods::JournalListResult, Error>,
+    ) -> Vec<BridgeEnvelope<UiUpdate>> {
+        let page = match res {
+            Ok(p) => p,
+            Err(e) => {
+                let text = norte_i18n::ta_in(
+                    self.lang,
+                    "msg-order-journal-failed",
+                    &[("err", &e.to_string())],
+                );
+                return self.say_text(clamp_display(text));
+            }
+        };
+        match orders::import_undo_cut(&page.rows, page.next_before_seq, range) {
+            Ok(cut) => self.ask_undo_cut(cut.seq, cut.summary, cut.techo).1,
+            Err(orders::UndoRefusal::Nothing) => self.say("assistant-imported-undo-nothing"),
+            Err(orders::UndoRefusal::TooFar) => self.say("assistant-imported-undo-too-far"),
+        }
+    }
 }

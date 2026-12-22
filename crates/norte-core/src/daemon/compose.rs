@@ -112,6 +112,13 @@ pub async fn compose(o: Options, notices: &mut Vec<Notice>) -> Result<Daemon, St
             error: e.to_string(),
         }),
     }
+    // The assistant's `$OUT` scratches a dead daemon left: nothing of
+    // theirs is wanted, and no run is alive yet to own one.
+    let swept = dir.clone();
+    let _ = crate::blocking::spawn_blocking(move || {
+        crate::ai_cmd::import::sweep_scratch(&swept);
+    })
+    .await;
     // policy.toml: absent = no rules = an agent INSIDE scope still gets
     // denied (fail-closed, `no-rule`).
     let cfg = crate::blocking::spawn_blocking(crate::PolicyConfig::load)
@@ -127,6 +134,7 @@ pub async fn compose(o: Options, notices: &mut Vec<Notice>) -> Result<Daemon, St
     // Search index (M4, ADR 0034). If it does not open, we proceed without it.
     let engine = crate::team::with_index(engine, &dir, notices).await;
     engine.set_spool(spool);
+    engine.set_ai_out_root(&dir);
     // A broken `[archive]` ABORTS the daemon (fail-loud, like `policy.toml`);
     // an embedded frontend, by contrast, degrades it to a notice.
     crate::archive_config::apply(&engine)

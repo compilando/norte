@@ -8,7 +8,9 @@ use norte_connect::Secret;
 use serde_json::{Value, json};
 
 use crate::http::{self, WireEvent};
-use crate::provider::{AiCaps, AiError, AiProvider, ChatRequest, ChatRole, ChatStream, ModelInfo};
+use crate::provider::{
+    AiCaps, AiError, AiProvider, AttachLimits, ChatRequest, ChatRole, ChatStream, ModelInfo,
+};
 
 /// Generic client for an OpenAI-compatible API.
 ///
@@ -426,6 +428,29 @@ impl AiProvider for OpenAiCompatProvider {
             caps | AiCaps::DOCUMENTS | AiCaps::VISION
         } else {
             caps
+        }
+    }
+
+    /// Gemini (ai.google.dev/gemini-api/docs/image-understanding): PNG, JPEG,
+    /// WebP, HEIC/HEIF — no GIF — and 20 MB a whole inline request, so 15
+    /// MiB of file once base64 grows it. `OpenAI`
+    /// (platform.openai.com/docs/guides/images-vision): PNG, JPEG, WebP and
+    /// still GIF, 20 MB an image; 32 MB of file input. Any other
+    /// compatible service: the common ground.
+    fn attach_limits(&self) -> AttachLimits {
+        if is_google_gemini(&self.base_url, &self.model) {
+            AttachLimits {
+                image_mimes: &["image/png", "image/jpeg", "image/webp"],
+                image_max: 15 * 1024 * 1024,
+                pdf_max: 15 * 1024 * 1024,
+            }
+        } else if is_official(&self.base_url) {
+            AttachLimits {
+                image_max: 20 * 1024 * 1024,
+                ..AttachLimits::default()
+            }
+        } else {
+            AttachLimits::default()
         }
     }
 

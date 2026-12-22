@@ -89,6 +89,9 @@ pub fn kind_of(path: &VPath, head: &[u8]) -> DocKind {
     if head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP" {
         return DocKind::Image("image/webp");
     }
+    if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        return DocKind::Image("image/gif");
+    }
     let ext = extension(path);
     let zip = head.starts_with(b"PK\x03\x04");
     match ext.as_deref() {
@@ -129,7 +132,7 @@ impl Engine {
 
     /// At most `cap` bytes of `path`: `Err` with the first `cap + 1` when
     /// there are more.
-    async fn read_upto(
+    pub(crate) async fn read_upto(
         &self,
         path: &VPath,
         range: Option<norte_proto::ByteRange>,

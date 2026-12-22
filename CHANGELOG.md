@@ -9,6 +9,26 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **The assistant does any task: scripts, `$OUT` and Undo** (ADR 0203).
+  It knows your OS, your shell, whether commands are isolated and which
+  common tools are installed. It may run a whole script (`sh`, `python`,
+  `powershell`): the card shows every line, a script asks every time and
+  never offers "always", and a line that runs a file shows that file's
+  first lines too. By default a command writes into `$OUT`, a private
+  scratch: when it ends, what it left there comes into the folder as new
+  files (never over a name, one journal batch, at most 1000 entries and
+  4 GiB) and the panel shows "N new files" with Undo — Enter in the
+  terminal, a button in the window — which asks with the timeline's own
+  count and undoes them together. Under `bwrap` the folder is read-only
+  meanwhile; elsewhere the card says the command could also change it. A
+  command marked to write in place says it cannot be undone. Grants now
+  record their mode: one given for `$OUT` covers only that; the ones you
+  had cover both. GIF counts as an image; an image or PDF too large for
+  the model, or in a format it does not take, is refused with what to do.
+  Protocol 1.1.0 gains `AiRunAsk::Command`'s `script`, `writes`,
+  `file_text` and `file_cut`, the `Imported` run event and `AiUndoRange`;
+  bridge 132.
+
 - **The assistant answers with tables** (ADR 0202). `/classify` sorts files
   into kinds you name and `/extract-fields` takes the values you name from
   each; every file goes to the model on its own, after the same card as

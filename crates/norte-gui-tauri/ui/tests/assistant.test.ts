@@ -513,6 +513,58 @@ describe("the assistant's command card", () => {
   const asking = (): AssistantSlotView =>
     view({ turns: [reader], pending: true, ask: command });
 
+  // Scripts and $OUT (bridge 132, spec 2026-12-22).
+  it("paints the script body as text", () => {
+    const { dom, screen, sent } = rig();
+    const script = {
+      lines: ["▸ run in /casa", "Why: rename them"],
+      offers_always: false,
+      body: ["for f in *.jpg", 'do  echo "<b>$f</b>"', "done"],
+      script: "sh script",
+      writes: "Writes in this folder — cannot be undone",
+      writes_warn: true,
+    };
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader], pending: true, ask: script }),
+    );
+    const code = dom.scroller.querySelector(".assistant-ask code") as HTMLElement;
+    expect(code.textContent).toBe('for f in *.jpg\ndo  echo "<b>$f</b>"\ndone');
+    expect(code.querySelector("b")).toBeNull();
+    expect(dom.scroller.querySelector(".assistant-ask-script")?.textContent).toBe(
+      "sh script",
+    );
+    const writes = dom.scroller.querySelector(".assistant-ask-writes") as HTMLElement;
+    expect(writes.textContent).toContain("cannot be undone");
+    expect(writes.classList.contains("warn")).toBe(true);
+    // A script's "no" asks why, as a line's does.
+    (dom.scroller.querySelector('[data-answer="no"]') as HTMLButtonElement).click();
+    expect(sent).toEqual([]);
+  });
+
+  it("the import line has an Undo button", () => {
+    const { dom, screen, sent } = rig();
+    const imported: AssistantTurnView = {
+      kind: "imported",
+      text: "2 new files: a.pdf, b.pdf",
+      note: "",
+      written_for: "",
+      shell: "",
+      undo: "Undo",
+    };
+    const turns = [reader, imported];
+    paintAssistant.call(screen, dom, view({ turns, first: 0 }));
+    const row = dom.scroller.querySelector(".assistant-imported") as HTMLElement;
+    expect(row.textContent).toContain("2 new files");
+    const undo = row.querySelector("button") as HTMLButtonElement;
+    expect(undo.textContent).toContain("Undo");
+    undo.click();
+    expect(sent).toEqual([{ action: "assistant_apply", slot_id: 7, turn: 1 }]);
+    expect(lastActionable(view({ turns }))).toBe(1);
+    expect(lastActionable(view({ turns: [{ ...imported, undo: "" }] }))).toBe(-1);
+  });
+
   it("shows the whole line as code and names the programs on always", () => {
     const { dom, screen } = rig();
     paintAssistant.call(screen, dom, asking());

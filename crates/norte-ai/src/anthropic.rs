@@ -9,7 +9,9 @@ use norte_connect::Secret;
 use serde_json::{Value, json};
 
 use crate::http::{self, WireEvent};
-use crate::provider::{AiCaps, AiError, AiProvider, ChatRequest, ChatRole, ChatStream, ModelInfo};
+use crate::provider::{
+    AiCaps, AiError, AiProvider, AttachLimits, ChatRequest, ChatRole, ChatStream, ModelInfo,
+};
 
 /// Default base URL of Anthropic's public API.
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
@@ -247,6 +249,16 @@ impl AiProvider for AnthropicProvider {
             caps |= AiCaps::DOCUMENTS | AiCaps::VISION;
         }
         caps
+    }
+
+    /// docs.claude.com/en/docs/build-with-claude/vision: JPEG, PNG, GIF and
+    /// WebP, 5 MB an image through the API; …/pdf-support: 32 MB a request.
+    fn attach_limits(&self) -> AttachLimits {
+        AttachLimits {
+            image_mimes: &["image/png", "image/jpeg", "image/webp", "image/gif"],
+            image_max: 5 * 1024 * 1024,
+            pdf_max: 32 * 1024 * 1024,
+        }
     }
 
     fn is_local(&self) -> bool {
