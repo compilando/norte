@@ -77,8 +77,9 @@ read and the reader did NOT mention still asks, as today (ADR 0200).
 The daemon builds the action boundary (`within(&roots, …)` in `ai_run.rs`,
 today `here` + `other`) from: active pane, other pane, every mentioned pane,
 and every mentioned folder. A mentioned file is a pre-granted read for this
-run. A peer one version behind ignores both fields and keeps two panes: the
-mentions silently do nothing and the card still asks — said in the
+run. A 1.1 client sends neither field and keeps two panes. A 1.1 daemon
+would ignore both (mentions would grant nothing, the card would still ask),
+but it does not negotiate with a 1.2 client — said in the
 `PROTOCOL_VERSION` paragraph. Bridge DTOs change too (both sides bumped).
 
 **Reach persists for the conversation**: a pane mentioned in an earlier

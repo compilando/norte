@@ -436,6 +436,27 @@
     "other": null,
     "skill": "count"
   },
+  "ai_mention_pane": { "kind": "pane", "n": 3 },
+  "ai_mention_path": { "kind": "path", "path": "file:///casa/fotos/recibo.pdf" },
+  "ai_run_params_panes": {
+    "messages": [
+      {
+        "role": "user",
+        "text": "cuántos pdf hay aquí y debajo"
+      }
+    ],
+    "here": "file:///casa/docs",
+    "other": "file:///casa/fotos",
+    "panes": [
+      { "n": 1, "path": "file:///casa/docs", "active": true },
+      { "n": 2, "path": "file:///casa/fotos", "active": false },
+      { "n": 3, "path": "mem://cubo/2026", "active": false }
+    ],
+    "mentions": [
+      { "kind": "pane", "n": 3 },
+      { "kind": "path", "path": "file:///casa/fotos/recibo.pdf" }
+    ]
+  },
   "ai_skills_result": {
     "skills": [
       {

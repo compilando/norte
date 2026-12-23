@@ -1503,7 +1503,19 @@ use crate::{
 /// daemon** does not negotiate ([`version_compatible`]: a client from the
 /// future); it gets `VERSION_MISMATCH` on connect, which only happens with
 /// a 1.0 daemon left running across the upgrade.
-pub const PROTOCOL_VERSION: &str = "1.1.0";
+///
+/// # 1.2.0 — the assistant works on any open pane (ADR 0204)
+///
+/// [`AiRunParams::panes`] and [`AiRunParams::mentions`] in [`AI_RUN`]: the
+/// panes the reader has open (paths only) and what they named with `@`.
+/// No new method.
+///
+/// A **1.1 client against a 1.2 daemon** sends neither and loses nothing:
+/// the run sees `here` and `other`, as before. A 1.1 daemon would ignore
+/// both — the run would see only `here`/`other`, mentions would grant
+/// nothing and a mentioned file would still ask — but a **1.2 client
+/// against a 1.1 daemon** does not negotiate ([`version_compatible`]).
+pub const PROTOCOL_VERSION: &str = "1.2.0";
 
 /// `initialize` — MANDATORY handshake before any other method
 /// (ADR 0011). Rejects incompatible versions (see
@@ -3895,14 +3907,18 @@ pub const AI_SKILL_NAME_MAX: usize = 64;
 /// Params of [`AI_RUN`] (1.1.0): an [`AI_CHAT`] conversation, run as a task
 /// that may follow a skill.
 ///
+/// Build it with [`AiRunParams::new`] and set the rest by name: a field
+/// added later is then one line, not one edit per literal.
+///
 /// ```
 /// use norte_proto::methods::{AiChatMessage, AiChatRole, AiRunParams};
 /// let p = AiRunParams {
-///     messages: vec![AiChatMessage { role: AiChatRole::User, text: "cuántos pdf".into() }],
-///     here: norte_proto::VPath::parse("file:///home").unwrap(),
-///     other: None,
 ///     skill: Some("count".into()),
-///     table: None,
+///     ..AiRunParams::new(
+///         vec![AiChatMessage { role: AiChatRole::User, text: "cuántos pdf".into() }],
+///         norte_proto::VPath::parse("file:///home").unwrap(),
+///         None,
+///     )
 /// };
 /// assert!(serde_json::to_string(&p).unwrap().contains("\"skill\":\"count\""));
 /// ```
@@ -3930,6 +3946,100 @@ pub struct AiRunParams {
     /// them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table: Option<AiTable>,
+    /// Every listing pane the reader has open, numbered as the reader sees
+    /// them (1.2.0, ADR 0204): what the model is TOLD, so "pane 2" means
+    /// something. Telling grants nothing — a pane is in reach only when it
+    /// is `here`, `other` or [`AiMention::Pane`]d. At most
+    /// [`AI_MAX_PANES`]; empty (and absent) for a client that numbers none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panes: Vec<AiPane>,
+    /// What the reader named with `@` in their message (1.2.0, ADR 0204):
+    /// the panes and folders the run may act on besides `here` and `other`,
+    /// and the files whose content the reader agreed to send. The reader's
+    /// own client writes it, with the same trust as `here`; the daemon
+    /// still gates every path. At most [`AI_MAX_MENTIONS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<AiMention>,
+}
+
+impl AiRunParams {
+    /// A run over `messages` from `here` (and `other`), with no skill, no
+    /// carried table, no panes and no mentions.
+    ///
+    /// ```
+    /// use norte_proto::methods::AiRunParams;
+    /// let p = AiRunParams::new(vec![], norte_proto::VPath::parse("file:///home").unwrap(), None);
+    /// assert!(p.panes.is_empty() && p.mentions.is_empty() && p.skill.is_none());
+    /// ```
+    #[must_use]
+    pub fn new(messages: Vec<AiChatMessage>, here: VPath, other: Option<VPath>) -> Self {
+        Self {
+            messages,
+            here,
+            other,
+            skill: None,
+            table: None,
+            panes: Vec::new(),
+            mentions: Vec::new(),
+        }
+    }
+}
+
+/// The most [`AiRunParams::panes`] one run carries (1.2.0); more is
+/// `INVALID_PARAMS`, and no task starts.
+pub const AI_MAX_PANES: usize = 16;
+
+/// The most [`AiRunParams::mentions`] one run carries (1.2.0); more is
+/// `INVALID_PARAMS`, and no task starts.
+pub const AI_MAX_MENTIONS: usize = 32;
+
+/// One open listing pane, as the reader sees it (1.2.0, ADR 0204).
+///
+/// ```
+/// use norte_proto::methods::AiPane;
+/// let p = AiPane { n: 2, path: norte_proto::VPath::parse("file:///tmp").unwrap(), active: false };
+/// assert_eq!(serde_json::to_value(&p).unwrap()["n"], 2);
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiPane {
+    /// The number the client shows on the pane, from 1: what `@2` names.
+    pub n: u32,
+    /// The folder it lists. A path, never content.
+    pub path: VPath,
+    /// Whether it is the focused pane (the one `here` names).
+    pub active: bool,
+}
+
+/// One thing the reader named with `@` (1.2.0, ADR 0204).
+///
+/// A newer kind is not read by an older daemon: it is `INVALID_PARAMS`,
+/// and a client never sends one to a daemon of an older minor, which does
+/// not negotiate with it.
+///
+/// ```
+/// use norte_proto::methods::AiMention;
+/// let m: AiMention = serde_json::from_str(r#"{"kind":"pane","n":2}"#).unwrap();
+/// assert_eq!(m, AiMention::Pane { n: 2 });
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AiMention {
+    /// A pane by its [`AiPane::n`]: its folder comes into reach. One that
+    /// no [`AiRunParams::panes`] entry numbers grants nothing.
+    Pane {
+        /// The pane's number.
+        n: u32,
+    },
+    /// A folder (it comes into reach) or a file (its content may be sent
+    /// without asking: naming it was the consent). The daemon decides which
+    /// it is, and gates it as it gates `here`.
+    Path {
+        /// What the reader named.
+        path: VPath,
+    },
 }
 
 /// Payload of [`AI_EVENTS`]: a batch of one run's events, in order.

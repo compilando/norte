@@ -485,6 +485,49 @@
         }
       ]
     },
+    "AiMention": {
+      "description": "One thing the reader named with `@` (1.2.0, ADR 0204).\n\nA newer kind is not read by an older daemon: it is `INVALID_PARAMS`,\nand a client never sends one to a daemon of an older minor, which does\nnot negotiate with it.\n\n```\nuse norte_proto::methods::AiMention;\nlet m: AiMention = serde_json::from_str(r#\"{\"kind\":\"pane\",\"n\":2}\"#).unwrap();\nassert_eq!(m, AiMention::Pane { n: 2 });\n```",
+      "oneOf": [
+        {
+          "description": "A pane by its [`AiPane::n`]: its folder comes into reach. One that\nno [`AiRunParams::panes`] entry numbers grants nothing.",
+          "properties": {
+            "kind": {
+              "const": "pane",
+              "type": "string"
+            },
+            "n": {
+              "description": "The pane's number.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "n"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A folder (it comes into reach) or a file (its content may be sent\nwithout asking: naming it was the consent). The daemon decides which\nit is, and gates it as it gates `here`.",
+          "properties": {
+            "kind": {
+              "const": "path",
+              "type": "string"
+            },
+            "path": {
+              "$ref": "#/$defs/VPath",
+              "description": "What the reader named."
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "AiModel": {
       "description": "One model a provider lists.\n\n```\nuse norte_proto::methods::AiModel;\nlet m: AiModel = serde_json::from_str(r#\"{\"id\":\"llama3\"}\"#).unwrap();\nassert_eq!(m.id, \"llama3\");\n```",
       "properties": {
@@ -554,6 +597,31 @@
       },
       "required": [
         "moves"
+      ],
+      "type": "object"
+    },
+    "AiPane": {
+      "description": "One open listing pane, as the reader sees it (1.2.0, ADR 0204).\n\n```\nuse norte_proto::methods::AiPane;\nlet p = AiPane { n: 2, path: norte_proto::VPath::parse(\"file:///tmp\").unwrap(), active: false };\nassert_eq!(serde_json::to_value(&p).unwrap()[\"n\"], 2);\n```",
+      "properties": {
+        "active": {
+          "description": "Whether it is the focused pane (the one `here` names).",
+          "type": "boolean"
+        },
+        "n": {
+          "description": "The number the client shows on the pane, from 1: what `@2` names.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "$ref": "#/$defs/VPath",
+          "description": "The folder it lists. A path, never content."
+        }
+      },
+      "required": [
+        "n",
+        "path",
+        "active"
       ],
       "type": "object"
     },
@@ -1531,11 +1599,18 @@
       "type": "object"
     },
     "AiRunParams": {
-      "description": "Params of [`AI_RUN`] (1.1.0): an [`AI_CHAT`] conversation, run as a task\nthat may follow a skill.\n\n```\nuse norte_proto::methods::{AiChatMessage, AiChatRole, AiRunParams};\nlet p = AiRunParams {\n    messages: vec![AiChatMessage { role: AiChatRole::User, text: \"cuántos pdf\".into() }],\n    here: norte_proto::VPath::parse(\"file:///home\").unwrap(),\n    other: None,\n    skill: Some(\"count\".into()),\n    table: None,\n};\nassert!(serde_json::to_string(&p).unwrap().contains(\"\\\"skill\\\":\\\"count\\\"\"));\n```",
+      "description": "Params of [`AI_RUN`] (1.1.0): an [`AI_CHAT`] conversation, run as a task\nthat may follow a skill.\n\nBuild it with [`AiRunParams::new`] and set the rest by name: a field\nadded later is then one line, not one edit per literal.\n\n```\nuse norte_proto::methods::{AiChatMessage, AiChatRole, AiRunParams};\nlet p = AiRunParams {\n    skill: Some(\"count\".into()),\n    ..AiRunParams::new(\n        vec![AiChatMessage { role: AiChatRole::User, text: \"cuántos pdf\".into() }],\n        norte_proto::VPath::parse(\"file:///home\").unwrap(),\n        None,\n    )\n};\nassert!(serde_json::to_string(&p).unwrap().contains(\"\\\"skill\\\":\\\"count\\\"\"));\n```",
       "properties": {
         "here": {
           "$ref": "#/$defs/VPath",
           "description": "The focused pane's folder, as in [`AiChatParams::here`]."
+        },
+        "mentions": {
+          "description": "What the reader named with `@` in their message (1.2.0, ADR 0204):\nthe panes and folders the run may act on besides `here` and `other`,\nand the files whose content the reader agreed to send. The reader's\nown client writes it, with the same trust as `here`; the daemon\nstill gates every path. At most [`AI_MAX_MENTIONS`].",
+          "items": {
+            "$ref": "#/$defs/AiMention"
+          },
+          "type": "array"
         },
         "messages": {
           "description": "Oldest first, the last one the reader's new message; the same caps as\n[`AiChatParams::messages`].",
@@ -1555,6 +1630,13 @@
           ],
           "default": null,
           "description": "The other pane's folder, as in [`AiChatParams::other`]."
+        },
+        "panes": {
+          "description": "Every listing pane the reader has open, numbered as the reader sees\nthem (1.2.0, ADR 0204): what the model is TOLD, so \"pane 2\" means\nsomething. Telling grants nothing — a pane is in reach only when it\nis `here`, `other` or [`AiMention::Pane`]d. At most\n[`AI_MAX_PANES`]; empty (and absent) for a client that numbers none.",
+          "items": {
+            "$ref": "#/$defs/AiPane"
+          },
+          "type": "array"
         },
         "skill": {
           "description": "The `name` of the skill the reader chose (`/count`), from\n[`AI_SKILLS`]; `None` is the generic assistant. An unknown or broken\none is `INVALID_PARAMS`, and no task starts.",

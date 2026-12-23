@@ -280,16 +280,14 @@ async fn cmd(script: &[&str], config: AiConfig, local: bool) -> Cmd {
 }
 
 fn params(here: &VPath) -> AiRunParams {
-    AiRunParams {
-        messages: vec![AiChatMessage {
+    AiRunParams::new(
+        vec![AiChatMessage {
             role: AiChatRole::User,
             text: "do it".to_owned(),
         }],
-        here: here.clone(),
-        other: None,
-        skill: None,
-        table: None,
-    }
+        here.clone(),
+        None,
+    )
 }
 
 /// Every event of a run over `here`, each ask answered by `answer`.

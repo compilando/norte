@@ -420,9 +420,6 @@ impl Assistant {
         let skip = messages.len().saturating_sub(AI_CHAT_MAX_MESSAGES);
         messages.drain(..skip);
         Some(AiRunParams {
-            messages,
-            here: here.clone(),
-            other: other.cloned(),
             skill,
             // Only one the daemon takes: a table it refuses would fail
             // this request and every later one.
@@ -430,6 +427,7 @@ impl Assistant {
                 .last_table()
                 .filter(|t| t.check_carried().is_ok())
                 .cloned(),
+            ..AiRunParams::new(messages, here.clone(), other.cloned())
         })
     }
 

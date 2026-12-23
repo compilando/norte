@@ -802,13 +802,11 @@ mod tests {
     }
 
     fn params() -> AiRunParams {
-        AiRunParams {
-            messages: Vec::new(),
-            here: VPath::parse("file:///home/ana").expect("vpath"),
-            other: None,
-            skill: None,
-            table: None,
-        }
+        AiRunParams::new(
+            Vec::new(),
+            VPath::parse("file:///home/ana").expect("vpath"),
+            None,
+        )
     }
 
     #[test]

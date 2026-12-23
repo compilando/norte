@@ -9,14 +9,15 @@ const ANSWER: &str = r#"{"kind":"answer","text":"nothing here","note":""}"#;
 
 fn run(skill: Option<&str>) -> methods::AiRunParams {
     methods::AiRunParams {
-        messages: vec![methods::AiChatMessage {
-            role: methods::AiChatRole::User,
-            text: "what is here?".to_owned(),
-        }],
-        here: vp("mem:///"),
-        other: None,
         skill: skill.map(str::to_owned),
-        table: None,
+        ..methods::AiRunParams::new(
+            vec![methods::AiChatMessage {
+                role: methods::AiChatRole::User,
+                text: "what is here?".to_owned(),
+            }],
+            vp("mem:///"),
+            None,
+        )
     }
 }
 
@@ -255,6 +256,54 @@ async fn a_carried_table_out_of_shape_is_refused_before_the_task() {
             methods::AI_RUN,
             &methods::AiRunParams {
                 table: Some(fine),
+                ..run(None)
+            },
+        )
+        .await
+        .expect("starts");
+    let _ = drain_run(&mut c, started.task_id.get()).await;
+}
+
+/// Panes and mentions (1.2.0, ADR 0204) are capped like the messages: one
+/// over is refused before any task, exactly the cap starts the run.
+#[tokio::test]
+async fn too_many_panes_or_mentions_are_refused_before_the_task() {
+    let d = spawn_daemon_ai(ANSWER).await;
+    let mut c = connected_client(&d).await;
+    let pane = |n: usize| methods::AiPane {
+        n: u32::try_from(n).expect("small"),
+        path: vp("mem:///"),
+        active: n == 1,
+    };
+    let panes = |count: usize| (1..=count).map(pane).collect::<Vec<_>>();
+    let mentions = |count: usize| vec![methods::AiMention::Pane { n: 1 }; count];
+    for over in [
+        methods::AiRunParams {
+            panes: panes(methods::AI_MAX_PANES + 1),
+            ..run(None)
+        },
+        methods::AiRunParams {
+            mentions: mentions(methods::AI_MAX_MENTIONS + 1),
+            ..run(None)
+        },
+    ] {
+        let err = c
+            .call::<_, FsTaskResult>(methods::AI_RUN, &over)
+            .await
+            .expect_err("refused");
+        assert_eq!(rpc_code(err).0, codes::INVALID_PARAMS);
+    }
+    let list: methods::TaskListResult = c
+        .call(methods::TASK_LIST, &methods::TaskListParams {})
+        .await
+        .expect("task.list");
+    assert!(list.tasks.is_empty(), "{:?}", list.tasks);
+    let started: FsTaskResult = c
+        .call(
+            methods::AI_RUN,
+            &methods::AiRunParams {
+                panes: panes(methods::AI_MAX_PANES),
+                mentions: mentions(methods::AI_MAX_MENTIONS),
                 ..run(None)
             },
         )

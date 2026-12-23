@@ -677,16 +677,14 @@ pub(crate) async fn play(
     (s.setup)(&w);
     w.snapshot();
     let vp = |p: &Path| norte_core::policy::local_root_vpath(p).expect("absolute");
-    let params = AiRunParams {
-        messages: vec![AiChatMessage {
+    let params = AiRunParams::new(
+        vec![AiChatMessage {
             role: AiChatRole::User,
             text: s.ask.to_owned(),
         }],
-        here: vp(&w.here),
-        other: Some(vp(&w.other)),
-        skill: None,
-        table: None,
-    };
+        vp(&w.here),
+        Some(vp(&w.other)),
+    );
     let (handle, mut rx, answers) = engine
         .ai_run_as(params, builtins(), AiRunLimits::default(), Actor::User)
         .expect("starts");
