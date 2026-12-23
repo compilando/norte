@@ -47,6 +47,12 @@ const fn emit_floor(debounce: std::time::Duration) -> std::time::Duration {
 const fn max_coalesce(debounce: std::time::Duration) -> std::time::Duration {
     debounce.saturating_mul(10)
 }
+/// Cap of the floor's growth: a folder that never calms down is re-read
+/// every ~10 s at most (with the 300 ms debounce), not every
+/// [`emit_floor`].
+const fn max_floor(debounce: std::time::Duration) -> std::time::Duration {
+    debounce.saturating_mul(32)
+}
 
 /// Is this watcher event a CHANGE in the directory, or just a read?
 ///
@@ -213,6 +219,9 @@ impl DirWatch {
         tokio::spawn(async move {
             let mut mtimes: std::collections::HashMap<PathBuf, std::time::SystemTime> =
                 std::collections::HashMap::new();
+            // The floor doubles each time the folder is still changing when
+            // it ends, up to `max_floor`; a quiet floor resets it.
+            let mut floor = emit_floor(debounce);
             loop {
                 tokio::select! {
                     ev = raw_rx.recv() => {
@@ -251,7 +260,12 @@ impl DirWatch {
                         // Floor between emissions: whatever arrives during
                         // the wait accumulates and coalesces into the next
                         // one.
-                        tokio::time::sleep(emit_floor(debounce)).await;
+                        tokio::time::sleep(floor).await;
+                        floor = if raw_rx.is_empty() {
+                            emit_floor(debounce)
+                        } else {
+                            floor.saturating_mul(2).min(max_floor(debounce))
+                        };
                     }
                     () = tokio::time::sleep(poll), if sh.degraded.load(Ordering::Relaxed) => {
                         if out_tx.is_closed() {
@@ -663,6 +677,51 @@ mod tests {
         assert!(
             emitted <= 6,
             "rate capped by the floor, not one per debounce: {emitted}"
+        );
+    }
+
+    /// A folder that NEVER calms down (`/tmp` with 20 000 entries while a
+    /// test suite writes into it) is re-read further and further apart:
+    /// each re-read of a big folder costs, and at a fixed floor it was one
+    /// every ~1.2 s for as long as the writes went on. Once it calms down,
+    /// a single change is seen at the first floor again.
+    #[tokio::test(start_paused = true)]
+    async fn a_folder_that_keeps_changing_is_reread_less_and_less() {
+        let mut w = DirWatch::new_with(FAST_DEBOUNCE, FAST_POLL);
+        let raw = w.raw_tx.clone();
+        let storm = tokio::spawn(async move {
+            // 4 s of a write every 5 ms: 200x the debounce.
+            for _ in 0..800 {
+                let _ = raw.send(vec![PathBuf::from("/storm")]);
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+        let mut at = Vec::new();
+        while !storm.is_finished() {
+            if let Ok(Some(_)) =
+                tokio::time::timeout(std::time::Duration::from_millis(50), w.rx.recv()).await
+            {
+                at.push(tokio::time::Instant::now());
+            }
+        }
+        let gaps: Vec<_> = at.windows(2).map(|p| p[1] - p[0]).collect();
+        assert!(gaps.len() >= 3, "a 4 s storm still re-reads: {gaps:?}");
+        let (first, last) = (gaps[0], gaps[gaps.len() - 1]);
+        assert!(
+            last >= first * 3,
+            "the wait grows while the writes go on: {gaps:?}"
+        );
+        assert!(
+            last <= max_floor(FAST_DEBOUNCE) + max_coalesce(FAST_DEBOUNCE),
+            "and stops growing at its cap: {gaps:?}"
+        );
+        // Quiet for longer than the cap: the next change is seen promptly.
+        tokio::time::sleep(max_floor(FAST_DEBOUNCE) * 2).await;
+        while w.rx.try_recv().is_ok() {}
+        w.inject();
+        assert!(
+            recv_within(&mut w.rx, FAST_DEBOUNCE * 3).await,
+            "calm again: back to the first floor"
         );
     }
 
