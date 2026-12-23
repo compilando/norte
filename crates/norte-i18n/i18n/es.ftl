@@ -857,6 +857,13 @@ assistant-title = Asistente
 assistant-busy = el asistente aún está respondiendo — vuelve a preguntar cuando termine
 assistant-apply = Aplicar…
 assistant-placeholder = Pide en palabras y pulsa Intro
+# Las palabras que el lector escribe para un panel, separadas por comas:
+# «panel 3» → @3. La sintaxis de mención (@1, @left, @file) es inglesa.
+assistant-pane-words = panel
+assistant-pane-left = izq, izquierdo, izquierda
+assistant-pane-right = dcha, derecho, derecha
+assistant-mention-closed = No hay ningún panel { $n } abierto
+assistant-mention-too-many = Como mucho { $max } menciones en un mensaje
 assistant-thinking = pensando…
 assistant-thinking-esc = Esc cancela
 assistant-cancelled = cancelado

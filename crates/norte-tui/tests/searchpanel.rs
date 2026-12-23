@@ -875,7 +875,7 @@ fn results_slot(app: &App) -> Option<norte_frontend::layout::SlotId> {
 #[tokio::test]
 async fn f9_opens_the_listing_and_hands_over_the_live_run() {
     let total = 1_000;
-    let (mut app, backend, mut work, mut resolver) = harness_with_big_tree(total).await;
+    let (mut app, backend, mut work, mut resolver) = Box::pin(harness_with_big_tree(total)).await;
     search_one_batch(&mut app, &backend, &mut work, &mut resolver, "*.txt").await;
     let epoch = work.search_panel.as_ref().expect("live").epoch;
     let shown = panel(&app).listing().expect("a tree").entries.len();
@@ -1010,7 +1010,7 @@ async fn f9_with_nothing_to_list_says_so() {
 /// waiting forever on a run nobody drains.
 #[tokio::test]
 async fn closing_the_adopting_tab_stops_the_panel_watching() {
-    let (mut app, backend, mut work, mut resolver) = harness_with_big_tree(1_000).await;
+    let (mut app, backend, mut work, mut resolver) = Box::pin(harness_with_big_tree(1_000)).await;
     search_one_batch(&mut app, &backend, &mut work, &mut resolver, "*.txt").await;
     key(&mut app, &backend, &mut work, &mut resolver, KeyCode::F(9)).await;
     let slot = results_slot(&app).expect("a results tab");

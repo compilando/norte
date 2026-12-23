@@ -38,10 +38,17 @@ pub fn types_text(app: &App, mods: KeyModifiers, code: KeyCode) -> bool {
 pub fn submit(app: &mut App, backend: &Backend, work: &mut InFlight) {
     let here = app.focused().dir().clone();
     let other = app.target_index().map(|i| app.panes[i].dir().clone());
-    let Some(params) = app.assistant.submit(&here, other.as_ref()) else {
-        return;
-    };
-    send(app, backend, work, params);
+    let ctx = norte_frontend::assistant::PanesCtx::two(&here, other.as_ref());
+    match app.assistant.submit(&ctx) {
+        Ok(Some(params)) => send(app, backend, work, params),
+        Ok(None) => {}
+        Err(e) => {
+            app.message = Some(norte_frontend::assistant::mention_error_text(
+                e,
+                norte_i18n::active(),
+            ));
+        }
+    }
 }
 
 /// Sends `text` as the reader's message without touching the input (`@` in
@@ -49,12 +56,19 @@ pub fn submit(app: &mut App, backend: &Backend, work: &mut InFlight) {
 pub fn ask(app: &mut App, backend: &Backend, work: &mut InFlight, text: &str) {
     let here = app.focused().dir().clone();
     let other = app.target_index().map(|i| app.panes[i].dir().clone());
-    match app.assistant.ask(text, &here, other.as_ref()) {
-        Some(params) => send(app, backend, work, params),
-        None if app.assistant.pending() => {
+    let ctx = norte_frontend::assistant::PanesCtx::two(&here, other.as_ref());
+    match app.assistant.ask(text, &ctx) {
+        Ok(Some(params)) => send(app, backend, work, params),
+        Ok(None) if app.assistant.pending() => {
             app.message = Some(norte_i18n::t("assistant-busy"));
         }
-        None => {}
+        Ok(None) => {}
+        Err(e) => {
+            app.message = Some(norte_frontend::assistant::mention_error_text(
+                e,
+                norte_i18n::active(),
+            ));
+        }
     }
 }
 

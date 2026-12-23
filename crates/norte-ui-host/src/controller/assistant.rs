@@ -456,13 +456,18 @@ impl State {
         let other = self.directory_dest().ok();
         // `ask`, not the input buffer: the window's field is the renderer's,
         // so parked text would be invisible and glued onto the next message.
-        let Some(run) = self.assistant.ask(text, &here, other.as_ref()) else {
+        let ctx = norte_frontend::assistant::PanesCtx::two(&here, other.as_ref());
+        let run = match self.assistant.ask(text, &ctx) {
+            Ok(Some(run)) => run,
+            Err(e) => {
+                return self.say_text(norte_frontend::assistant::mention_error_text(
+                    e,
+                    norte_i18n::active(),
+                ));
+            }
             // Busy, or refused with a turn that says why (an unknown skill).
-            return if self.assistant.pending() {
-                self.say("assistant-busy")
-            } else {
-                self.repaint_assistant()
-            };
+            Ok(None) if self.assistant.pending() => return self.say("assistant-busy"),
+            Ok(None) => return self.repaint_assistant(),
         };
         let generation = self.assistant.generation();
         let (stop, stopped) = tokio::sync::oneshot::channel();

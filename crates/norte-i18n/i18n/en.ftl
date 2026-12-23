@@ -854,6 +854,13 @@ assistant-title = Assistant
 assistant-busy = the assistant is still answering — ask again when it is done
 assistant-apply = Apply…
 assistant-placeholder = Ask in plain words, then Enter
+# The words a reader types for a pane, comma-separated: "pane 3" → @3.
+# The mention syntax itself (@1, @left, @file) stays English everywhere.
+assistant-pane-words = pane, panel
+assistant-pane-left = left
+assistant-pane-right = right
+assistant-mention-closed = There is no pane { $n } open
+assistant-mention-too-many = At most { $max } mentions in one message
 assistant-thinking = thinking…
 assistant-thinking-esc = Esc cancels
 assistant-cancelled = cancelled

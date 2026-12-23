@@ -1172,7 +1172,11 @@ fn with_table(rows: usize, long: &str) -> (App, Backend) {
     let (mut app, backend) = rig(&[], true);
     app.open_assistant();
     app.assistant
-        .ask("take the fields", &vp("mem:///d"), None)
+        .ask(
+            "take the fields",
+            &norte_frontend::assistant::PanesCtx::two(&vp("mem:///d"), None),
+        )
+        .expect("no mention")
         .expect("request");
     let table = AiTable {
         tool: "extract".into(),
