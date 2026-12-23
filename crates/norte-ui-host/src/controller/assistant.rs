@@ -250,15 +250,14 @@ impl State {
     }
 
     /// The visible listings' numbers, `(slot_id, n)` from 1 in reading
-    /// order (ADR 0204): a slot behind a tab or a results tab has none.
+    /// order (ADR 0204): a slot behind a tab has none. A results tab has
+    /// one, as in the terminal: active, it is where a message works.
     pub(super) fn pane_numbers(&self) -> Vec<(u32, u32)> {
         self.tree
             .slot_ids()
             .into_iter()
             .map(|SlotId(id)| id)
-            .filter(|id| {
-                !self.hidden(*id) && self.slots.get(id).is_some_and(|s| !s.pane.is_results())
-            })
+            .filter(|id| !self.hidden(*id) && self.slots.contains_key(id))
             .zip(1..)
             .collect()
     }

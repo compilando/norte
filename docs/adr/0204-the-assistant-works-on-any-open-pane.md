@@ -71,6 +71,16 @@ reader chose.
   sends up to 512 entries and the renderer filters them as it types, as it
   does skills; listing a subfolder after `@name/` is left for later, a path
   typed by hand still resolves.
+- **A name resolves to the entry that carries it**, byte for byte and only
+  if one does: never to the folder joined with its spelling (a results
+  tab's hit lives below it). A name that cannot be typed as it is (not
+  UTF-8, a control character) is not offered; one that would read as a
+  pane, a category word or home (`2`, `left`, `~`) is written `@./name`.
+- **What is closed stays closed**: a mention never brings a pane under a
+  denied or protected prefix into reach, and every tool's folder is checked
+  against both.
+- **The pane words** ("panel izq" → `@left`) are the active language's;
+  the window rewrites none yet (its field is the renderer's).
 
 ## Consequences
 
