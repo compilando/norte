@@ -53,6 +53,19 @@ const fn max_coalesce(debounce: std::time::Duration) -> std::time::Duration {
 const fn max_floor(debounce: std::time::Duration) -> std::time::Duration {
     debounce.saturating_mul(32)
 }
+/// The floor after one ends: back to the first if nothing arrived during
+/// it (`calm`), else doubled up to [`max_floor`].
+fn next_floor(
+    floor: std::time::Duration,
+    debounce: std::time::Duration,
+    calm: bool,
+) -> std::time::Duration {
+    if calm {
+        emit_floor(debounce)
+    } else {
+        floor.saturating_mul(2).min(max_floor(debounce))
+    }
+}
 
 /// Is this watcher event a CHANGE in the directory, or just a read?
 ///
@@ -261,11 +274,7 @@ impl DirWatch {
                         // the wait accumulates and coalesces into the next
                         // one.
                         tokio::time::sleep(floor).await;
-                        floor = if raw_rx.is_empty() {
-                            emit_floor(debounce)
-                        } else {
-                            floor.saturating_mul(2).min(max_floor(debounce))
-                        };
+                        floor = next_floor(floor, debounce, raw_rx.is_empty());
                     }
                     () = tokio::time::sleep(poll), if sh.degraded.load(Ordering::Relaxed) => {
                         if out_tx.is_closed() {

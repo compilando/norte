@@ -446,6 +446,13 @@ impl Pane {
         self.state.set_loading(false);
     }
 
+    /// Would [`Self::refresh_listing`] with `fresh` change anything? — pure
+    /// delegate to [`norte_frontend::PaneState::same_listing`].
+    #[must_use]
+    pub fn same_listing(&self, fresh: &[Entry]) -> bool {
+        self.state.same_listing(fresh)
+    }
+
     /// Omitted by the current listing's container (#93/#96) — pure delegate
     /// to [`norte_frontend::PaneState::skipped`]. The status bar paints
     /// `Some(n)`, n>0.

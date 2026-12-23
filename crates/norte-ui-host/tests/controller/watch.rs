@@ -162,7 +162,7 @@ fn went_loading(updates: &[UiUpdate]) -> bool {
 /// into it, the pane redrew about once a second.
 #[tokio::test]
 async fn a_reread_that_finds_the_same_listing_paints_nothing() {
-    let (tmp, fake, h) = watched(&["a.txt", "b.txt"]).await;
+    let (tmp, fake, h) = Box::pin(watched(&["a.txt", "b.txt"])).await;
     let mut sub = h.subscribe();
     poke_until_reread(&tmp, &fake).await;
     let updates = published(&mut sub).await;
@@ -177,7 +177,7 @@ async fn a_reread_that_finds_the_same_listing_paints_nothing() {
 /// a first page that grows — and without passing through "loading".
 #[tokio::test]
 async fn a_reread_that_finds_a_change_shows_it_without_loading() {
-    let (tmp, fake, h) = watched(&["a.txt", "b.txt"]).await;
+    let (tmp, fake, h) = Box::pin(watched(&["a.txt", "b.txt"])).await;
     let gone = VPath::parse(&format!("file://{}", tmp.path().display()))
         .expect("vpath")
         .join(norte_proto::Segment::new(b"b.txt".to_vec()).expect("segment"))

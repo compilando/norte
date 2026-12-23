@@ -152,6 +152,12 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **A busy folder no longer redraws over and over.** When another program
+  keeps writing into the folder on screen (`/tmp`, Downloads, a build
+  directory), norte re-reads it further and further apart while it keeps
+  changing (up to every ~10 s), reads it quietly, and repaints only if
+  what the pane lists changed — no "loading", no listing that shrinks and
+  grows back, no blank sizes and dates.
 - **Pasting into the terminal panel works**, in the window (Ctrl+Shift+V,
   Shift+Insert, Cmd+V) and in the terminal (your terminal's paste). The
   whole text reaches the shell, bracketed when the shell asks, so a pasted
