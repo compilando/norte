@@ -63,6 +63,9 @@ pub(crate) struct AiEnv {
     pub programs: Vec<&'static str>,
     /// Commands run under `bwrap`.
     pub sandboxed: bool,
+    /// The reader's home folder: where to look for a file that is in
+    /// neither pane.
+    pub home: Option<PathBuf>,
 }
 
 /// The [`PROGRAMS`] that some folder of `path` holds as an executable file.
@@ -117,10 +120,13 @@ pub(crate) fn env_line(env: &AiEnv) -> String {
     } else {
         env.programs.join(", ")
     };
+    let home = env.home.as_ref().map_or_else(String::new, |h| {
+        format!(" The reader's home folder is `{}`.", h.display())
+    });
     format!(
-        "Environment: {os}, shell `{shell}`; commands {isolated}. Programs found: \
-         {found}. Other programs may exist; a missing one fails and you read the \
-         error.",
+        "Environment: {os}, shell `{shell}`; commands {isolated}.{home} Programs \
+         found: {found}. Other programs may exist; a missing one fails and you \
+         read the error.",
         os = std::env::consts::OS,
         shell = crate::ai_chat::shell_label(),
         isolated = if env.sandboxed {
@@ -132,6 +138,13 @@ pub(crate) fn env_line(env: &AiEnv) -> String {
 }
 
 impl crate::Engine {
+    /// The home folder the model is told, instead of this process's: for a
+    /// harness that plays the reader in a folder of its own. Set once,
+    /// before the first run.
+    pub fn set_ai_home(&self, home: PathBuf) {
+        let _ = self.ai_home.set(home);
+    }
+
     /// The machine as the model is told it, probed at most every
     /// [`PROBE_TTL`].
     pub(crate) async fn ai_env(&self) -> Arc<AiEnv> {
@@ -141,6 +154,8 @@ impl crate::Engine {
         {
             return Arc::clone(env);
         }
+        let home = self.ai_home.get().cloned().or_else(std::env::home_dir);
+        let fallback = home.clone();
         let env = crate::blocking::spawn_blocking(|| AiEnv {
             programs: probe(
                 super::exec::scrubbed_env()
@@ -149,6 +164,7 @@ impl crate::Engine {
                     .map(|(_, v)| v.as_os_str()),
             ),
             sandboxed: super::exec::find_bwrap().is_some(),
+            home,
         })
         .await
         .map_or_else(
@@ -156,6 +172,7 @@ impl crate::Engine {
                 Arc::new(AiEnv {
                     programs: Vec::new(),
                     sandboxed: false,
+                    home: fallback,
                 })
             },
             Arc::new,
@@ -198,14 +215,20 @@ mod tests {
         let line = env_line(&AiEnv {
             programs: vec!["pandoc", "python3"],
             sandboxed: true,
+            home: Some(PathBuf::from("/home/ana")),
         });
+        // 2026-12-22: told no home, the model could not look for a file
+        // in neither pane ("extract C10.zip" with it in ~/Downloads).
+        assert!(line.contains("home folder is `/home/ana`"), "{line}");
         assert!(line.contains("pandoc, python3"), "{line}");
         assert!(line.contains("are isolated"), "{line}");
         assert!(line.contains(std::env::consts::OS), "{line}");
         let open = env_line(&AiEnv {
             programs: Vec::new(),
             sandboxed: false,
+            home: None,
         });
         assert!(open.contains("NOT isolated"), "{open}");
+        assert!(!open.contains("home folder"), "{open}");
     }
 }

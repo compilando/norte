@@ -23,6 +23,8 @@ mod ai_run;
 mod ai_run_commands;
 #[path = "ai_run_fanout.rs"]
 mod ai_run_fanout;
+#[path = "ai_scenarios.rs"]
+mod ai_scenarios;
 #[path = "ai_text.rs"]
 mod ai_text;
 #[path = "backend_embedded.rs"]

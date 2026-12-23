@@ -192,6 +192,8 @@ pub struct Engine {
     /// ([`Self::ai_env`]).
     pub(crate) ai_env:
         std::sync::Mutex<Option<(std::time::Instant, Arc<crate::ai_cmd::env::AiEnv>)>>,
+    /// [`Self::set_ai_home`]; unset = the process's home.
+    pub(crate) ai_home: std::sync::OnceLock<std::path::PathBuf>,
     /// Search index (M4, ADR 0034). `None` = no index (`index.*` →
     /// `Unsupported`, fail-closed like AI). Injected with
     /// [`Self::with_index`]; the daemon installs it.
@@ -438,6 +440,7 @@ impl Engine {
             task_sink: std::sync::Mutex::new(None),
             ai_commands: std::sync::Mutex::new(std::collections::HashMap::new()),
             ai_env: std::sync::Mutex::new(None),
+            ai_home: std::sync::OnceLock::new(),
             ai_out_root: std::sync::OnceLock::new(),
             index: None,
             spool: RwLock::new(None),

@@ -9,6 +9,14 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **`just ai-eval`**: the assistant's everyday jobs (unpack, compress,
+  join, split, convert, sum, find duplicates…) played against your own
+  configured provider, with a PASS/FAIL report; the same cases run with a
+  scripted model in the suite. Spends tokens; never part of the gate.
+- **The assistant finds the file you name**: it is told your home folder,
+  looks up names ignoring case, and looks in the other pane and below your
+  home before saying a file is not there ("extract C10.zip" with the zip
+  in Downloads and the pane elsewhere).
 - **The assistant does any task: scripts, `$OUT` and Undo** (ADR 0203).
   It knows your OS, your shell, whether commands are isolated and which
   common tools are installed. It may run a whole script (`sh`, `python`,
