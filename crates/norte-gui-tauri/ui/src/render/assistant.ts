@@ -609,9 +609,29 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
   context.className = "assistant-context";
   const hint = document.createElement("div");
   hint.className = "assistant-hint";
-  root.append(picker, context, line, hint);
+  root.append(picker, context, mentionsGuide.call(this), line, hint);
   const composer: Composer = { root, input: field, picker, context, hint };
   return composer;
+}
+
+/** How to name panes and files with `@` (ADR 0204), folded until asked. */
+function mentionsGuide(this: Screen): HTMLElement {
+  const guide = document.createElement("details");
+  guide.className = "assistant-guide";
+  const summary = document.createElement("summary");
+  summary.textContent = this.t("assistant-mentions-help-title");
+  const list = document.createElement("ul");
+  list.append(
+    ...this.t("assistant-mentions-help")
+      .split("\n")
+      .map((l) => {
+        const item = document.createElement("li");
+        item.textContent = l;
+        return item;
+      }),
+  );
+  guide.append(summary, list);
+  return guide;
 }
 
 /** The panes the next message works on, by number (ADR 0204): the active

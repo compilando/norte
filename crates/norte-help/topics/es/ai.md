@@ -127,4 +127,21 @@ Una imagen o un PDF demasiado grande para el modelo, o en un formato que no
 acepta, no se envía: al asistente se le dice que haga antes una copia más
 pequeña en `$OUT`.
 
+# Paneles y menciones con @
+
+Cada panel lleva su número en la cabecera (`@1`, `@2`…), y encima de la
+entrada del asistente ves en qué paneles trabaja el próximo mensaje. Sin
+`@`, trabaja en el panel activo y en el otro. Para cualquier otra cosa,
+nómbrala:
+
+- `@3`, `@left`, `@right`: un panel abierto.
+- `@informe.pdf`, `@fotos/`: un fichero o carpeta del panel activo.
+  Nombrar un fichero es consentir que su contenido se envíe, sin tarjeta.
+- `@/srv/datos`, `@~/Descargas`: cualquier otra ruta.
+
+`@` abre una lista con los paneles y lo que hay en la carpeta; `@file`,
+`@folder` y `@pane` la acotan, y Tab completa. En el terminal, «panel 2»
+se convierte en `@2` al escribirlo. Las palabras tras `@` van en inglés en
+cualquier idioma. Así, «descomprime @fotos.zip en @2» es un solo mensaje.
+
 > 💡 Esto no es lo mismo que un agente pilotando norte desde fuera. Aquello es otra puerta, con sus propias aprobaciones y su propio deshacer, y está en [[agents]].

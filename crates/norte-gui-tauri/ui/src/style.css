@@ -2478,6 +2478,24 @@ button.status-item:hover {
   border-style: dashed;
   color: var(--muted, var(--info-fg));
 }
+/* How to name things with @ (ADR 0204): folded until asked. */
+.assistant-guide {
+  margin-bottom: 0.45em;
+  color: var(--muted, color-mix(in srgb, var(--fg) 55%, transparent));
+  font-size: 0.85em;
+}
+.assistant-guide > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.assistant-guide > summary:focus-visible {
+  outline: 1px solid var(--border-focus, var(--focus-border));
+}
+.assistant-guide > ul {
+  margin: 0.3em 0 0;
+  padding-left: 1.4em;
+  color: var(--fg);
+}
 .assistant-skill[data-kind="dir"] .assistant-skill-name::after {
   content: "/";
 }
