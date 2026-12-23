@@ -277,10 +277,11 @@ pub struct Assistant {
     /// The panes a message of this conversation mentioned, by slot: they
     /// stay in reach for the next ones (ADR 0204).
     reach: BTreeSet<u64>,
-    /// The words that turn "panel 3" into `@3` as it is typed. Boxed: the
-    /// TUI's `App` holds this inline and its futures sit at clippy's
-    /// `large_futures` limit.
-    words: Box<PaneWords>,
+    /// The words that turn "panel 3" into `@3` as it is typed: set, or the
+    /// active language's, read when used so a language switch applies.
+    /// Boxed: the TUI's `App` holds this inline and its futures sit at
+    /// clippy's `large_futures` limit.
+    words: Option<Box<PaneWords>>,
 }
 
 /// `/name rest` → the name and the rest, when the name could be a skill's
@@ -366,9 +367,18 @@ impl Assistant {
     /// is open (ADR 0204).
     pub fn push_char_in(&mut self, c: char, ctx: &PanesCtx<'_>) {
         self.push_char(c);
-        if c == ' '
-            && let Some(done) = mentions::rewrite_words(&self.input, &self.words, ctx)
-        {
+        if c != ' ' {
+            return;
+        }
+        let words = match &self.words {
+            Some(w) => mentions::rewrite_words(&self.input, w, ctx),
+            None => mentions::rewrite_words(
+                &self.input,
+                &PaneWords::for_lang(norte_i18n::active()),
+                ctx,
+            ),
+        };
+        if let Some(done) = words {
             self.input = done;
         }
     }
@@ -404,9 +414,10 @@ impl Assistant {
         &self.reach
     }
 
-    /// The reader's words for "pane", "left" and "right".
+    /// The reader's words for "pane", "left" and "right", instead of the
+    /// active language's.
     pub fn set_pane_words(&mut self, words: PaneWords) {
-        *self.words = words;
+        self.words = Some(Box::new(words));
     }
 
     /// The reader's Enter: the request to send, or `None` while one is in

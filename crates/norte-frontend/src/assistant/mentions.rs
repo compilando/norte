@@ -102,13 +102,14 @@ pub enum MentionItem {
 
 impl MentionItem {
     /// What picking it writes: `@2`, `@informe.pdf`, `@fotos/` (a folder
-    /// ends in `/`, names escaped as a mention spells them).
+    /// ends in `/`, names escaped as a mention spells them; a file named
+    /// `2`, `left` or `~` as `@./2`, so it never reads as a pane).
     #[must_use]
     pub fn insert(&self) -> String {
         match self {
             Self::Pane { n, .. } => format!("@{n}"),
             Self::Entry { name, dir, .. } => {
-                format!("@{}{}", escape(name), if *dir { "/" } else { "" })
+                format!("@{}{}", spell(name), if *dir { "/" } else { "" })
             }
         }
     }
@@ -125,8 +126,7 @@ pub fn mention_candidates(ctx: &PanesCtx<'_>, cap: usize) -> Vec<MentionItem> {
     let entries = ctx
         .entries
         .iter()
-        .map(|e| (entry_name(e), e))
-        .filter(|(name, _)| !name.is_empty())
+        .filter_map(|e| typable(e).map(|name| (name, e)))
         .take(cap)
         .map(|(name, e)| MentionItem::Entry {
             name,
@@ -221,8 +221,8 @@ enum Named {
 }
 
 /// The `@` tokens of `text`, in order, without the `@`, unescaped (`\ `
-/// is a space inside a name), each with its byte start.
-fn tokens(text: &str) -> Vec<(usize, String)> {
+/// is a space inside a name), each with its byte start and end in `text`.
+fn tokens(text: &str) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
     let mut chars = text.char_indices().peekable();
     let mut at_start = true;
@@ -249,20 +249,23 @@ fn tokens(text: &str) -> Vec<(usize, String)> {
             continue;
         }
         let mut word = String::new();
+        let mut end = i + 1;
         while let Some(&(_, d)) = chars.peek() {
             if d.is_whitespace() {
                 break;
             }
             chars.next();
+            end += d.len_utf8();
             if d == '\\' {
                 if let Some((_, e)) = chars.next() {
+                    end += e.len_utf8();
                     word.push(e);
                 }
             } else {
                 word.push(d);
             }
         }
-        out.push((i, word));
+        out.push((i, end, word));
     }
     out
 }
@@ -291,11 +294,20 @@ fn resolve(word: &str, ctx: &PanesCtx<'_>) -> Result<Option<Named>, MentionError
     } else if word == "~" || word.starts_with("~/") {
         (crate::shell::home_vpath(), word.trim_start_matches('~'))
     } else {
-        let first = word.split('/').next().unwrap_or("");
-        if !ctx.entries.iter().any(|e| entry_name(e) == first) {
+        // The entry that carries the name, byte for byte, and only one: a
+        // results tab's hit is not under the pane's folder, and a path
+        // rebuilt from the spelling could name another file.
+        let word = word.strip_prefix("./").unwrap_or(word);
+        let (first, rest) = word.split_once('/').unwrap_or((word, ""));
+        let mut carriers = ctx.entries.iter().filter(|e| {
+            e.path
+                .file_name()
+                .is_some_and(|n| n.as_bytes() == first.as_bytes())
+        });
+        let (Some(e), None) = (carriers.next(), carriers.next()) else {
             return Ok(None);
-        }
-        (active.path.clone(), word)
+        };
+        (e.path.clone(), rest)
     };
     Ok(join(&base, rest).map(Named::Path))
 }
@@ -318,17 +330,31 @@ fn top(path: &VPath) -> VPath {
     at
 }
 
-fn entry_name(e: &Entry) -> String {
-    e.path
-        .file_name()
-        .map(|s| String::from_utf8_lossy(s.as_bytes()).into_owned())
-        .unwrap_or_default()
+/// `e`'s name, if it can be typed as it is: UTF-8 with nothing a screen
+/// masks. A stand-in for one that cannot would name some other file.
+fn typable(e: &Entry) -> Option<String> {
+    let name = std::str::from_utf8(e.path.file_name()?.as_bytes()).ok()?;
+    (!name.is_empty() && norte_encoding::mask_terminal_hazards(name) == name)
+        .then(|| name.to_owned())
+}
+
+/// A name as a mention writes it: escaped, and behind `./` when bare it
+/// would read as a pane (`2`, `left`), a category word or the home folder.
+fn spell(name: &str) -> String {
+    let reserved = name.bytes().all(|b| b.is_ascii_digit())
+        || matches!(name, "left" | "right" | "file" | "folder" | "pane")
+        || name.starts_with('~');
+    if reserved {
+        format!("./{}", escape(name))
+    } else {
+        escape(name)
+    }
 }
 
 /// What `text` names, or why it cannot be sent.
 pub(crate) fn scan(text: &str, ctx: &PanesCtx<'_>) -> Result<Scan, MentionError> {
     let mut scan = Scan::default();
-    for (_, word) in tokens(text) {
+    for (_, _, word) in tokens(text) {
         let mention = match resolve(&word, ctx)? {
             None => continue,
             Some(Named::Pane(n, slot)) => {
@@ -377,8 +403,7 @@ enum Category {
 /// The mention being typed at the end of `input`: where it starts, its
 /// category word if any, and what follows.
 fn under_cursor(input: &str) -> Option<(usize, Option<Category>, String)> {
-    let toks = tokens(input);
-    let (start, word) = toks.last()?.clone();
+    let (start, end, word) = tokens(input).pop()?;
     let ends_in_space = input.ends_with(char::is_whitespace);
     let category = |w: &str| match w {
         "file" => Some(Category::File),
@@ -386,7 +411,7 @@ fn under_cursor(input: &str) -> Option<(usize, Option<Category>, String)> {
         "pane" => Some(Category::Pane),
         _ => None,
     };
-    let after = &input[start + 1 + word.len()..];
+    let after = &input[end..];
     match category(&word) {
         // `@file ` then a word without spaces: the category's prefix.
         Some(c) if after.starts_with(' ') && !after[1..].contains(char::is_whitespace) => {
@@ -419,6 +444,9 @@ pub(crate) fn matches(input: &str, ctx: &PanesCtx<'_>) -> Vec<MentionItem> {
     }
     if category != Some(Category::Pane) {
         let lower = prefix.to_lowercase();
+        let room = MENTION_MATCHES_MAX.saturating_sub(out.len());
+        // Painted every frame over listings of 100k entries: nothing is
+        // allocated for a name that does not match.
         out.extend(
             ctx.entries
                 .iter()
@@ -427,8 +455,14 @@ pub(crate) fn matches(input: &str, ctx: &PanesCtx<'_>) -> Vec<MentionItem> {
                     Some(Category::Folder) => e.kind == EntryKind::Dir,
                     _ => true,
                 })
-                .map(|e| (entry_name(e), e))
-                .filter(|(name, _)| !name.is_empty() && name.to_lowercase().starts_with(&lower))
+                .filter(|e| {
+                    e.path
+                        .file_name()
+                        .and_then(|n| std::str::from_utf8(n.as_bytes()).ok())
+                        .is_some_and(|n| starts_with_folded(n, &lower))
+                })
+                .filter_map(|e| typable(e).map(|name| (name, e)))
+                .take(room)
                 .map(|(name, e)| MentionItem::Entry {
                     name,
                     path: e.path.clone(),
@@ -438,6 +472,12 @@ pub(crate) fn matches(input: &str, ctx: &PanesCtx<'_>) -> Vec<MentionItem> {
     }
     out.truncate(MENTION_MATCHES_MAX);
     out
+}
+
+/// `name` starts with `lower` (already lowercased), ignoring case.
+fn starts_with_folded(name: &str, lower: &str) -> bool {
+    let mut folded = name.chars().flat_map(char::to_lowercase);
+    lower.chars().all(|c| folded.next() == Some(c))
 }
 
 /// A name as a mention writes it: spaces and backslashes escaped.
@@ -460,8 +500,8 @@ pub(crate) fn complete(input: &str, ctx: &PanesCtx<'_>) -> Option<String> {
     let found = matches(input, ctx);
     let done = match found.as_slice() {
         [MentionItem::Pane { n, .. }] => format!("@{n} "),
-        [MentionItem::Entry { name, dir, .. }] => {
-            format!("@{}{}", escape(name), if *dir { "/" } else { " " })
+        [m @ MentionItem::Entry { dir, .. }] => {
+            format!("{}{}", m.insert(), if *dir { "" } else { " " })
         }
         [] => return None,
         many => {
@@ -479,7 +519,7 @@ pub(crate) fn complete(input: &str, ctx: &PanesCtx<'_>) -> Option<String> {
             if common.chars().count() <= prefix.chars().count() {
                 return None;
             }
-            format!("@{}", escape(common))
+            format!("@{}", spell(common))
         }
     };
     Some(format!("{}{done}", &input[..start]))
@@ -505,15 +545,9 @@ pub(crate) fn backspace(input: &str, ctx: &PanesCtx<'_>) -> Option<String> {
     if input.ends_with(char::is_whitespace) {
         return None;
     }
-    let (start, word) = tokens(input).pop()?;
-    if start + 1 + word.len() != input.len() {
-        // An escape in the word: the token is longer than the word.
-        let raw = &input[start + 1..];
-        if raw.replace('\\', "") != word.replace('\\', "") {
-            return None;
-        }
-    }
-    matches!(resolve(&word, ctx), Ok(Some(_))).then(|| input[..start].to_owned())
+    let (start, end, word) = tokens(input).pop()?;
+    (end == input.len() && matches!(resolve(&word, ctx), Ok(Some(_))))
+        .then(|| input[..start].to_owned())
 }
 
 /// After a space is typed: `<pane word> <n> ` → `@n `, `<pane word> <left
@@ -808,5 +842,123 @@ mod tests {
         let mut a = typed(&text);
         let entries = listing();
         assert_eq!(a.submit(&three(&entries)), Err(MentionError::TooMany));
+    }
+
+    /// Review: an escape before a name that ends in a multi-byte letter
+    /// put the picker's cut inside it (a panic on every paint), and any
+    /// escape stopped the picker following the name.
+    #[test]
+    fn an_escaped_accented_name_keeps_the_picker_alive() {
+        let entries = vec![entry("file:///casa/docs/foto%20caf%C3%A9", false)];
+        let ctx = three(&entries);
+        let mut a = typed("ver @foto");
+        assert!(a.complete_mention(&ctx));
+        assert_eq!(a.input(), "ver @foto\\ café ");
+        assert!(a.mention_matches(&ctx).is_empty());
+        assert_eq!(typed("ver @foto\\ ca").mention_matches(&ctx).len(), 1);
+        let mut a = typed("ver @foto\\ café");
+        a.backspace_in(&ctx);
+        assert_eq!(a.input(), "ver ");
+    }
+
+    fn named(text: &str, ctx: &PanesCtx<'_>) -> Vec<AiMention> {
+        typed(text).submit(ctx).expect("ok").expect("sent").mentions
+    }
+
+    /// Review: a name resolves to the entry that carries it, not to the
+    /// pane's folder joined with its spelling — a results tab's hit lives
+    /// below it — and a name two entries share names neither.
+    #[test]
+    fn a_name_resolves_to_its_entry() {
+        let entries = vec![
+            entry("file:///casa/docs/sub/a%C3%B1o.txt", false),
+            entry("file:///casa/docs/a/x.txt", false),
+            entry("file:///casa/docs/b/x.txt", false),
+        ];
+        let ctx = three(&entries);
+        assert_eq!(
+            named("lee @año.txt", &ctx),
+            vec![AiMention::Path {
+                path: vp("file:///casa/docs/sub/a%C3%B1o.txt")
+            }]
+        );
+        assert!(named("lee @x.txt", &ctx).is_empty());
+    }
+
+    /// Review: a name that cannot be typed as it is (not UTF-8, a control
+    /// character) is not offered — its stand-in would name another file —
+    /// and the stand-in typed names only the file that carries it.
+    #[test]
+    fn a_name_that_cannot_be_typed_is_not_offered() {
+        let entries = vec![
+            entry("file:///casa/docs/a%FFb", false),
+            entry("file:///casa/docs/c%01d", false),
+            entry("file:///casa/docs/a%EF%BF%BDb", false),
+        ];
+        let ctx = three(&entries);
+        let offered: Vec<String> = mention_candidates(&ctx, 10)
+            .into_iter()
+            .filter_map(|m| match m {
+                MentionItem::Entry { name, .. } => Some(name),
+                MentionItem::Pane { .. } => None,
+            })
+            .collect();
+        assert_eq!(offered, vec!["a\u{FFFD}b"]);
+        assert_eq!(typed("@a").mention_matches(&ctx).len(), 1);
+        assert_eq!(
+            named("lee @a\u{FFFD}b", &ctx),
+            vec![AiMention::Path {
+                path: vp("file:///casa/docs/a%EF%BF%BDb")
+            }]
+        );
+    }
+
+    /// Review: the pane words come from the reader's language with no
+    /// setup — they were English unless a frontend set them, and none did.
+    #[test]
+    fn the_pane_words_follow_the_language() {
+        norte_i18n::force(norte_i18n::Lang::Es);
+        let entries = listing();
+        let ctx = three(&entries);
+        let mut a = Assistant::default();
+        for c in "copia al panel izq ".chars() {
+            a.push_char_in(c, &ctx);
+        }
+        assert_eq!(a.input(), "copia al @left ");
+    }
+
+    /// Review: a file called like a pane word, a number or `~` is picked
+    /// as `@./name`, never as the pane or the home folder it spells.
+    #[test]
+    fn a_file_named_like_a_pane_or_home_is_itself() {
+        let entries = vec![
+            entry("file:///casa/docs/2", false),
+            entry("file:///casa/docs/~", true),
+            entry("file:///casa/docs/left", false),
+        ];
+        let ctx = three(&entries);
+        let inserts: Vec<String> = mention_candidates(&ctx, 10)
+            .iter()
+            .filter(|m| matches!(m, MentionItem::Entry { .. }))
+            .map(MentionItem::insert)
+            .collect();
+        assert_eq!(inserts, vec!["@./2", "@./~/", "@./left"]);
+        let mut a = typed("lee @lef");
+        assert!(a.complete_mention(&ctx));
+        assert_eq!(a.input(), "lee @./left ");
+        assert_eq!(
+            named("lee @./2 @./~/ @./left", &ctx),
+            vec![
+                AiMention::Path {
+                    path: vp("file:///casa/docs/2")
+                },
+                AiMention::Path {
+                    path: vp("file:///casa/docs/~")
+                },
+                AiMention::Path {
+                    path: vp("file:///casa/docs/left")
+                },
+            ]
+        );
     }
 }
