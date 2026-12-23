@@ -132,3 +132,50 @@ fn a_task_that_speaks_through_its_report_does_not_say_done() {
         );
     }
 }
+
+/// The folder watch re-reads a pane because ANOTHER program wrote into its
+/// folder: when what the pane lists did not change, the pane is not
+/// refilled and the ritual (decorations, probes, disk map) does not run.
+/// In `/tmp`, with a test suite writing into it, every re-read used to
+/// redo all of that about once a second.
+#[tokio::test]
+async fn a_watch_reread_that_changed_nothing_refreshes_nothing() {
+    use norte_vfs::Provider as _;
+
+    let engine = norte_core::Engine::new();
+    let mem = std::sync::Arc::new(norte_testkit::MemProvider::new());
+    engine
+        .register_provider(std::sync::Arc::clone(&mem) as std::sync::Arc<dyn norte_vfs::Provider>);
+    let touch = |name: &'static str| {
+        let mem = std::sync::Arc::clone(&mem);
+        async move {
+            let at = VPath::parse(&format!("mem:///{name}")).expect("wire");
+            let sink = mem.write(&at).await.expect("write opens");
+            sink.commit().await.expect("commit");
+        }
+    };
+    touch("a").await;
+    touch("b").await;
+    let backend = norte_core::backend::Backend::Embedded(std::sync::Arc::new(engine));
+    let root = VPath::parse("mem:///").expect("wire");
+    let mut app = App::new(Pane::new(root.clone(), vec![]), Pane::new(root, vec![]));
+    let mut stream = futures::stream::pending::<std::io::Result<crossterm::event::Event>>();
+    let mut events = norte_tui::console::Console::detached(&mut stream);
+    let _ = norte_tui::refresh::refresh_panes(&mut app, &backend, &mut events).await;
+
+    let same =
+        norte_tui::refresh::refresh_watched(&mut app, &backend, &mut events, [true, false]).await;
+    assert_eq!(same, [false, false], "the same listing refreshes nothing");
+
+    touch("c").await;
+    let changed =
+        norte_tui::refresh::refresh_watched(&mut app, &backend, &mut events, [true, false]).await;
+    assert_eq!(changed, [true, false], "a new name is a change");
+    assert!(
+        app.panes[0]
+            .real_entries()
+            .iter()
+            .any(|e| e.path.file_name().is_some_and(|n| n.as_bytes() == b"c")),
+        "and the pane lists it"
+    );
+}

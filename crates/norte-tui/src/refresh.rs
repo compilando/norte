@@ -457,6 +457,21 @@ pub async fn sized_for_restored_sort(app: &mut App, backend: &Backend) {
     }
 }
 
+/// The folder watch's re-read of the panes `which` names: like
+/// [`refresh_panes_where`], but a pane whose new listing is what it
+/// already shows is left alone and does not count as refreshed, so the
+/// ritual ([`after_panes_refresh`]) skips it. Another program writing into
+/// a big folder re-reads it every few seconds; refilling an identical
+/// listing redid decorations, probes and the disk map each time.
+pub async fn refresh_watched(
+    app: &mut App,
+    backend: &Backend,
+    events: &mut crate::console::Console<'_>,
+    which: [bool; 2],
+) -> [bool; 2] {
+    refresh_sides(app, backend, events, which, true).await
+}
+
 /// [`refresh_panes`] for only the panes `which` names: the watcher says
 /// whose directory changed, and relisting the other one — maybe a remote
 /// with 50k entries — froze the keyboard for nothing (#390).
@@ -465,6 +480,18 @@ pub async fn refresh_panes_where(
     backend: &Backend,
     events: &mut crate::console::Console<'_>,
     which: [bool; 2],
+) -> [bool; 2] {
+    refresh_sides(app, backend, events, which, false).await
+}
+
+/// The body of [`refresh_panes_where`] and [`refresh_watched`]:
+/// `only_changes` leaves a pane whose listing did not change untouched.
+async fn refresh_sides(
+    app: &mut App,
+    backend: &Backend,
+    events: &mut crate::console::Console<'_>,
+    which: [bool; 2],
+    only_changes: bool,
 ) -> [bool; 2] {
     let mut refreshed = [false; 2];
     for i in 0..app.panes.len() {
@@ -508,6 +535,10 @@ pub async fn refresh_panes_where(
             // halfway through filling in, it is no longer loading (the run
             // loop releases the drainer after this refresh). A live quick
             // search is re-applied inside (new indices).
+            Waited::Done(Ok((entries, skipped)))
+                if only_changes
+                    && app.panes[i].skipped() == skipped
+                    && app.panes[i].same_listing(&entries) => {}
             Waited::Done(Ok((entries, skipped))) => {
                 app.panes[i].refresh_listing(entries);
                 // #96: the refresh brings the skipped ones FRESH — without

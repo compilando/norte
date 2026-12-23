@@ -39,7 +39,7 @@ use crate::overlays::watch_refresh_allowed;
 use crate::paste::route_paste;
 use crate::probes::{DecorateFetch, Probed};
 use crate::refresh::{
-    after_panes_refresh, on_tick, reap_search_runs, refresh_panes, refresh_panes_where,
+    after_panes_refresh, on_tick, reap_search_runs, refresh_panes, refresh_watched,
 };
 use crate::screens::pane_attr_ids;
 use crate::session_push::{
@@ -802,7 +802,7 @@ pub async fn run(
                     // below (`listings_refreshed`): only if the change is in
                     // the directory it measured, and without restarting a
                     // measurement that is running.
-                    let refreshed = refresh_panes_where(
+                    let refreshed = refresh_watched(
                         app,
                         backend,
                         &mut Console::new(&mut events, terminal),

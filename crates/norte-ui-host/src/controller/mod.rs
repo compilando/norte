@@ -717,6 +717,10 @@ enum Message {
     /// focus moved to the neighboring pane while it was in flight, landing
     /// "on the active one" would put a directory on the wrong screen.
     Listing(Box<ResponseListing>),
+    /// A folder watch's re-read of the folder a slot shows: the WHOLE
+    /// listing, read quietly (`State::reread`). Same shape as
+    /// [`Self::Listing`], but every entry, not a first page.
+    Reread(Box<ResponseListing>),
     /// Local folders that changed on disk (#106), debounced. Never sent
     /// through the mailbox: the actor's own watch produces it.
     DirsChanged(Vec<std::path::PathBuf>),
@@ -1626,6 +1630,11 @@ async fn actor(
             }
             Message::Listing(data) => {
                 for u in state.land_listing(*data, &backend, &mailbox) {
+                    let _ = updates.send(u);
+                }
+            }
+            Message::Reread(data) => {
+                for u in state.land_reread(*data, &backend, &mailbox) {
                     let _ = updates.send(u);
                 }
             }
