@@ -1531,6 +1531,31 @@ impl PaneState {
         self.replace_entries_keeping(entries);
     }
 
+    /// Would [`Self::refill`] with `fresh` (a COMPLETE re-read of this
+    /// folder) change anything? Names and kinds must match, hidden ones
+    /// included; a size, date or attribute counts only where `fresh` brings
+    /// it, since what the probe learnt is not in a lazy listing.
+    #[must_use]
+    pub fn same_listing(&self, fresh: &[Entry]) -> bool {
+        let skip = usize::from(self.has_parent_row());
+        let known: HashMap<&VPath, &Entry> = self
+            .entries
+            .iter()
+            .skip(skip)
+            .chain(self.hidden_stash.iter())
+            .map(|e| (&e.path, e))
+            .collect();
+        known.len() == fresh.len()
+            && fresh.iter().all(|f| {
+                known.get(&f.path).is_some_and(|k| {
+                    k.kind == f.kind
+                        && f.size.is_none_or(|s| k.size == Some(s))
+                        && f.mtime_ms.is_none_or(|m| k.mtime_ms == Some(m))
+                        && (f.attrs.is_empty() || k.attrs == f.attrs)
+                })
+            })
+    }
+
     /// The body of [`Self::refill`], shared with [`Self::forget`]: replaces
     /// the entries without ending the result set.
     fn replace_entries_keeping(&mut self, mut entries: Vec<Entry>) {

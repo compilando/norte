@@ -641,13 +641,112 @@ impl State {
                 changes.extend(self.stale_while_hidden(slot));
                 continue;
             }
-            changes.extend(self.refresh(slot, backend, mailbox));
+            self.reread(slot, backend, mailbox);
         }
         if changes.is_empty() {
             Vec::new()
         } else {
             vec![self.parche(changes)]
         }
+    }
+
+    /// Reads a slot's folder again because something ELSE wrote into it: no
+    /// "loading", no first page, nothing painted until the whole listing is
+    /// in — and nothing at all if it is what the slot already shows
+    /// (`land_reread`). Another program writing into `/tmp` re-reads it
+    /// every few seconds; a [`Self::refresh`] there flipped the slot to
+    /// loading, landed 500 of 21 881 rows and sent a whole snapshot each
+    /// time.
+    fn reread(
+        &mut self,
+        slot: u32,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) {
+        self.token += 1;
+        let token = RequestToken(self.token);
+        let Some(h) = self.slots.get_mut(&slot) else {
+            return;
+        };
+        if h.in_flight.is_some() {
+            h.relist.again = true;
+            return;
+        }
+        h.in_flight = Some(token);
+        let dir = h.pane.dir().clone();
+        let sized = h.pane.sort().needs_metadata();
+        let attrs = self.attrs_de(&dir);
+        let backend = Arc::clone(backend);
+        let mailbox = mailbox.clone();
+        tokio::spawn(async move {
+            use futures::StreamExt as _;
+            let res = match backend.list(dir.clone(), attrs, sized).await {
+                Ok((stream, skipped)) => stream
+                    .collect::<Vec<_>>()
+                    .await
+                    .into_iter()
+                    .collect::<Result<Vec<Entry>, Error>>()
+                    .map(|entries| (entries, skipped)),
+                Err(e) => Err(e),
+            };
+            let _ = mailbox
+                .send(Message::Reread(Box::new((token, slot, dir, res))))
+                .await;
+        });
+    }
+
+    /// Lands a [`Self::reread`]: nothing if the listing did not change, the
+    /// new one in place — cursor and marks by identity, sizes and dates
+    /// carried over — if it did. A failure goes the loud way, so the slot
+    /// says what happened.
+    pub(super) fn land_reread(
+        &mut self,
+        data: ResponseListing,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> Vec<BridgeEnvelope<UiUpdate>> {
+        let (token, slot, dir, res) = data;
+        let Some(h) = self.slots.get_mut(&slot) else {
+            return Vec::new();
+        };
+        // A navigation since replaced the token: this answer is for a
+        // folder the slot no longer shows.
+        if h.in_flight != Some(token) {
+            return Vec::new();
+        }
+        h.in_flight = None;
+        let again = std::mem::take(&mut h.relist.again);
+        let Ok((entries, skipped)) = res else {
+            let changes = self.refresh(slot, backend, mailbox);
+            return if changes.is_empty() {
+                Vec::new()
+            } else {
+                vec![self.parche(changes)]
+            };
+        };
+        let same =
+            h.pane.dir() == &dir && h.pane.skipped() == skipped && h.pane.same_listing(&entries);
+        if !same {
+            let cursor = h.pane.selected().map(|e| e.path.clone());
+            h.pane.refill(entries);
+            h.pane.set_skipped(skipped);
+            if let Some(i) = cursor.and_then(|p| h.pane.entries().iter().position(|e| e.path == p))
+            {
+                h.pane.set_cursor(i);
+            }
+            self.maps_measured_before(&dir);
+        }
+        if again {
+            self.reread(slot, backend, mailbox);
+        }
+        if same {
+            return Vec::new();
+        }
+        self.probe(slot, backend, mailbox);
+        self.adornar(slot, backend, mailbox);
+        self.refreeze_help_facts();
+        let snap = self.snapshot();
+        vec![self.over(UiUpdate::Snapshot(Box::new(snap)))]
     }
 
     /// Requests one SLOT's listing again, in its SAME directory.

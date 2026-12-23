@@ -97,6 +97,108 @@ async fn what_the_reader_did_during_a_relist_survives_it() {
     assert_eq!(name_at(&landed, landed.cursor).as_deref(), Some("c.txt"));
 }
 
+/// A real folder on disk the host watches, listed by the fake under its
+/// `file://` name: writing into it is what fires the watch.
+async fn watched(entries: &[&str]) -> (tempfile::TempDir, Arc<Fake>, UiHost) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let url = format!("file://{}", tmp.path().display());
+    let mut fake = Fake::default();
+    fake.put(
+        &VPath::parse(&url).expect("vpath").to_wire(),
+        entries.iter().map(|n| (n.as_bytes().to_vec(), false)),
+    );
+    let fake = Arc::new(fake);
+    let (h, _snap) = host_en(Arc::clone(&fake), &url).await;
+    settle().await;
+    (tmp, fake, h)
+}
+
+/// Writes into the watched folder until the host has listed it again.
+async fn poke_until_reread(tmp: &tempfile::TempDir, fake: &Fake) {
+    let before = fake.listings.load(Ordering::SeqCst);
+    for i in 0..100 {
+        std::fs::write(tmp.path().join(format!("poke{i}")), b"x").expect("write");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        if fake.listings.load(Ordering::SeqCst) > before {
+            settle().await;
+            return;
+        }
+    }
+    panic!("the watch never re-read the folder");
+}
+
+/// What the host sent on its own: every message it published, in order.
+async fn published(sub: &mut norte_ui_host::UiSubscription) -> Vec<UiUpdate> {
+    let mut out = Vec::new();
+    while let Ok(Some(u)) =
+        tokio::time::timeout(std::time::Duration::from_millis(50), sub.recv()).await
+    {
+        if let Update::Message(m) = u {
+            out.push(m.payload);
+        }
+    }
+    out
+}
+
+fn went_loading(updates: &[UiUpdate]) -> bool {
+    updates.iter().any(|u| match u {
+        UiUpdate::Patch(p) => p.changes.iter().any(|c| {
+            matches!(
+                c,
+                norte_ui_host::dto::ViewChange::SlotState {
+                    state: norte_ui_host::dto::SlotState::Loading { .. },
+                    ..
+                }
+            )
+        }),
+        _ => false,
+    })
+}
+
+/// Another program writes into the folder on screen and what the pane
+/// lists did not change: nothing is painted. Each watch re-read used to
+/// flip the slot to "loading", land a first page and send a whole
+/// snapshot — in `/tmp`, with 21 881 entries and a test suite writing
+/// into it, the pane redrew about once a second.
+#[tokio::test]
+async fn a_reread_that_finds_the_same_listing_paints_nothing() {
+    let (tmp, fake, h) = watched(&["a.txt", "b.txt"]).await;
+    let mut sub = h.subscribe();
+    poke_until_reread(&tmp, &fake).await;
+    let updates = published(&mut sub).await;
+    assert!(!went_loading(&updates), "no loading state: {updates:?}");
+    assert!(
+        !updates.iter().any(|u| matches!(u, UiUpdate::Snapshot(_))),
+        "no snapshot for a listing that did not change"
+    );
+}
+
+/// When it DID change, the new listing replaces the old one whole — never
+/// a first page that grows — and without passing through "loading".
+#[tokio::test]
+async fn a_reread_that_finds_a_change_shows_it_without_loading() {
+    let (tmp, fake, h) = watched(&["a.txt", "b.txt"]).await;
+    let gone = VPath::parse(&format!("file://{}", tmp.path().display()))
+        .expect("vpath")
+        .join(norte_proto::Segment::new(b"b.txt".to_vec()).expect("segment"))
+        .to_wire();
+    fake.disappeared.lock().expect("disappeared").insert(gone);
+    let mut sub = h.subscribe();
+    poke_until_reread(&tmp, &fake).await;
+    let updates = published(&mut sub).await;
+    assert!(!went_loading(&updates), "no loading state: {updates:?}");
+    let mut sub = h.subscribe();
+    h.dispatch(UiAction::Resync).await.expect("host alive");
+    let now = next_snapshot(&mut sub).await;
+    let names: Vec<_> = listing_of(&now, 1)
+        .rows
+        .iter()
+        .map(|r| r.display_name.clone())
+        .collect();
+    assert!(names.contains(&"a.txt".to_owned()), "{names:?}");
+    assert!(!names.contains(&"b.txt".to_owned()), "{names:?}");
+}
+
 /// A re-list asked for while another is in flight is not dropped: the one
 /// in flight may have read the folder BEFORE the change that asked for the
 /// second, so once it lands the folder is read again.

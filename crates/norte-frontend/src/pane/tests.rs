@@ -3902,3 +3902,39 @@ fn forget_removes_hits_and_marks_but_keeps_results() {
         Some(vp("mem:///casa/c/3"))
     );
 }
+
+/// A re-read of the folder on screen that brings what the pane already
+/// shows is "the same": the watch re-reads `/tmp` every time something
+/// writes into it, and repainting an identical listing was the flicker.
+/// What the probe learnt and the listing does not bring is not a change;
+/// a name, a kind or a value the listing DOES bring is.
+#[test]
+fn same_listing_tells_a_reread_that_changed_nothing() {
+    let mut p = pane(&["a", "b", ".h"]);
+    p.set_show_hidden(false);
+    p.hydrate(&vp("mem:///a"), Some(5), Some(1000));
+    let bare = || {
+        vec![
+            e("mem:///b", EntryKind::File),
+            e("mem:///.h", EntryKind::File),
+            e("mem:///a", EntryKind::File),
+        ]
+    };
+    assert!(p.same_listing(&bare()), "order, hydration and hidden ones");
+
+    let mut more = bare();
+    more.push(e("mem:///c", EntryKind::File));
+    assert!(!p.same_listing(&more), "a new name");
+    let mut fewer = bare();
+    fewer.pop();
+    assert!(!p.same_listing(&fewer), "a name gone");
+    let mut kind = bare();
+    kind[0].kind = EntryKind::Dir;
+    assert!(!p.same_listing(&kind), "a kind that changed");
+    let mut grew = bare();
+    grew[2].size = Some(6);
+    assert!(!p.same_listing(&grew), "a size the listing brings");
+    let mut known = bare();
+    known[2].size = Some(5);
+    assert!(p.same_listing(&known), "the size it already had");
+}
