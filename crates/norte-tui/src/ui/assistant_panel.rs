@@ -478,7 +478,10 @@ fn command_card(
             lines.push(Line::styled(format!("{m}{l}"), style));
         }
     };
+    // What it is for, then the question, then what that means.
+    say(lines, "  ", &card.why, app.theme.role(Role::Regular));
     say(lines, "? ", &card.head, warn);
+    say(lines, "  ", &card.isolation, info);
     let writes = if card.writes_safe { info } else { warn };
     say(lines, "  ", &card.writes, writes);
     // Cut by cells, never re-wrapped: indentation and every space stay.
@@ -505,7 +508,6 @@ fn command_card(
         let more = norte_i18n::ta("assistant-card-more", &[("n", &n)]);
         say(lines, "  ", &more, info);
     }
-    say(lines, "  ", &card.why, warn);
     say(lines, "  ", &card.answers, warn);
 }
 

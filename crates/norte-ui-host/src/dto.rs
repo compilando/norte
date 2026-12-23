@@ -553,7 +553,8 @@ pub struct AssistantAskView {
     pub cap: bool,
     /// A command to run (bridge 130, ADR 0201): the whole line, masked and
     /// never cut, for the renderer to show as code. Empty for any other
-    /// question; `lines` then hold where, how isolated, and why.
+    /// question. For a command or script, `lines` hold why (read first),
+    /// the question with where, and how isolated.
     #[serde(default)]
     pub command: String,
     /// For a script (bridge 132, spec 2026-12-22), its text instead of
@@ -567,8 +568,8 @@ pub struct AssistantAskView {
     /// here`), translated; empty = the plain `assistant-ask-always`.
     #[serde(default)]
     pub always: String,
-    /// For a script (bridge 132), what runs it (`sh script`), translated;
-    /// empty for a line.
+    /// For a script (bridge 132), its header (`Python script · 12 lines`),
+    /// translated; empty for a line.
     #[serde(default)]
     pub script: String,
     /// For a line that runs a file (bridge 132): `Runs this file:`, then

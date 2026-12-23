@@ -352,10 +352,13 @@ fn answer_card(app: &mut App, work: &InFlight, code: KeyCode) -> bool {
             if !app.assistant.answer_ready() {
                 return true;
             }
-            match c {
-                '1' => AiRunAnswer::Once,
-                '2' => AiRunAnswer::Always,
-                _ => AiRunAnswer::No,
+            let always = app
+                .assistant
+                .asking()
+                .is_some_and(norte_frontend::assistant::Asking::offers_always);
+            match norte_frontend::assistant::digit_answer(c, always) {
+                Some(answer) => answer,
+                None => return true,
             }
         }
         _ => return false,

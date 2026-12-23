@@ -897,6 +897,33 @@ fn script_call(body: &str) -> String {
     .to_string()
 }
 
+/// 2026-12-23: the card led with "▸ run in /home/…   sandbox · output goes
+/// to …" and ended with "Why: …". It now reads as a sentence: the reason,
+/// the question, what it means, the code, the answers.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_card_reads_as_a_sentence() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend, _dir) = rig_local(&[&script_call("echo hi"), ANSWER]);
+    let mut work = InFlight::default();
+    until_command_card(&mut app, &backend, &mut work, "make it").await;
+    let screen = painted(&app, 120, 60);
+    let at = |s: &str| {
+        screen
+            .find(s)
+            .unwrap_or_else(|| panic!("{s:?} in {screen}"))
+    };
+    let order = [
+        at("because"),
+        at("Run it in "),
+        at("Isolated"),
+        at("shell script"),
+        at("1 Run"),
+    ];
+    assert!(order.is_sorted(), "{order:?} in {screen}");
+    assert!(!screen.contains("Why:"), "{screen}");
+}
+
 /// [`rig_local`] over an engine with a journal: what an import's Undo needs.
 async fn rig_journal(script: &[&str]) -> (App, Backend, tempfile::TempDir) {
     let (app, _, dir) = rig_local(script);
@@ -934,10 +961,10 @@ async fn the_card_paints_the_script_and_where_it_writes() {
     let mut work = InFlight::default();
     until_command_card(&mut app, &backend, &mut work, "make it").await;
     let screen = painted(&app, 120, 60);
-    assert!(screen.contains("sh script"), "{screen}");
+    assert!(screen.contains("shell script · 20 lines"), "{screen}");
     assert!(screen.contains("echo l1"), "{screen}");
     assert!(
-        screen.contains("Results go to new files") || screen.contains("Not isolated"),
+        screen.contains("Creates new files") || screen.contains("Not isolated"),
         "{screen}"
     );
     assert!(!screen.contains("echo l20"), "a window, not all: {screen}");

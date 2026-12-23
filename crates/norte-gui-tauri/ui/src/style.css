@@ -2271,6 +2271,25 @@ button.status-item:hover {
   padding-left: 1.1em;
   color: var(--muted, var(--fg));
 }
+/* What a command is for, in the model's words: read before the question. */
+.assistant-ask-why {
+  padding-left: 1.1em;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+/* "▸ show script": a link-like toggle, not one of the answers. */
+.assistant-ask-show {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--info-fg);
+  cursor: pointer;
+}
+.assistant-ask-show:hover,
+.assistant-ask-show:focus-visible {
+  text-decoration: underline;
+}
 /* The file a line runs, as text. */
 .assistant-ask-file {
   margin: 0.2em 0 0.3em 1.1em;

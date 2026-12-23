@@ -133,6 +133,8 @@ pub struct StepRow {
     pub killed: Option<AiCommandKill>,
     /// It needed a terminal: it went to a new tab, not run here.
     pub handed: bool,
+    /// What a `find` looked for (its name pattern), once it is done.
+    pub what: Option<String>,
 }
 
 /// A run's `find` with hits: its query, the count and whether it is a floor.
@@ -565,6 +567,7 @@ impl Assistant {
                         row.at_least = *at_least;
                         row.refused = *refused;
                         row.ms = *ms;
+                        row.what = find.as_ref().map(|q| q.name.clone());
                     }
                     if let (Some(q), Some(n)) = (find, count)
                         && *n > 0
@@ -1036,20 +1039,55 @@ fn count_text(n: u64, at_least: bool, lang: norte_i18n::Lang) -> String {
     }
 }
 
-/// One step as a row: `find /d … 212`. Not masked: a name the model chose
-/// is in it, so each frontend masks it as it paints.
+/// One step as a row, as a sentence: `find *.pdf in ~/d → 212 found`,
+/// `run in ~/d`. Not masked: a name the model chose is in it, so each
+/// frontend masks it as it paints. A tool this build does not know keeps
+/// its own name.
 #[must_use]
 pub fn step_line(row: &StepRow, lang: norte_i18n::Lang) -> String {
-    let mut s = row.tool.clone();
-    if let Some(skill) = &row.skill {
-        s.push(' ');
-        s.push_str(skill);
+    let key = format!("assistant-tool-{}", row.tool);
+    // A missing id translates to itself.
+    let known = norte_i18n::t_in(lang, &key);
+    let named = known != key;
+    let verb = if named { known } else { row.tool.clone() };
+    let place = row
+        .path
+        .as_ref()
+        .map(|p| home_tilde(&crate::path_display(p).0, home_display().as_deref()));
+    let mut s = if let Some(skill) = &row.skill {
+        format!("{verb} {skill}")
     } else if let Some(line) = &row.line {
-        s.push(' ');
-        s.push_str(line);
-    } else if let Some(p) = &row.path {
-        s.push(' ');
-        s.push_str(&crate::path_display(p).0);
+        format!("{verb} {line}")
+    } else {
+        match (&row.what, &place) {
+            (Some(what), Some(at)) => format!(
+                "{verb} {}",
+                norte_i18n::ta_in(lang, "assistant-step-in", &[("what", what), ("where", at)])
+            ),
+            (None, Some(at)) if named => {
+                let in_ =
+                    norte_i18n::ta_in(lang, "assistant-step-in", &[("what", ""), ("where", at)]);
+                format!("{verb} {}", in_.trim_start())
+            }
+            (_, Some(at)) => format!("{verb} {at}"),
+            (_, None) => verb,
+        }
+    };
+    if row.what.is_some()
+        && let Some(n) = row.count
+        && !row.refused
+    {
+        s.push_str(" → ");
+        s.push_str(&if n == 1 && !row.at_least {
+            norte_i18n::t_in(lang, "assistant-step-found-one")
+        } else {
+            norte_i18n::ta_in(
+                lang,
+                "assistant-step-found",
+                &[("n", &count_text(n, row.at_least, lang))],
+            )
+        });
+        return s;
     }
     let ended = if row.handed {
         Some(norte_i18n::t_in(lang, "assistant-handover"))
@@ -1137,8 +1175,12 @@ fn asking_of(ask: &AiRunAsk) -> Option<Asking> {
 /// frontend can paint each as it needs — the terminal scrolls `code`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandCard {
-    /// Where, how isolated, for which provider.
+    /// What it is for, in the model's words: read first.
+    pub why: String,
+    /// The question: run it, and where.
     pub head: String,
+    /// How isolated, and who sees what it prints.
+    pub isolation: String,
     /// Where it writes ([`card_writes_line`]).
     pub writes: String,
     /// It writes only new files that can be undone: the one reassuring
@@ -1148,8 +1190,6 @@ pub struct CommandCard {
     /// frontend masks as it paints), or a script's header and masked
     /// code; then the file a line runs, masked, with its header.
     pub code: Vec<String>,
-    /// Why, in the model's words.
-    pub why: String,
     /// The answers on offer, as the terminal's key legend.
     pub answers: String,
 }
@@ -1178,24 +1218,21 @@ pub fn command_card(asking: &Asking, lang: norte_i18n::Lang) -> Option<CommandCa
     } else {
         "assistant-ask-command-not-isolated"
     });
-    let head = norte_i18n::ta_in(
+    let where_ = home_tilde(&crate::path_display(cwd).0, home_display().as_deref());
+    let head = norte_i18n::ta_in(lang, "assistant-ask-command", &[("cwd", &where_)]);
+    let isolation = norte_i18n::ta_in(
         lang,
-        "assistant-ask-command",
+        "assistant-ask-command-isolation",
         &[
-            ("cwd", &crate::path_display(cwd).0),
             ("isolation", &isolation),
-            ("provider", provider),
+            ("provider", &provider_display(provider)),
         ],
     );
     let mut code = Vec::new();
     match script {
         // Every line of the code that would run, masked.
         Some(s) => {
-            code.push(norte_i18n::ta_in(
-                lang,
-                "assistant-card-script",
-                &[("lang", script_lang_name(s.lang))],
-            ));
+            code.push(script_header(s, lang));
             code.extend(masked_lines(&s.body));
         }
         // Every byte of it, a row per line of it.
@@ -1213,29 +1250,47 @@ pub fn command_card(asking: &Asking, lang: norte_i18n::Lang) -> Option<CommandCa
         "assistant-ask-command-always",
         &[("programs", &programs.join(" "))],
     );
-    let no = t("assistant-ask-no-note");
     Some(CommandCard {
+        why: why.clone(),
         head,
+        isolation,
         writes: card_writes_line(*writes, *sandboxed, lang),
         writes_safe: *writes == AiWrites::Out && *sandboxed,
         code,
-        why: norte_i18n::ta_in(lang, "assistant-ask-command-why", &[("why", why)]),
-        answers: if *offers_always {
-            format!("1 {} · 2 {always} · 3 {no}", t("assistant-ask-once"))
-        } else {
-            format!("1 {} · 3 {no}", t("assistant-ask-once"))
-        },
+        answers: answers_legend(
+            &t("assistant-ask-run"),
+            offers_always.then_some(always.as_str()),
+            &t("assistant-ask-no-note"),
+        ),
     })
 }
 
-/// A command card as rows: head, where it writes, the code, why, answers.
+/// A script's header: `Python script · 12 lines`.
+#[must_use]
+pub fn script_header(s: &norte_proto::methods::AiScript, lang: norte_i18n::Lang) -> String {
+    let n = s.body.lines().count();
+    norte_i18n::ta_in(
+        lang,
+        if n == 1 {
+            "assistant-card-script-one"
+        } else {
+            "assistant-card-script"
+        },
+        &[
+            ("lang", script_lang_display(s.lang)),
+            ("lines", &n.to_string()),
+        ],
+    )
+}
+
+/// A command card as rows: why, the question, isolation, where it writes,
+/// the code, answers.
 fn command_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
     let Some(c) = command_card(asking, lang) else {
         return Vec::new();
     };
-    let mut lines = vec![c.head, c.writes];
+    let mut lines = vec![c.why, c.head, c.isolation, c.writes];
     lines.extend(c.code);
-    lines.push(c.why);
     lines.push(c.answers);
     lines
 }
@@ -1256,13 +1311,51 @@ pub fn card_writes_line(writes: AiWrites, sandboxed: bool, lang: norte_i18n::Lan
     )
 }
 
-/// How a card names a script's language.
+/// A folder as the reader says it: `~/Downloads` under their home.
 #[must_use]
-pub fn script_lang_name(l: AiScriptLang) -> &'static str {
+pub fn home_tilde(display: &str, home: Option<&str>) -> String {
+    let Some(home) = home.filter(|h| !h.is_empty() && *h != "/") else {
+        return display.to_owned();
+    };
+    match display.strip_prefix(home) {
+        Some("") => "~".to_owned(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => display.to_owned(),
+    }
+}
+
+/// This process's home folder, for display only (lossy).
+fn home_display() -> Option<String> {
+    std::env::home_dir().map(|h| h.to_string_lossy().into_owned())
+}
+
+/// A provider's name as its maker spells it, when it is one of the known
+/// ones; the reader's own name for it otherwise.
+#[must_use]
+pub fn provider_display(name: &str) -> String {
+    let known = match name {
+        "openai" => "OpenAI",
+        "openrouter" => "OpenRouter",
+        "anthropic" => "Anthropic",
+        "claude" => "Claude",
+        "ollama" => "Ollama",
+        "gemini" => "Gemini",
+        "vertex" => "Vertex AI",
+        "mistral" => "Mistral",
+        "groq" => "Groq",
+        "deepseek" => "DeepSeek",
+        _ => return name.to_owned(),
+    };
+    known.to_owned()
+}
+
+/// A script's language as a person names it.
+#[must_use]
+pub fn script_lang_display(l: AiScriptLang) -> &'static str {
     match l {
-        AiScriptLang::Sh => "sh",
-        AiScriptLang::Python => "python",
-        AiScriptLang::Powershell => "powershell",
+        AiScriptLang::Sh => "shell",
+        AiScriptLang::Python => "Python",
+        AiScriptLang::Powershell => "PowerShell",
         AiScriptLang::Unknown => "?",
     }
 }
@@ -1391,20 +1484,11 @@ pub fn ask_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
                     &[("n", &more.to_string())],
                 ));
             }
-            lines.push(if *offers_always {
-                format!(
-                    "1 {} · 2 {} · 3 {}",
-                    t("assistant-ask-once"),
-                    t("assistant-ask-always"),
-                    t("assistant-ask-no")
-                )
-            } else {
-                format!(
-                    "1 {} · 3 {}",
-                    t("assistant-ask-once"),
-                    t("assistant-ask-no")
-                )
-            });
+            lines.push(answers_legend(
+                &t("assistant-ask-once"),
+                offers_always.then(|| t("assistant-ask-always")).as_deref(),
+                &t("assistant-ask-no"),
+            ));
             lines
         }
         Asking::Command { .. } => command_lines(asking, lang),
@@ -1423,13 +1507,31 @@ pub fn ask_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
             };
             vec![
                 line,
-                format!(
-                    "1 {} · 3 {}",
-                    t("assistant-ask-continue"),
-                    t("assistant-ask-stop")
-                ),
+                answers_legend(&t("assistant-ask-continue"), None, &t("assistant-ask-stop")),
             ]
         }
+    }
+}
+
+/// A card's key legend, numbered with no gap: `1 yes · 2 always · 3 no`,
+/// or `1 yes · 2 no` when there is no "always" ([`digit_answer`]).
+#[must_use]
+pub fn answers_legend(yes: &str, always: Option<&str>, no: &str) -> String {
+    match always {
+        Some(always) => format!("1 {yes} · 2 {always} · 3 {no}"),
+        None => format!("1 {yes} · 2 {no}"),
+    }
+}
+
+/// The answer a digit gives a card: 1 yes; 2 "always" where offered, else
+/// no; 3 always no, so the old habit still says no.
+#[must_use]
+pub fn digit_answer(c: char, offers_always: bool) -> Option<AiRunAnswer> {
+    match c {
+        '1' => Some(AiRunAnswer::Once),
+        '2' if offers_always => Some(AiRunAnswer::Always),
+        '2' | '3' => Some(AiRunAnswer::No),
+        _ => None,
     }
 }
 
@@ -2336,7 +2438,7 @@ mod tests {
         };
         let lines = card_for(ask_with(Some(script), AiWrites::Out, true, None));
         let all = lines.join("\n");
-        assert!(all.contains("python script"), "{all}");
+        assert!(all.contains("Python script · 2 lines"), "{all}");
         assert!(all.contains("print('a')"), "{all}");
         assert!(!all.contains('\u{202e}'), "{all}");
         let lines = card_for(ask_with(
@@ -2481,13 +2583,106 @@ mod tests {
             for want in [
                 "img2pdf a.png -o b.pdf",
                 "/home/d",
-                "claude",
+                "Claude",
                 "one PDF",
                 &norte_i18n::t_in(EN, says),
             ] {
                 assert!(lines.contains(want), "{want:?} in {lines}");
             }
         }
+    }
+
+    /// 2026-12-23: the card read "? ▸ run in /home/…   sandbox · output
+    /// goes to openai", then the code, and the reason last as "Why: …".
+    /// It now says what it will do, then asks, then what that means.
+    #[test]
+    fn the_command_card_says_why_first_then_asks() {
+        let lines = card(&command_card(true, true));
+        assert_eq!(lines[0], "one PDF");
+        assert_eq!(lines[1], "Run it in /home/d?");
+        assert_eq!(lines[2], "Isolated · Claude will see what it prints");
+        assert!(!lines.iter().any(|l| l.contains("Why:")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_digit_answers_as_its_legend_numbers_it() {
+        assert_eq!(digit_answer('1', false), Some(AiRunAnswer::Once));
+        assert_eq!(digit_answer('2', true), Some(AiRunAnswer::Always));
+        assert_eq!(digit_answer('2', false), Some(AiRunAnswer::No));
+        // The old habit still says no.
+        assert_eq!(digit_answer('3', false), Some(AiRunAnswer::No));
+        assert_eq!(digit_answer('4', true), None);
+    }
+
+    #[test]
+    fn home_reads_as_a_tilde() {
+        assert_eq!(
+            home_tilde("/home/ana/Downloads", Some("/home/ana")),
+            "~/Downloads"
+        );
+        assert_eq!(home_tilde("/home/ana", Some("/home/ana")), "~");
+        assert_eq!(
+            home_tilde("/home/anabel", Some("/home/ana")),
+            "/home/anabel"
+        );
+        assert_eq!(home_tilde("/srv/x", None), "/srv/x");
+    }
+
+    #[test]
+    fn a_known_provider_is_spelt_as_its_maker_does() {
+        assert_eq!(provider_display("openai"), "OpenAI");
+        assert_eq!(provider_display("openrouter"), "OpenRouter");
+        assert_eq!(provider_display("claude"), "Claude");
+        assert_eq!(provider_display("mi-servidor"), "mi-servidor");
+    }
+
+    #[test]
+    fn the_script_header_counts_its_lines() {
+        let asking = Asking::Command {
+            line: String::new(),
+            cwd: VPath::parse("file:///home/d").expect("wire"),
+            why: "unpack".into(),
+            provider: "openai".into(),
+            sandboxed: true,
+            offers_always: false,
+            programs: Vec::new(),
+            script: Some(norte_proto::methods::AiScript {
+                lang: AiScriptLang::Python,
+                body: "import os\nprint(1)\nprint(2)".into(),
+            }),
+            writes: norte_proto::methods::AiWrites::Out,
+            file_text: None,
+        };
+        let c = super::command_card(&asking, EN).expect("a command card");
+        assert_eq!(c.code[0], "Python script · 3 lines");
+    }
+
+    /// The steps read as what was done: "find C10.zip in … → 1 found",
+    /// not "find /home … 1".
+    #[test]
+    fn steps_read_as_sentences() {
+        let mut a = Assistant::default();
+        a.ask("x", &here(), None).expect("request");
+        a.on_events(
+            a.generation(),
+            &[step(1, "find"), done(1, 5, Some((212, false)))],
+        );
+        assert_eq!(
+            step_line(&a.live_steps()[0], EN),
+            "find *.pdf in /home → 212 found"
+        );
+        a.on_events(
+            a.generation(),
+            &[step(2, "find"), done(2, 5, Some((1, false)))],
+        );
+        assert_eq!(
+            step_line(&a.live_steps()[1], EN),
+            "find *.pdf in /home → 1 found"
+        );
+        a.on_events(a.generation(), &[step(3, "run")]);
+        assert_eq!(step_line(&a.live_steps()[2], EN), "run in /home");
+        a.on_events(a.generation(), &[step(4, "frob")]);
+        assert_eq!(step_line(&a.live_steps()[3], EN), "frob /home");
     }
 
     #[test]
@@ -2497,7 +2692,8 @@ mod tests {
         assert!(last.contains("2 always img2pdf here"), "{last}");
         let lines = card(&command_card(true, false));
         let last = lines.last().expect("answers");
-        assert!(!last.contains("2 "), "{last}");
+        // No gap: the no is 2 when there is no always.
+        assert_eq!(last, "1 Run · 2 No, and I'll say why…");
         assert!(
             command_card(true, true)
                 .asking()

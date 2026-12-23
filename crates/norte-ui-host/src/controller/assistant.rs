@@ -406,8 +406,8 @@ impl State {
             return Some(view);
         };
         // What runs travels apart, whole, to be shown as code: the rows
-        // keep where and how isolated, and why.
-        view.lines = vec![shown(&card.head), shown(&card.why)];
+        // are why, the question (where), and how isolated.
+        view.lines = vec![shown(&card.why), shown(&card.head), shown(&card.isolation)];
         let always = norte_i18n::ta_in(
             self.lang,
             "assistant-ask-command-always",
@@ -419,11 +419,7 @@ impl State {
         match script {
             Some(s) => {
                 view.body = code_rows(&s.body, self.lang);
-                view.script = shown(&norte_i18n::ta_in(
-                    self.lang,
-                    "assistant-card-script",
-                    &[("lang", norte_frontend::assistant::script_lang_name(s.lang))],
-                ));
+                view.script = shown(&norte_frontend::assistant::script_header(s, self.lang));
             }
             None => view.command = norte_encoding::mask_terminal_hazards_keep_lines(line),
         }

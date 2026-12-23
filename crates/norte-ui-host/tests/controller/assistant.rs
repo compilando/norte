@@ -527,7 +527,7 @@ async fn a_run_publishes_its_live_steps() {
     .await;
     let live = &assistant_of(&snap).expect("open").live;
     assert!(
-        live[0].contains("find") && live[0].contains('3'),
+        live[0].contains("*.txt") && live[0].contains("→ 3"),
         "{live:?}"
     );
     // Cancelling stops the task itself, not only the wait.
@@ -572,7 +572,7 @@ async fn unfolding_a_steps_turn_lists_each_step() {
     .await;
     let rows = &assistant_of(&snap).expect("open").turns[1].rows;
     assert_eq!(rows.len(), 1);
-    assert!(rows[0].contains("find"), "{rows:?}");
+    assert!(rows[0].contains("*.txt"), "{rows:?}");
 }
 
 /// A run's table reaches the window as its own turn: the summary as

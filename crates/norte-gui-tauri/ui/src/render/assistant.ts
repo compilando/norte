@@ -195,7 +195,9 @@ function promptMark(text: string): HTMLElement {
 
 type Answer = "once" | "always" | "no";
 
-/** The answer a key gives a card: the terminal's 1/2/3, Enter and Esc. */
+/** The answer a key gives a card: the terminal's 1/2/3, Enter and Esc —
+ *  numbered with no gap (`norte_frontend::assistant::digit_answer`): 2 is
+ *  no where there is no "always", and 3, the old habit, still is. */
 function keyAnswer(key: string, offersAlways: boolean): Answer | null {
   // Never Enter: a yes must not be a key typed ahead (ADR 0200).
   if (key === "1") {
@@ -204,10 +206,25 @@ function keyAnswer(key: string, offersAlways: boolean): Answer | null {
   if (key === "2" && offersAlways) {
     return "always";
   }
-  if (key === "Escape" || key === "3") {
+  if (key === "Escape" || key === "2" || key === "3") {
     return "no";
   }
   return null;
+}
+
+/** Scripts whose code the reader unfolded, by card: a repaint keeps it. */
+const unfolded = new WeakMap<SlotDom, string>();
+
+/** Shows a folded script's code, and keeps it shown across repaints. */
+function unfold(dom: SlotDom, code: string): void {
+  unfolded.set(dom, code);
+  const pre = dom.scroller.querySelector<HTMLElement>(
+    ".assistant-ask .assistant-ask-command",
+  );
+  if (pre !== null) {
+    pre.hidden = false;
+  }
+  dom.scroller.querySelector(".assistant-ask .assistant-ask-show")?.remove();
 }
 
 /** The run's question: what would leave, and the answers as buttons. */
@@ -220,13 +237,30 @@ function paintAsk(
   const card = document.createElement("li");
   card.className = "assistant-ask";
   card.setAttribute("role", "alertdialog");
-  const [head, ...rest] = ask.lines;
+  const command = askedCode(ask);
+  // A command reads as a sentence: why first, then the question, then
+  // what it means (how isolated, who sees the output, where it writes).
+  const [why, head, ...rest] = command !== "" ? ask.lines : ["", ...ask.lines];
+  if ((why ?? "") !== "") {
+    const w = document.createElement("div");
+    w.className = "assistant-ask-why";
+    w.textContent = why ?? "";
+    card.append(w);
+  }
   const title = document.createElement("div");
   title.className = "assistant-ask-title";
   title.id = `assistant-ask-${slot.slot_id}`;
   title.append(promptMark("?"), head ?? "");
   card.setAttribute("aria-labelledby", title.id);
   card.append(title);
+  if (command !== "") {
+    for (const line of rest.splice(0)) {
+      const row = document.createElement("div");
+      row.className = "assistant-ask-line";
+      row.textContent = line;
+      card.append(row);
+    }
+  }
   // Where it writes, a warning unless only new, undoable files come of it.
   const writes = ask.writes ?? "";
   if (writes !== "") {
@@ -236,18 +270,28 @@ function paintAsk(
     w.textContent = writes;
     card.append(w);
   }
-  // The command, whole: what runs is read before the yes, never a summary.
-  const command = askedCode(ask);
+  // The command, whole: a line is always in view; a script is folded under
+  // its header (language, lines) until Space or a click unfolds it.
   if (command !== "") {
     const script = ask.script ?? "";
+    const pre = document.createElement("pre");
+    pre.className = "assistant-ask-command";
     if (script !== "") {
       const s = document.createElement("div");
       s.className = "assistant-ask-script";
-      s.textContent = script;
+      s.append(script, " ");
+      const open = unfolded.get(dom) === command;
+      pre.hidden = !open;
+      if (!open) {
+        const show = document.createElement("button");
+        show.type = "button";
+        show.className = "assistant-ask-show";
+        show.textContent = this.t("assistant-card-show-script");
+        show.addEventListener("click", () => unfold(dom, command));
+        s.append(show);
+      }
       card.append(s);
     }
-    const pre = document.createElement("pre");
-    pre.className = "assistant-ask-command";
     const code = document.createElement("code");
     const body = ask.body ?? [];
     if (body.length > 0) {
@@ -276,31 +320,23 @@ function paintAsk(
     card.append(row);
   }
   const always = command !== "" && (ask.always ?? "") !== "" ? (ask.always ?? "") : null;
-  const answers: [string, Answer, string][] = ask.cap
+  const labelled: [Answer, string][] = ask.cap
     ? [
-        ["1", "once", this.t("assistant-ask-continue")],
-        ["3", "no", this.t("assistant-ask-stop")],
+        ["once", this.t("assistant-ask-continue")],
+        ["no", this.t("assistant-ask-stop")],
       ]
     : [
-        ["1", "once", this.t("assistant-ask-once")],
+        ["once", this.t(command !== "" ? "assistant-ask-run" : "assistant-ask-once")],
         ...(ask.offers_always
-          ? [
-              ["2", "always", always ?? this.t("assistant-ask-always")] as [
-                string,
-                Answer,
-                string,
-              ],
-            ]
+          ? [["always", always ?? this.t("assistant-ask-always")] as [Answer, string]]
           : []),
-        [
-          "3",
-          "no",
-          this.t(command !== "" ? "assistant-ask-no-note" : "assistant-ask-no"),
-        ],
+        ["no", this.t(command !== "" ? "assistant-ask-no-note" : "assistant-ask-no")],
       ];
   const bar = document.createElement("div");
   bar.className = "assistant-ask-answers";
-  for (const [k, answer, label] of answers) {
+  // Numbered with no gap, as `keyAnswer` reads them.
+  for (const [i, [answer, label]] of labelled.entries()) {
+    const k = String(i + 1);
     const b = document.createElement("button");
     b.type = "button";
     b.className = "assistant-ask-answer";
@@ -382,12 +418,19 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
         return;
       }
       const typing = field.value !== "" && e.key !== "Escape";
+      // Space on an empty line unfolds a folded script.
+      if (e.key === " " && !typing && (ask.script ?? "") !== "") {
+        e.preventDefault();
+        e.stopPropagation();
+        unfold(dom, askedCode(ask));
+        return;
+      }
       const answer = typing ? null : keyAnswer(e.key, ask.offers_always);
       if (answer !== null) {
         e.preventDefault();
         e.stopPropagation();
-        // 3 on a command asks why first; Esc stays a plain no.
-        if (e.key === "3" && commandAsked(now)) {
+        // A digit's no on a command asks why first; Esc stays a plain no.
+        if (answer === "no" && e.key !== "Escape" && commandAsked(now)) {
           startNoting.call(this, dom);
           return;
         }
