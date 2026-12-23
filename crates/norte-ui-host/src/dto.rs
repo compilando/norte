@@ -536,6 +536,45 @@ pub struct AssistantSlotView {
     /// nothing runs.
     #[serde(default)]
     pub tail: Vec<String>,
+    /// The open listing panes the next message works on (bridge 133, ADR
+    /// 0204), in their numbers' order: the panel's context line.
+    #[serde(default)]
+    pub context: Vec<AssistantPaneView>,
+    /// The `@` picker's candidates (bridge 133): every pane, then the
+    /// active listing's entries up to [`ASSISTANT_MENTION_ENTRIES`]. The
+    /// renderer filters them as the reader types, as it does `skills`.
+    #[serde(default)]
+    pub mentions: Vec<MentionItemView>,
+}
+
+/// The most entries the `@` picker is sent: a name past them still
+/// resolves when typed whole.
+pub const ASSISTANT_MENTION_ENTRIES: usize = 512;
+
+/// One pane of the assistant's context line (bridge 133).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantPaneView {
+    /// Its number, as `@n` names it.
+    pub n: u32,
+    /// Its folder, sanitized for painting.
+    pub display: String,
+    /// The focused listing: where the next message runs.
+    pub active: bool,
+    /// The assistant may act on it without a mention: the active pane,
+    /// the other one, and those mentioned earlier in the conversation.
+    pub in_reach: bool,
+}
+
+/// One row of the `@` picker (bridge 133).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MentionItemView {
+    /// What the row shows, sanitized: `@2 ~/obra`, `informe.pdf`.
+    pub label: String,
+    /// What picking it writes: `@2`, `@informe.pdf`, `@fotos/`. A folder
+    /// ends in `/`; anything else takes a space after it.
+    pub insert: String,
+    /// `pane`, `dir` or `file`: what `@pane`, `@folder` and `@file` keep.
+    pub kind: String,
 }
 
 /// The question a run asks before content leaves (bridge 128): translated
@@ -2321,6 +2360,11 @@ pub struct LayoutView {
     /// does not fit or is an inactive tab: it is not painted, and that was
     /// decided by the same layout engine the TUI uses.
     pub placements: Vec<SlotPlacement>,
+    /// The listing panes' numbers (bridge 133, ADR 0204): `(slot_id, n)`,
+    /// from 1 in reading order, for the visible listings only — one behind
+    /// a tab has none, so `@n` never names what is not seen.
+    #[serde(default)]
+    pub pane_numbers: Vec<(u32, u32)>,
     /// The TABS of each group on screen.
     ///
     /// Kept apart from `placements` because an inactive tab is NOT placed —

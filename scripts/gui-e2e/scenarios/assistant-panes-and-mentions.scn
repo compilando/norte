@@ -1,0 +1,17 @@
+# The assistant names the open panes by number and `@` offers them, then
+# the active listing's entries; Tab completes (ADR 0204, bridge 133).
+file a/informe.pdf
+file a/notas.txt
+start a
+key alt+shift+y
+# Each listing's header carries its number (no path here has a `2`).
+expect-dom-has slots 2
+expect-dom-has chat @1
+expect-dom-has chat @2
+type copia @inf
+expect-dom-has chatpick informe.pdf
+key Tab
+expect-dom-lacks chatpick informe.pdf
+type @
+expect-dom-has chatpick @1
+shot picker

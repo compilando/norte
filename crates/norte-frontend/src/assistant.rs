@@ -19,7 +19,7 @@ use norte_proto::{TaskId, VPath};
 mod mentions;
 pub use mentions::{
     MENTION_MATCHES_MAX, MentionError, MentionItem, PaneRef, PaneWords, PanesCtx,
-    mention_error_text,
+    mention_candidates, mention_error_text,
 };
 
 /// What a run is waiting for the reader to say (ADR 0200).

@@ -51,6 +51,14 @@ describe("trace probes", () => {
       ),
       el("div", { id: "help", "data-open": "false" }, ""),
       el("span", { class: "palette-query" }, ":sel  ext"),
+      el(
+        "div",
+        { class: "assistant-context" },
+        "",
+        el("span", { class: "assistant-context-pane" }, "@1 ~/data/a"),
+        el("span", { class: "assistant-context-pane" }, "@2 ~/data"),
+      ),
+      el("ul", { class: "assistant-skills" }, "informe.pdf"),
       button,
     );
     document.body.style.background = "rgb(250, 250, 250)";
@@ -66,5 +74,8 @@ describe("trace probes", () => {
     expect(p["focus"]).toBe("button.ok[Create]");
     expect(p["tone"]).toBe("light");
     expect(p["dialog"]).toBe("");
+    // The assistant's context line and its `/`/`@` picker (ADR 0204).
+    expect(p["chat"]).toBe("@1 ~/data/a@2 ~/data");
+    expect(p["chatpick"]).toBe("informe.pdf");
   });
 });

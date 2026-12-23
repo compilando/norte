@@ -100,6 +100,42 @@ pub enum MentionItem {
     },
 }
 
+impl MentionItem {
+    /// What picking it writes: `@2`, `@informe.pdf`, `@fotos/` (a folder
+    /// ends in `/`, names escaped as a mention spells them).
+    #[must_use]
+    pub fn insert(&self) -> String {
+        match self {
+            Self::Pane { n, .. } => format!("@{n}"),
+            Self::Entry { name, dir, .. } => {
+                format!("@{}{}", escape(name), if *dir { "/" } else { "" })
+            }
+        }
+    }
+}
+
+/// Every pane, then the active pane's entries up to `cap`: the rows a
+/// renderer that owns its text field filters as the reader types.
+#[must_use]
+pub fn mention_candidates(ctx: &PanesCtx<'_>, cap: usize) -> Vec<MentionItem> {
+    let panes = ctx.panes.iter().map(|p| MentionItem::Pane {
+        n: p.n,
+        path: p.path.clone(),
+    });
+    let entries = ctx
+        .entries
+        .iter()
+        .map(|e| (entry_name(e), e))
+        .filter(|(name, _)| !name.is_empty())
+        .take(cap)
+        .map(|(name, e)| MentionItem::Entry {
+            name,
+            path: e.path.clone(),
+            dir: e.kind == EntryKind::Dir,
+        });
+    panes.chain(entries).collect()
+}
+
 /// The words a reader types for "pane", "left" and "right" in their
 /// language: `panel 3` becomes `@3` as they type.
 #[derive(Debug, Clone, PartialEq, Eq)]

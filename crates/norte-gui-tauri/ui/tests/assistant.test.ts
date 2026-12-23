@@ -7,7 +7,13 @@ import { describe, expect, it } from "vitest";
 import type { Screen } from "../src/render";
 import { lastActionable, paintAssistant } from "../src/render/assistant";
 import type { SlotDom } from "../src/render/dom";
-import type { AssistantSlotView, AssistantTurnView, UiAction } from "../src/types";
+import type {
+  AssistantPaneView,
+  AssistantSlotView,
+  AssistantTurnView,
+  MentionItemView,
+  UiAction,
+} from "../src/types";
 
 function rig(): { dom: SlotDom; screen: Screen; sent: UiAction[] } {
   const root = document.createElement("section");
@@ -345,6 +351,76 @@ describe("the assistant's steps", () => {
     key(field, "Tab");
     expect(field.value).toBe("/count ");
     expect(picker(), "a space ends the name").toEqual([]);
+  });
+
+  it("the @ picker lists panes then entries and Tab completes", () => {
+    const { dom, screen } = rig();
+    const mentions: MentionItemView[] = [
+      { label: "@1 ~/casa", insert: "@1", kind: "pane" },
+      { label: "@2 ~/obra", insert: "@2", kind: "pane" },
+      { label: "informe.pdf", insert: "@informe.pdf", kind: "file" },
+      { label: "info", insert: "@info/", kind: "dir" },
+      { label: "notas.txt", insert: "@notas.txt", kind: "file" },
+    ];
+    paintAssistant.call(screen, dom, view({ mentions }));
+    const field = dom.scroller.querySelector(".assistant-input") as HTMLInputElement;
+    const picker = (): string[] =>
+      [...dom.scroller.querySelectorAll(".assistant-skill-name")].map(
+        (e) => e.textContent ?? "",
+      );
+    const type = (s: string): void => {
+      field.value = s;
+      field.dispatchEvent(new Event("input"));
+    };
+    type("copia @");
+    expect(picker(), "panes first").toEqual([
+      "@1 ~/casa",
+      "@2 ~/obra",
+      "informe.pdf",
+      "info",
+      "notas.txt",
+    ]);
+    type("copia @inf");
+    expect(picker()).toEqual(["informe.pdf", "info"]);
+    key(field, "Tab");
+    expect(field.value, "the common prefix, no space").toBe("copia @info");
+    type("copia @no");
+    key(field, "Tab");
+    expect(field.value, "one match: whole, then a space").toBe("copia @notas.txt ");
+    type("ver @info");
+    key(field, "Tab");
+    expect(field.value, "two still match").toBe("ver @info");
+    type("ver @infor");
+    key(field, "Tab");
+    expect(field.value).toBe("ver @informe.pdf ");
+    type("@folder ");
+    expect(picker(), "@folder keeps folders").toEqual(["info"]);
+    type("@pane ");
+    expect(picker(), "@pane keeps panes").toEqual(["@1 ~/casa", "@2 ~/obra"]);
+    type("@fichero ");
+    expect(picker(), "category words are English").toEqual([]);
+    type("@2");
+    key(field, "Tab");
+    expect(field.value).toBe("@2 ");
+  });
+
+  it("says which panes the next message works on", () => {
+    const { dom, screen } = rig();
+    const context: AssistantPaneView[] = [
+      { n: 1, display: "~/casa", active: true, in_reach: true },
+      { n: 2, display: "~/obra", active: false, in_reach: true },
+      { n: 3, display: "sftp://obra/", active: false, in_reach: false },
+    ];
+    paintAssistant.call(screen, dom, view({ context }));
+    const panes = [...dom.scroller.querySelectorAll(".assistant-context-pane")];
+    expect(panes.map((p) => p.textContent)).toEqual([
+      "@1 ~/casa",
+      "@2 ~/obra",
+      "@3 sftp://obra/",
+    ]);
+    expect(panes[0]?.getAttribute("aria-current")).toBe("true");
+    expect((panes[2] as HTMLElement | undefined)?.dataset["reach"]).toBe("out");
+    expect(panes[2]?.getAttribute("title")).toBe("assistant-context-out");
   });
 
   it("lists a broken skill with its reason and never completes it", () => {

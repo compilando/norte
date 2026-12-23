@@ -315,7 +315,10 @@ export class Session {
         s.sync = c.sync;
         return true;
       case "layout": {
-        s.layout = { cells: c.cells, placements: c.placements, tabs: c.tabs };
+        // Every field but the tag: naming them dropped any added later
+        // (the target mark, the pane numbers of bridge 133).
+        const { change: _, ...layout } = c;
+        s.layout = layout;
         // Focus belongs to whoever holds the `active` role, and the host
         // says who that is.
         const active = c.placements.find((p) => p.role === "active");

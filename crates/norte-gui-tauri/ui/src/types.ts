@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 132;
+export const BRIDGE_VERSION = 133;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -64,6 +64,9 @@ export interface LayoutView {
    *  `role` is the model and this is the paint, computed in Rust so as not
    *  to repeat the threshold. */
   mark_target?: boolean;
+  /** The listing panes' numbers, `[slot_id, n]` (bridge 133): visible
+   *  listings only, from 1 in reading order. */
+  pane_numbers?: [number, number][];
 }
 
 export interface TabGroupView {
@@ -669,6 +672,30 @@ export interface AssistantSlotView {
   running?: boolean;
   /** Its output so far, its last lines, masked (bridge 130). */
   tail?: string[];
+  /** The open listing panes the next message works on (bridge 133). */
+  context?: AssistantPaneView[];
+  /** The `@` picker's candidates (bridge 133): every pane, then the active
+   *  listing's entries; this renderer filters them as `skills`. */
+  mentions?: MentionItemView[];
+}
+
+/** One pane of the context line (bridge 133). */
+export interface AssistantPaneView {
+  n: number;
+  display: string;
+  /** The focused listing: where the next message runs. */
+  active: boolean;
+  /** Acted on without a mention. */
+  in_reach: boolean;
+}
+
+/** One row of the `@` picker (bridge 133). */
+export interface MentionItemView {
+  label: string;
+  /** What picking it writes; a folder ends in `/`, anything else takes a
+   *  space after it. */
+  insert: string;
+  kind: "pane" | "dir" | "file";
 }
 
 /** A run's question (bridge 128): translated, masked, no answers — the

@@ -13,14 +13,17 @@ import type {
   AssistantSkillView,
   AssistantSlotView,
   AssistantTurnView,
+  MentionItemView,
 } from "../types";
 import type { SlotDom } from "./dom";
 
-/** The docked prompt line: its field, the skills `/` offers, the hint. */
+/** The docked prompt line: its field, the skills `/` and the mentions `@`
+ *  offer, the panes it works on, the hint. */
 interface Composer {
   root: HTMLElement;
   input: HTMLInputElement;
   picker: HTMLElement;
+  context: HTMLElement;
   hint: HTMLElement;
 }
 
@@ -123,9 +126,110 @@ export function skillMatches(
  *  all. */
 const usable = (s: AssistantSkillView): boolean => (s.broken ?? "") === "";
 
+/** The mention being typed at the end of the field: where its `@` is, the
+ *  category word that narrows it, and what follows. The category words are
+ *  English in every language (ADR 0204), as the mentions themselves. */
+interface MentionQuery {
+  at: number;
+  kind: MentionItemView["kind"] | null;
+  prefix: string;
+}
+
+const CATEGORIES: Record<string, MentionItemView["kind"]> = {
+  file: "file",
+  folder: "dir",
+  pane: "pane",
+};
+
+export function mentionQuery(typed: string): MentionQuery | null {
+  const m = /(?:^|\s)@(?:(file|folder|pane) )?(\S*)$/.exec(typed);
+  if (m === null) {
+    return null;
+  }
+  const word = m[1];
+  const prefix = m[2] ?? "";
+  return {
+    at: typed.lastIndexOf("@", typed.length - prefix.length - 1),
+    kind: word === undefined ? null : (CATEGORIES[word] ?? null),
+    prefix,
+  };
+}
+
+/** What `@` could complete to now, panes first, as the host sent them. */
+export function mentionMatches(
+  slot: AssistantSlotView,
+  typed: string,
+): MentionItemView[] {
+  const q = mentionQuery(typed);
+  if (q === null) {
+    return [];
+  }
+  return (slot.mentions ?? []).filter(
+    (m) =>
+      (q.kind === null || m.kind === q.kind) && m.insert.slice(1).startsWith(q.prefix),
+  );
+}
+
+/** The longest start every string shares. */
+function commonPrefix(all: string[]): string {
+  let out = all[0] ?? "";
+  for (const s of all) {
+    while (!s.startsWith(out)) {
+      out = out.slice(0, -1);
+    }
+  }
+  return out;
+}
+
+/** Tab on a mention: the only match whole (a folder open for more, the
+ *  rest closed by a space), or the start the matches share. `null` when
+ *  nothing would change. */
+export function completeMention(slot: AssistantSlotView, typed: string): string | null {
+  const q = mentionQuery(typed);
+  const matches = mentionMatches(slot, typed);
+  if (q === null || matches.length === 0) {
+    return null;
+  }
+  const head = typed.slice(0, q.at);
+  const [only] = matches;
+  if (matches.length === 1 && only !== undefined) {
+    return head + only.insert + (only.kind === "dir" ? "" : " ");
+  }
+  const shared = commonPrefix(matches.map((m) => m.insert));
+  return shared.length > typed.length - q.at && q.kind === null ? head + shared : null;
+}
+
 /** The picker under the prompt line, for what is typed now. A click on a
- *  usable skill completes its name, as Tab does. */
+ *  usable skill completes its name, as Tab does; on a mention, the same. */
 function paintPicker(composer: Composer, slot: AssistantSlotView): void {
+  const mentions = mentionMatches(slot, composer.input.value)
+    .slice(0, PICKER_ROWS)
+    .map((m) => {
+      const li = document.createElement("li");
+      li.className = "assistant-skill";
+      li.dataset["kind"] = m.kind;
+      const name = document.createElement("span");
+      name.className = "assistant-skill-name";
+      name.textContent = m.label;
+      li.append(name);
+      li.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        const q = mentionQuery(composer.input.value);
+        if (q !== null) {
+          composer.input.value =
+            composer.input.value.slice(0, q.at) +
+            m.insert +
+            (m.kind === "dir" ? "" : " ");
+          paintPicker(composer, slot);
+        }
+      });
+      return li;
+    });
+  if (mentions.length > 0) {
+    composer.picker.replaceChildren(...mentions);
+    composer.picker.hidden = false;
+    return;
+  }
   const items = skillMatches(slot, composer.input.value)
     .slice(0, PICKER_ROWS)
     .map((s) => {
@@ -461,13 +565,17 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
     }
     e.preventDefault();
     e.stopPropagation();
-    // Tab completes the skill name when only one matches.
+    // Tab completes the skill name when only one matches, and a mention as
+    // far as its matches agree.
     if (e.key === "Tab") {
       const only = skillMatches(now, field.value).filter(usable);
+      const mention = completeMention(now, field.value);
       if (only.length === 1 && only[0] !== undefined) {
         field.value = `/${only[0].name} `;
-        paintPicker(composer, now);
+      } else if (mention !== null) {
+        field.value = mention;
       }
+      paintPicker(composer, now);
       return;
     }
     if (e.key !== "Enter" || now.pending) {
@@ -497,11 +605,45 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
   const picker = document.createElement("ul");
   picker.className = "assistant-skills";
   picker.hidden = true;
+  const context = document.createElement("div");
+  context.className = "assistant-context";
   const hint = document.createElement("div");
   hint.className = "assistant-hint";
-  root.append(picker, line, hint);
-  const composer: Composer = { root, input: field, picker, hint };
+  root.append(picker, context, line, hint);
+  const composer: Composer = { root, input: field, picker, context, hint };
   return composer;
+}
+
+/** The panes the next message works on, by number (ADR 0204): the active
+ *  one marked, the ones out of reach dimmed and saying how to bring them. */
+function paintContext(this: Screen, el: HTMLElement, slot: AssistantSlotView): void {
+  const panes = slot.context ?? [];
+  const shown = JSON.stringify(panes);
+  if (el.dataset["shown"] === shown) {
+    return;
+  }
+  el.dataset["shown"] = shown;
+  el.setAttribute("aria-label", this.t("assistant-context-label"));
+  el.hidden = panes.length === 0;
+  el.replaceChildren(
+    ...panes.map((p) => {
+      const chip = document.createElement("span");
+      chip.className = "assistant-context-pane";
+      chip.dataset["reach"] = p.in_reach ? "in" : "out";
+      chip.setAttribute("aria-current", String(p.active));
+      chip.title = this.t(
+        p.active
+          ? "assistant-context-active"
+          : p.in_reach
+            ? "assistant-context-in"
+            : "assistant-context-out",
+      );
+      const n = document.createElement("b");
+      n.textContent = `@${String(p.n)}`;
+      chip.append(n, ` ${p.display}`);
+      return chip;
+    }),
+  );
 }
 
 /** `line` as text runs, each character outside printable ASCII in its own
@@ -896,6 +1038,7 @@ export function paintAssistant(
   input.setAttribute("aria-label", prompt);
   composer.root.dataset["pending"] = String(slot.pending);
   paintHint.call(this, composer.hint, slot);
+  paintContext.call(this, composer.context, slot);
   // The skills may arrive after the `/` was typed.
   paintPicker(composer, slot);
   // Only the list is replaced: taking the field out of the DOM, even to put

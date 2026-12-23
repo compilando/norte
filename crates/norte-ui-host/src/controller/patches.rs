@@ -94,6 +94,7 @@ impl State {
         {
             self.last_command_bar.clone_from(command_bar);
         }
+        self.follow_assistant_context(&mut changes);
         // And the status bar items (ADR 0132), by the same mechanism: the
         // cursor, the marks, the sort order, and the board move them, and
         // none of those paths knows there is a bar counting them.
