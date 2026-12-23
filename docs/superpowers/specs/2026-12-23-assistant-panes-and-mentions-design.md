@@ -38,7 +38,9 @@ that become chips; that is the prior art he pointed at.
 - A mention syntax that changes with the language. **Mentions are English in
   every locale** (`@left`, `@right`, `@1`) — Oscar, 2026-12-23. Only the
   syntax: the chat's copy (card, steps, buttons) stays localized, Oscar
-  confirmed.
+  confirmed. Category words are English too, as Zed's: `@file`, `@folder`,
+  `@pane` narrow the picker to that kind (`@file inf` → files starting
+  `inf`); never `@fichero`/`@carpeta`/`@panel` (Oscar, 2026-12-23).
 - Content leaving without the reader asking: only a file the reader mentions
   goes out without a card.
 

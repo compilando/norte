@@ -21,7 +21,7 @@ norte-tui), TypeScript (Tauri window `ui/`), Fluent (`norte-i18n/i18n/{es,en}.ft
 
 ## Global Constraints
 
-- Mention syntax is English in every locale: `@1`…`@N`, `@left`, `@right`, `@<name>`, `@<path>/`, `@/abs`, `@~/…`. UI copy stays localized (es + en).
+- Mention syntax is English in every locale: `@1`…`@N`, `@left`, `@right`, `@<name>`, `@<path>/`, `@/abs`, `@~/…`, and the picker's category words `@file`, `@folder`, `@pane` (never `@fichero`/`@carpeta`/`@panel`). UI copy stays localized (es + en).
 - Only the visible tab of each listing slot has a number; numbering = reading order of visible listing slots (left→right, top→bottom). Terminal: `1` left, `2` right.
 - Reach = active pane + other pane + mentioned panes + mentioned folders (+ mentioned files, read-only). Kept by SLOT for the conversation; each message sends each slot's CURRENT folder.
 - A mentioned file is a pre-granted read for that run (no consent card), with ADR 0200 caps unchanged. Unmentioned files still ask.
@@ -169,6 +169,7 @@ norte-tui), TypeScript (Tauri window `ui/`), Fluent (`norte-i18n/i18n/{es,en}.ft
   - `pane_words_rewrite_only_existing_numbers`: typing `"mira el panel 3 "` with 3 panes → input `"mira el @3 "`; with 2 panes → unchanged; `"panel izq "` → `"@left "`.
   - `tab_completes_a_unique_mention`: input `@inf`, entries `informe.pdf`, `notas.txt` → Tab → `@informe.pdf `; entries `informe.pdf`, `info.txt` → Tab → `@info` (common prefix, no space).
   - `backspace_removes_a_whole_mention`: input `ver @informe.pdf` + Backspace → `ver `.
+  - `category_words_narrow_the_picker`: `@file inf` → only files starting `inf`; `@folder ` → only folders; `@pane ` → only panes; `@fichero ` → no category, matched as a name (nothing).
 - [ ] **Step 2: Run** `just t norte-frontend` → FAIL.
 - [ ] **Step 3: Implement.** Mentions are parsed from the text at submit (tokens `@\S+`), resolved: number → pane; `left`/`right` → first/last pane; `/…`, `~/…` → absolute (`~` from the env home the frontend knows, else unresolved); otherwise a name or `a/b/` relative to the active pane, resolved against `entries` for the first segment (deeper segments trusted to the core, which stats them). Reach set by slot grows with mentioned panes; cleared with the conversation.
 - [ ] **Step 4: Run** `just t norte-frontend` → PASS. Update the two frontends' call sites minimally to the new `submit/ask` (they pass a two-pane ctx for now) so the workspace compiles: `cargo check --workspace --all-targets`.
