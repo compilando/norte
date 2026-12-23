@@ -57,6 +57,20 @@ reader chose.
   name still asks (ADR 0200).
 - **Mentions are English** in every locale (`@left`, `@right`, `@1`,
   `@file`, `@folder`, `@pane`); the chat's copy stays localized.
+- **Numbers** are the visible listings in reading order, from 1, re-counted
+  on every message; reach is kept by slot, so a renumbering never moves it.
+  Only the visible tab of a slot has one. The window paints a badge, the
+  terminal `@1 ` at the head of the title.
+- **"The other pane"** is the designated destination or, with none, the
+  only other visible listing; with three or more and none designated,
+  none is guessed (F5's rule, ADR 0058 D7). In the window this holds while
+  the panel has the keyboard too, when the target role sits on the listing
+  the reader came from.
+- **The picker** offers every pane, then the active listing's entries
+  (never the `..` row, which by name would read as a child). The host
+  sends up to 512 entries and the renderer filters them as it types, as it
+  does skills; listing a subfolder after `@name/` is left for later, a path
+  typed by hand still resolves.
 
 ## Consequences
 
@@ -67,8 +81,8 @@ reader chose.
 - Bad: every message sends the open panes' paths to the provider, remotes
   included, even unmentioned ones. Paths only, never listings or content.
 - Bad: a mention is a standing decision for that run; a reader who mentions
-  a file by mistake has sent it. The chip in the input is the visible proof
-  of what will go.
+  a file by mistake has sent it. The mention as typed in the input is the
+  visible proof of what will go; the terminal's Backspace takes it whole.
 - A 1.1 daemon would ignore both fields — mentions would grant nothing and a
   mentioned file would still ask — but it does not negotiate with a 1.2
   client.

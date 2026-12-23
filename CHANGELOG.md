@@ -9,6 +9,19 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **The assistant works on any open pane, and you can point at things
+  with `@`** (ADR 0204). Every listing pane carries its number in its
+  header (`@1`, `@2`…), and the chat shows above its input which panes
+  the next message works on. The assistant is told every open pane's
+  number and folder, but acts only on the active one, the other one, and
+  what you mention: `@3`, `@left`, `@right`, a file or folder of the
+  active pane (`@informe.pdf`, `@fotos/`) or a path (`@/srv/data`).
+  Typing `@` opens a picker — the panes, then the pane's entries — that
+  `@file`, `@folder` and `@pane` narrow; Tab completes; "pane 3" becomes
+  `@3` as you type. Mentioning a file is consent to send it. So "unpack
+  C10.zip in @1 and move the photos to @3" is one message. The words
+  after `@` are English in every language. Protocol 1.2.0 gains
+  `AiRunParams.panes` and `mentions`; bridge 133.
 - **`just ai-eval`**: the assistant's everyday jobs (unpack, compress,
   join, split, convert, sum, find duplicates…) played against your own
   configured provider, with a PASS/FAIL report; the same cases run with a
@@ -135,6 +148,12 @@ independently through `PROTOCOL_VERSION`.
 
 ### Changed
 
+- **The assistant's command card reads as a sentence**: why first, then
+  "Run it in ~/Downloads?", whether it is isolated and who sees what it
+  prints, where it writes, the code, and the answers.
+- **Protocol 1.2.0**, additive: `ai.run` carries the open panes and your
+  mentions. A 1.2 client does not connect to a 1.1 daemon left running
+  across the upgrade (`VERSION_MISMATCH`).
 - A command the assistant proposes while it works (`@`, ADR 0199) is now
   run after asking (ADR 0201). The terminal tab of ADR 0198, typed and not
   run, is kept for lines that need you at the keyboard (`sudo`, `ssh host`,
@@ -152,6 +171,12 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **In the window, "the other pane" exists while the assistant has the
+  keyboard.** Focusing the panel left the other listing out of reach, so
+  "copy this to the other pane" had nowhere to go.
+- **The window kept the target mark after a layout change**: every
+  change of the layout dropped it, so with three panes the destination
+  was not marked after the first split or focus move.
 - **A busy folder no longer redraws over and over.** When another program
   keeps writing into the folder on screen (`/tmp`, Downloads, a build
   directory), norte re-reads it further and further apart while it keeps
