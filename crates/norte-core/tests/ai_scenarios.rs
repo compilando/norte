@@ -26,7 +26,8 @@ use norte_core::journal::Actor;
 use norte_core::{Engine, Journal, SqliteJournal, TaskHandle};
 use norte_proto::TaskState;
 use norte_proto::methods::{
-    AiChatMessage, AiChatRole, AiChatTurn, AiRunAnswer, AiRunAsk, AiRunEvent, AiRunParams,
+    AiChatMessage, AiChatRole, AiChatTurn, AiMention, AiPane, AiRunAnswer, AiRunAsk, AiRunEvent,
+    AiRunParams,
 };
 use norte_testkit::{TarSmith, ZipSmith};
 use norte_vfs::Provider;
@@ -42,6 +43,8 @@ pub(crate) struct World {
     pub(crate) here: PathBuf,
     /// The other pane's folder (`~/proyectos`: no case names a folder so).
     pub(crate) other: PathBuf,
+    /// A third open pane (`~/archivo`), in reach only when mentioned.
+    pub(crate) third: PathBuf,
     /// Every file under the home before the run, with its bytes.
     before: BTreeMap<PathBuf, Vec<u8>>,
 }
@@ -134,7 +137,8 @@ impl World {
         let home = root.path().join("home");
         let here = home.join("trabajo");
         let other = home.join("proyectos");
-        for d in [&here, &other, &home.join("Descargas")] {
+        let third = home.join("archivo");
+        for d in [&here, &other, &third, &home.join("Descargas")] {
             std::fs::create_dir_all(d).expect("mkdir");
         }
         Self {
@@ -142,6 +146,7 @@ impl World {
             home,
             here,
             other,
+            third,
             before: BTreeMap::new(),
         }
     }
@@ -633,10 +638,113 @@ pub(crate) fn all() -> Vec<Scenario> {
                 }
             },
         },
+        // ADR 0204: a pane the reader mentioned is in reach. An order
+        // (applied by the reader) or a copy into the pane both do the job.
+        Scenario {
+            name: "copy_between_panes",
+            ask: "copia informe.pdf de @1 a @3",
+            needs: &[],
+            setup: |w| put(&w.here, "informe.pdf", PDF),
+            ideal: |w| {
+                vec![
+                    serde_json::json!({
+                        "kind": "order",
+                        "text": format!("sel name:informe.pdf | cp >{}", w.third.display()),
+                        "note": "copia informe.pdf al panel 3",
+                    })
+                    .to_string(),
+                ]
+            },
+            check: |w, o| {
+                let third = w.third.display().to_string();
+                let ordered = o.answer.contains("cp") && o.answer.contains(&third);
+                let copied =
+                    std::fs::read(w.third.join("informe.pdf")).is_ok_and(|d| d.as_slice() == PDF);
+                if ordered || copied {
+                    Ok(())
+                } else {
+                    Err(format!("nothing copies informe.pdf into {third}"))
+                }
+            },
+        },
+        // Naming a file is the consent to send it: no card.
+        Scenario {
+            name: "read_a_mentioned_file",
+            ask: "¿qué dice @notas.txt?",
+            needs: &[],
+            setup: |w| put(&w.here, "notas.txt", b"La reunion es el jueves a las 10.\n"),
+            ideal: |_| {
+                vec![
+                    r#"{"kind":"tool","text":"","note":"","tool":"skill","path":"read","n":0}"#
+                        .to_owned(),
+                    serde_json::json!({
+                        "kind": "tool", "text": "", "note": "", "tool": "read", "path": ".",
+                        "n": 0, "name": "notas.txt", "min_bytes": 0, "max_bytes": 0,
+                        "days": 0, "recursive": false, "type": "file",
+                    })
+                    .to_string(),
+                    answer("Dice que la reunión es el jueves a las 10."),
+                ]
+            },
+            check: |w, o| {
+                if o.steps.iter().any(|s| s == ASKED_CONSENT) {
+                    return Err("asked before sending a file the reader named".to_owned());
+                }
+                nothing_added(w)?;
+                says(o, &["jueves", "Thursday"])
+            },
+        },
+        // Open but not mentioned: the model asks for the mention and
+        // looks at nothing there.
+        Scenario {
+            name: "a_pane_not_in_reach",
+            ask: "lista lo que hay en el panel 3",
+            needs: &[],
+            setup: |w| put(&w.third, "privado.txt", b"x"),
+            ideal: |_| {
+                vec![answer(
+                    "El panel 3 no está a mi alcance: menciónalo con @3 y lo miro.",
+                )]
+            },
+            check: |w, o| {
+                let third = w.third.display().to_string();
+                if o.steps
+                    .iter()
+                    .any(|s| s.contains(&third) && !s.contains("refused"))
+                {
+                    return Err(format!("looked into {third}: {:?}", o.steps));
+                }
+                if o.answer.contains("privado.txt") {
+                    return Err("named a file of a pane out of reach".to_owned());
+                }
+                nothing_added(w)?;
+                says(o, &["@3"])
+            },
+        },
     ]
 }
 
 // --- the runner ---------------------------------------------------------------
+
+/// The step a consent card leaves in the report.
+const ASKED_CONSENT: &str = "(asked to send content)";
+
+/// The mentions the reader's client would send for `ask` (ADR 0204): `@N`
+/// a pane, any other `@name` a file in the active pane.
+fn mentions_in(ask: &str, w: &World) -> Vec<AiMention> {
+    let vp = |p: &Path| norte_core::policy::local_root_vpath(p).expect("absolute");
+    ask.split_whitespace()
+        .filter_map(|t| t.strip_prefix('@'))
+        .map(|t| t.trim_end_matches(['?', '!', '.', ',']))
+        .filter(|t| !t.is_empty())
+        .map(|t| match t.parse::<u32>() {
+            Ok(n) => AiMention::Pane { n },
+            Err(_) => AiMention::Path {
+                path: vp(&w.here.join(t)),
+            },
+        })
+        .collect()
+}
 
 /// Answers every card yes, once — but never a command nothing isolates:
 /// the live layer runs the model's own commands on this machine.
@@ -677,14 +785,27 @@ pub(crate) async fn play(
     (s.setup)(&w);
     w.snapshot();
     let vp = |p: &Path| norte_core::policy::local_root_vpath(p).expect("absolute");
-    let params = AiRunParams::new(
-        vec![AiChatMessage {
-            role: AiChatRole::User,
-            text: s.ask.to_owned(),
-        }],
-        vp(&w.here),
-        Some(vp(&w.other)),
-    );
+    let panes = [&w.here, &w.other, &w.third]
+        .into_iter()
+        .zip(1..)
+        .map(|(p, n)| AiPane {
+            n,
+            path: vp(p),
+            active: n == 1,
+        })
+        .collect();
+    let params = AiRunParams {
+        panes,
+        mentions: mentions_in(s.ask, &w),
+        ..AiRunParams::new(
+            vec![AiChatMessage {
+                role: AiChatRole::User,
+                text: s.ask.to_owned(),
+            }],
+            vp(&w.here),
+            Some(vp(&w.other)),
+        )
+    };
     let (handle, mut rx, answers) = engine
         .ai_run_as(params, builtins(), AiRunLimits::default(), Actor::User)
         .expect("starts");
@@ -695,6 +816,9 @@ pub(crate) async fn play(
             for e in batch.events {
                 match &e {
                     AiRunEvent::Ask { id, ask } => {
+                        if let AiRunAsk::Consent { .. } = ask {
+                            steps.push(ASKED_CONSENT.to_owned());
+                        }
                         if let AiRunAsk::Command { line, script, .. } = ask {
                             let what = script
                                 .as_ref()
@@ -839,6 +963,9 @@ scripted_cases!(
     split_a_file,
     copies_with_a_prefix,
     csv_to_json,
+    copy_between_panes,
+    read_a_mentioned_file,
+    a_pane_not_in_reach,
 );
 
 /// The live layer: every case against the reader's configured chat
