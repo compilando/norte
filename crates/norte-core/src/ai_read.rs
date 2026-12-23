@@ -318,6 +318,11 @@ pub(crate) struct ReadCtx<'a> {
     /// standing grant.
     pub(crate) reader_chose: bool,
     pub(crate) roots: &'a [&'a VPath],
+    /// Where link checks start (`ai_run::Reach::anchors`).
+    pub(crate) anchors: &'a [&'a VPath],
+    /// The files the reader named (ADR 0204): naming one was the consent
+    /// to send it, so it never asks.
+    pub(crate) named: &'a [VPath],
     pub(crate) config: &'a crate::ai::AiConfig,
     pub(crate) limits: AiRunLimits,
     pub(crate) caps: AiCaps,
@@ -550,16 +555,28 @@ impl Selection {
                 }
                 continue;
             }
-            if !reading.local
-                && !covered(rc, reading, &batch)
-                && !engine
-                    .consent(rc, reading, &self.root, &batch, est, ctx)
+            // A file the reader named goes without a card (ADR 0204); the
+            // card shows only the rest. A no keeps this batch's named files
+            // and stops the call there, later batches included.
+            let (named, rest): (Vec<_>, Vec<_>) =
+                batch.into_iter().partition(|(p, _)| rc.named.contains(p));
+            let mut take: Vec<VPath> = named.into_iter().map(|(p, _)| p).collect();
+            let est = rest.iter().map(|(_, s)| *s).sum::<u64>().min(est);
+            if rest.is_empty()
+                || reading.local
+                || covered(rc, reading, &rest)
+                || engine
+                    .consent(rc, reading, &self.root, &rest, est, ctx)
                     .await?
             {
+                take.extend(rest.into_iter().map(|(p, _)| p));
+            } else {
                 self.declined = true;
-                continue;
+                if take.is_empty() {
+                    continue;
+                }
             }
-            return Ok(Some(batch.into_iter().map(|(p, _)| p).collect()));
+            return Ok(Some(take));
         }
         Ok(None)
     }
@@ -619,7 +636,7 @@ impl crate::Engine {
         ctx: &TaskCtx,
     ) -> Result<Result<(DocKind, Content), NotRead>, Error> {
         ctx.checkpoint().await?;
-        if self.through_a_link(rc.roots, path, true).await {
+        if self.through_a_link(rc.anchors, path, true).await {
             return Ok(Err(NotRead::unreadable("a link; links are not followed")));
         }
         self.ai_content(path, rc, ctx).await

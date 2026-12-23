@@ -6247,6 +6247,13 @@ fn check_run_params(p: &methods::AiRunParams) -> Result<(), RpcError> {
             methods::AI_MAX_PANES
         )));
     }
+    let mut numbers: Vec<u32> = p.panes.iter().map(|pane| pane.n).collect();
+    numbers.sort_unstable();
+    if numbers.first() == Some(&0) || numbers.windows(2).any(|w| w[0] == w[1]) {
+        return Err(invalid_params(
+            "pane numbers start at 1 and name one pane each".to_owned(),
+        ));
+    }
     if p.mentions.len() > methods::AI_MAX_MENTIONS {
         return Err(invalid_params(format!(
             "a run carries at most {} mentions",

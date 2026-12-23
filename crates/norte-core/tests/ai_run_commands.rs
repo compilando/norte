@@ -14,8 +14,8 @@ use norte_core::ai_run::AiRunLimits;
 use norte_core::journal::Actor;
 use norte_core::{Engine, Journal, SqliteJournal, TaskHandle};
 use norte_proto::methods::{
-    AiChatMessage, AiChatRole, AiCommandKill, AiConsentHow, AiConsentKind, AiRunAnswer, AiRunAsk,
-    AiRunEvent, AiRunParams, AiScriptLang, AiWrites,
+    AiChatMessage, AiChatRole, AiCommandKill, AiConsentHow, AiConsentKind, AiMention, AiPane,
+    AiRunAnswer, AiRunAsk, AiRunEvent, AiRunParams, AiScriptLang, AiWrites,
 };
 use norte_proto::{TaskId, TaskKind, TaskState, VPath};
 use norte_vfs::Provider;
@@ -296,14 +296,18 @@ async fn go(
     here: &VPath,
     answer: impl Fn(&AiRunAsk) -> (AiRunAnswer, Option<String>),
 ) -> (Vec<AiRunEvent>, TaskState) {
+    go_with(c, params(here), answer).await
+}
+
+/// [`go`] with the whole request.
+async fn go_with(
+    c: &Cmd,
+    p: AiRunParams,
+    answer: impl Fn(&AiRunAsk) -> (AiRunAnswer, Option<String>),
+) -> (Vec<AiRunEvent>, TaskState) {
     let (handle, mut rx, answers) =
         c.r.engine
-            .ai_run_as(
-                params(here),
-                builtins(),
-                AiRunLimits::default(),
-                Actor::User,
-            )
+            .ai_run_as(p, builtins(), AiRunLimits::default(), Actor::User)
             .expect("starts");
     let mut events = Vec::new();
     tokio::time::timeout(Duration::from_secs(20), async {
@@ -531,6 +535,79 @@ async fn local_only_keeps_the_output_on_this_machine() {
         )),
         "{events:?}"
     );
+}
+
+/// `ls` with `cwd` set: the line `run` writes, in another folder.
+fn ls_in(cwd: &str) -> String {
+    let mut call: serde_json::Value = serde_json::from_str(&run_call("ls")).expect("json");
+    call["cwd"] = cwd.into();
+    call.to_string()
+}
+
+/// A run over `here` = `<tmp>/a` whose third pane, `pane`, is mentioned.
+fn three_panes(c: &Cmd, pane: &VPath) -> AiRunParams {
+    let here = c
+        .here
+        .join(norte_proto::Segment::new(b"a".to_vec()).expect("seg"));
+    AiRunParams {
+        panes: vec![
+            AiPane {
+                n: 1,
+                path: here.clone(),
+                active: true,
+            },
+            AiPane {
+                n: 3,
+                path: pane.clone(),
+                active: false,
+            },
+        ],
+        mentions: vec![AiMention::Pane { n: 3 }],
+        ..params(&here)
+    }
+}
+
+/// `run` takes the folder of a pane in reach (ADR 0204); one out of reach
+/// is refused before anything runs.
+#[tokio::test]
+async fn run_in_another_pane_uses_its_folder() {
+    // Relative to `here` (`<tmp>/a`), as the model writes any path.
+    for (cwd, runs) in [("../b", true), ("../c", false)] {
+        let c = cmd(&[&ls_in(cwd), ANSWER], enabled(), false).await;
+        let at = |d: &str| c.dir.path().join(d);
+        for d in ["a", "b", "c"] {
+            std::fs::create_dir(at(d)).expect("mkdir");
+            std::fs::write(at(d).join(format!("in-{d}.txt")), b"x").expect("write");
+        }
+        let pane = norte_core::policy::local_root_vpath(&at("b")).expect("absolute");
+        let (events, _) = go_with(&c, three_panes(&c, &pane), never).await;
+        let result = request(&c, 1);
+        if runs {
+            assert_eq!(done(&events), Some((Some(0), None)), "{events:?}");
+            assert!(result.contains("in-b.txt"), "{result}");
+            assert!(!result.contains("in-a.txt"), "{result}");
+        } else {
+            assert!(done(&events).is_none(), "{events:?}");
+            assert!(result.contains("outside the reader's panes"), "{result}");
+        }
+    }
+}
+
+/// A mentioned pane on another provider is in reach, and still no place
+/// for a command.
+#[tokio::test]
+async fn run_in_a_remote_pane_is_refused() {
+    let c = cmd(&[&ls_in("mem:///d"), ANSWER], enabled(), false).await;
+    c.r.mem
+        .mkdir(&VPath::parse("mem:///d").expect("vp"))
+        .await
+        .expect("mkdir");
+    std::fs::create_dir(c.dir.path().join("a")).expect("mkdir");
+    let pane = VPath::parse("mem:///d").expect("vp");
+    let (events, _) = go_with(&c, three_panes(&c, &pane), never).await;
+    assert!(done(&events).is_none(), "{events:?}");
+    let result = request(&c, 1);
+    assert!(result.contains("only in a local folder"), "{result}");
 }
 
 #[tokio::test]

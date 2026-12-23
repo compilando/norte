@@ -27,7 +27,9 @@ use crate::scheduler::{Priority, TaskCtx};
 pub(crate) struct CmdCtx<'a> {
     /// The panes' folders: what a metadata command may look at.
     pub roots: &'a [&'a VPath],
-    /// The run's working folder (the active pane).
+    /// Where link checks start (`ai_run::Reach::anchors`).
+    pub anchors: &'a [&'a VPath],
+    /// The command's working folder: the active pane's, or one in reach.
     pub here: &'a VPath,
     pub config: &'a crate::ai::AiConfig,
     pub consent: &'a Arc<Mutex<ConsentStore>>,
@@ -173,6 +175,11 @@ impl crate::Engine {
             Ok(how) => how,
             Err(refused) => return Ok(refused),
         };
+        // The answer may have taken minutes, and the folder may be any in
+        // reach (ADR 0204): one swapped for a link meanwhile runs nothing.
+        if self.through_a_link(rc.anchors, rc.here, true).await {
+            return Ok(Outcome::text(crate::ai_chat::LINK_REFUSAL.to_owned()));
+        }
         // Built after the answer, which may have taken minutes: what exists
         // to hide is what exists now.
         let sandbox = match bwrap {

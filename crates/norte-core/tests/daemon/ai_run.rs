@@ -265,7 +265,8 @@ async fn a_carried_table_out_of_shape_is_refused_before_the_task() {
 }
 
 /// Panes and mentions (1.2.0, ADR 0204) are capped like the messages: one
-/// over is refused before any task, exactly the cap starts the run.
+/// over is refused before any task, exactly the cap starts the run. Pane
+/// numbers start at 1 and name one pane each.
 #[tokio::test]
 async fn too_many_panes_or_mentions_are_refused_before_the_task() {
     let d = spawn_daemon_ai(ANSWER).await;
@@ -277,6 +278,10 @@ async fn too_many_panes_or_mentions_are_refused_before_the_task() {
     };
     let panes = |count: usize| (1..=count).map(pane).collect::<Vec<_>>();
     let mentions = |count: usize| vec![methods::AiMention::Pane { n: 1 }; count];
+    // A pane numbered 0, or two with one number: `@n` would name nothing
+    // or either.
+    let zero = vec![pane(0)];
+    let twice = vec![pane(1), pane(2), pane(1)];
     for over in [
         methods::AiRunParams {
             panes: panes(methods::AI_MAX_PANES + 1),
@@ -284,6 +289,14 @@ async fn too_many_panes_or_mentions_are_refused_before_the_task() {
         },
         methods::AiRunParams {
             mentions: mentions(methods::AI_MAX_MENTIONS + 1),
+            ..run(None)
+        },
+        methods::AiRunParams {
+            panes: zero,
+            ..run(None)
+        },
+        methods::AiRunParams {
+            panes: twice,
             ..run(None)
         },
     ] {

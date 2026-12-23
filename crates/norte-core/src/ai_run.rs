@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use norte_ai::JsonContract;
 use norte_proto::methods::{
-    AiChatTurn, AiFindKind, AiFindQuery, AiRunEvent, AiRunEvents, AiRunParams, AiSkillContent,
-    FsSearchParams,
+    AiChatTurn, AiFindKind, AiFindQuery, AiMention, AiRunEvent, AiRunEvents, AiRunParams,
+    AiSkillContent, FsSearchParams,
 };
 use norte_proto::{EntryKind, Error, VPath};
 use tokio::sync::mpsc;
@@ -278,6 +278,103 @@ fn describe(call: &ToolCall) -> (&'static str, Option<VPath>) {
     }
 }
 
+/// What a run may act on (ADR 0204): the folders its tools work under, and
+/// the files whose content the reader agreed to send by naming them.
+#[derive(Debug, Default)]
+pub(crate) struct Reach {
+    /// `here`, `other`, the mentioned panes, the named paths: what
+    /// [`within`] confines to.
+    pub roots: Vec<VPath>,
+    /// Where every link check starts: the panes, and for a named path no
+    /// pane holds, its provider's top. NEVER a named path itself — the
+    /// deepest anchor is where `through_a_link` starts, and a named path
+    /// as its own anchor would never be checked again, so a file swapped
+    /// for a link mid-run (by a command the reader approved) would be sent
+    /// with no card.
+    pub anchors: Vec<VPath>,
+    /// The named paths: a read of one asks nothing.
+    pub files: Vec<VPath>,
+}
+
+impl Reach {
+    /// The roots as the tools take them.
+    pub(crate) fn borrowed(&self) -> Vec<&VPath> {
+        self.roots.iter().collect()
+    }
+
+    /// The anchors as the link checks take them.
+    pub(crate) fn anchored(&self) -> Vec<&VPath> {
+        self.anchors.iter().collect()
+    }
+}
+
+impl crate::Engine {
+    /// The reach of `p`: `here`, `other`, every mentioned pane, and every
+    /// named path under no denied or protected prefix and through no link,
+    /// checked from the pane that holds it, else from its provider's top.
+    /// Every later use checks links again from the same anchor. A pane
+    /// number no pane carries, and a kind this core does not know, grant
+    /// nothing.
+    pub(crate) async fn ai_reach(&self, p: &AiRunParams, denied: &[VPath]) -> Reach {
+        let closed: Vec<VPath> = denied
+            .iter()
+            .cloned()
+            .chain(crate::policy::protected_roots())
+            .collect();
+        let mut roots: Vec<VPath> = std::iter::once(p.here.clone())
+            .chain(p.other.clone())
+            .collect();
+        for m in &p.mentions {
+            if let AiMention::Pane { n } = m
+                && let Some(pane) = p.panes.iter().find(|pane| pane.n == *n)
+                && !roots.contains(&pane.path)
+            {
+                roots.push(pane.path.clone());
+            }
+        }
+        let mut anchors = roots.clone();
+        let mut files = Vec::new();
+        for m in &p.mentions {
+            let AiMention::Path { path } = m else {
+                continue;
+            };
+            if closed.iter().any(|d| crate::policy::is_under(d, path)) {
+                continue;
+            }
+            let holder = anchors
+                .iter()
+                .filter(|r| crate::policy::is_under(r, path))
+                .max_by_key(|r| r.segments().count())
+                .cloned()
+                .unwrap_or_else(|| top(path));
+            if self.through_a_link(&[&holder], path, true).await {
+                continue;
+            }
+            if !anchors.contains(&holder) {
+                anchors.push(holder);
+            }
+            if !roots.contains(path) {
+                roots.push(path.clone());
+            }
+            files.push(path.clone());
+        }
+        Reach {
+            roots,
+            anchors,
+            files,
+        }
+    }
+}
+
+/// The root of `path`'s provider.
+fn top(path: &VPath) -> VPath {
+    let mut at = path.clone();
+    while let Some(up) = at.parent() {
+        at = up;
+    }
+    at
+}
+
 /// Under one of the panes and under no denied prefix.
 pub(crate) fn within(roots: &[&VPath], denied: &[VPath], path: &VPath) -> bool {
     roots.iter().any(|r| crate::policy::is_under(r, path))
@@ -332,13 +429,15 @@ async fn content_tool(
     call: &ToolCall,
     active: Option<&Skill>,
     p: &AiRunParams,
-    roots: &[&VPath],
+    reach: &Reach,
     limits: AiRunLimits,
     parts: &RunParts,
     reading: &mut Reading,
     out: &Out<'_>,
     ctx: &TaskCtx,
 ) -> Result<Sent, Error> {
+    let (roots, anchors) = (reach.borrowed(), reach.anchored());
+    let (roots, anchors) = (roots.as_slice(), anchors.as_slice());
     let (provider, config) = (&parts.provider, &parts.config);
     let tool = describe(call).0;
     let Some(skill) = active.filter(|s| s.content == AiSkillContent::Send) else {
@@ -355,6 +454,8 @@ async fn content_tool(
         skill,
         reader_chose: p.skill.as_deref() == Some(skill.name.as_str()),
         roots,
+        anchors,
+        named: &reach.files,
         config,
         limits,
         caps: provider.capabilities(),
@@ -448,7 +549,12 @@ async fn run_loop(
 ) -> Result<(), Error> {
     let (provider, config) = (&parts.provider, &parts.config);
     let send = |events: Vec<AiRunEvent>| out.send(events);
-    let roots: Vec<&VPath> = std::iter::once(&p.here).chain(p.other.as_ref()).collect();
+    // Stats, maybe on a remote that hangs: cancellable like any step.
+    let reach = tokio::select! {
+        () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
+        r = engine.ai_reach(p, &config.denied_prefixes) => r,
+    };
+    let (roots, anchors) = (reach.borrowed(), reach.anchored());
     let mut active: Option<Skill> = p.skill.as_ref().and_then(|n| skills.get(n).cloned());
     let mut rounds: Vec<(String, String)> = Vec::new();
     let mut bad_replies = 0;
@@ -523,8 +629,13 @@ async fn run_loop(
         }
         step += 1;
         let (tool, path) = describe(&call);
-        // A command looks at the folder it runs in.
-        let path = path.or_else(|| matches!(call, ToolCall::Run(_)).then(|| p.here.clone()));
+        // A command looks at the folder it runs in: the active pane's, or
+        // one in reach it names (ADR 0204).
+        let cwd = match &call {
+            ToolCall::Run(a) => Some(a.cwd.as_ref().unwrap_or(&p.here)),
+            _ => None,
+        };
+        let path = path.or_else(|| cwd.cloned());
         send(vec![AiRunEvent::Step {
             step,
             tool: tool.to_owned(),
@@ -539,13 +650,14 @@ async fn run_loop(
             ToolCall::Find(a) | ToolCall::Read(a) => Some(&a.root),
             ToolCall::Classify(a) => Some(&a.find.root),
             ToolCall::Extract(a) => Some(&a.find.root),
+            ToolCall::Run(_) => cwd,
             _ => None,
         };
         let mut blocked = None;
         if let Some(root) = walks {
             if !within(&roots, &config.denied_prefixes, root) {
                 blocked = Some(Outcome::refused("outside the reader's panes"));
-            } else if engine.through_a_link(&roots, root, true).await {
+            } else if engine.through_a_link(&anchors, root, true).await {
                 blocked = Some(Outcome::text(LINK_REFUSAL.to_owned()));
             }
         }
@@ -571,7 +683,7 @@ async fn run_loop(
                         &call,
                         active.as_ref(),
                         p,
-                        &roots,
+                        &reach,
                         limits,
                         parts,
                         reading,
@@ -585,13 +697,14 @@ async fn run_loop(
                 }
                 ToolCall::Export(args) => {
                     engine
-                        .ai_export(args, table.as_ref(), &roots, config, ctx)
+                        .ai_export(args, table.as_ref(), (&roots, &anchors), config, ctx)
                         .await?
                 }
                 ToolCall::Run(args) => {
                     let cc = crate::ai_cmd::engine::CmdCtx {
                         roots: &roots,
-                        here: &p.here,
+                        anchors: &anchors,
+                        here: cwd.unwrap_or(&p.here),
                         config,
                         consent: &parts.consent,
                         out: Out {
@@ -602,7 +715,11 @@ async fn run_loop(
                     };
                     engine.ai_command(args, &cc, reading, ctx).await?
                 }
-                other => Outcome::text(engine.run_tool(other, &roots, config, &ctx.cancel).await),
+                other => Outcome::text(
+                    engine
+                        .run_tool(other, (&roots, &anchors), config, &ctx.cancel)
+                        .await,
+                ),
             }
         };
         if !atts.is_empty() {
