@@ -423,6 +423,23 @@ describe("the assistant's steps", () => {
     expect(panes[2]?.getAttribute("title")).toBe("assistant-context-out");
   });
 
+  it("has a folded guide to naming things with @", () => {
+    const { dom, screen } = rig();
+    paintAssistant.call(screen, dom, view({}));
+    const guide = dom.scroller.querySelector(".assistant-guide") as HTMLDetailsElement;
+    expect(guide.open).toBe(false);
+    expect(guide.querySelector("summary")?.textContent).toBe(
+      "assistant-mentions-help-title",
+    );
+    expect(guide.querySelectorAll("li").length).toBeGreaterThan(0);
+    // Painting again keeps the one guide, and whether the reader opened it.
+    guide.open = true;
+    paintAssistant.call(screen, dom, view({}));
+    const again = dom.scroller.querySelectorAll(".assistant-guide");
+    expect(again.length).toBe(1);
+    expect((again[0] as HTMLDetailsElement).open).toBe(true);
+  });
+
   it("lists a broken skill with its reason and never completes it", () => {
     const { dom, screen } = rig();
     const skills = [

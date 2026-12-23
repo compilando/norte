@@ -1332,6 +1332,20 @@ async fn the_assistant_panel_shows_its_panes() {
     assert!(screen.contains("@2 ⟨mem⟩/o"), "{screen}");
 }
 
+/// ADR 0204: an empty panel says how to name panes and files with `@`.
+#[tokio::test]
+async fn the_empty_panel_explains_mentions() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, _backend) = rig(&[], true);
+    app.open_assistant();
+    let screen = painted(&app, 160, 40);
+    assert!(
+        screen.contains("How to name panes and files with @"),
+        "{screen}"
+    );
+    assert!(screen.contains("Type @ to pick from a list"), "{screen}");
+}
+
 /// ADR 0204: `@` offers the panes, then the active listing's entries; Tab
 /// completes the only match, closed by a space.
 #[tokio::test]

@@ -868,6 +868,14 @@ assistant-context-label = Paneles abiertos
 assistant-context-active = El panel activo: el próximo mensaje trabaja aquí
 assistant-context-in = Al alcance: el asistente puede actuar en él
 assistant-context-out = Fuera de alcance: menciónalo para usarlo
+assistant-mentions-help-title = Cómo nombrar paneles y ficheros con @
+assistant-mentions-help =
+    Sin @, el asistente trabaja en el panel activo (resaltado) y en el otro.
+    @1, @2… nombra un panel por el número de su cabecera; también @left y @right.
+    @nombre nombra un fichero o carpeta del panel activo: su contenido se envía sin preguntar.
+    @/ruta o @~/ruta nombra cualquier otra carpeta o fichero.
+    Escribe @ para elegir de una lista; Tab completa.
+    Ejemplo: descomprime @fotos.zip en @2
 assistant-thinking = pensando…
 assistant-thinking-esc = Esc cancela
 assistant-cancelled = cancelado

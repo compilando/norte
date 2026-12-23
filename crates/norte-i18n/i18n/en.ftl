@@ -865,6 +865,14 @@ assistant-context-label = Open panes
 assistant-context-active = The active pane: the next message works here
 assistant-context-in = In reach: the assistant may act on it
 assistant-context-out = Out of reach: mention it to use it
+assistant-mentions-help-title = How to name panes and files with @
+assistant-mentions-help =
+    Without @, the assistant works on the active pane (highlighted) and the other one.
+    @1, @2… names a pane by the number in its header; @left and @right too.
+    @name names a file or folder of the active pane: its content is sent without asking.
+    @/path or @~/path names any other folder or file.
+    Type @ to pick from a list; Tab completes.
+    Example: unzip @photos.zip into @2
 assistant-thinking = thinking…
 assistant-thinking-esc = Esc cancels
 assistant-cancelled = cancelled

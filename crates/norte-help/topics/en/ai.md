@@ -127,4 +127,21 @@ An image or PDF too large for the model, or in a format it does not take,
 is not sent: the assistant is told to make a smaller copy into `$OUT`
 first.
 
+# Panes and @ mentions
+
+Every pane carries its number in its header (`@1`, `@2`…), and above the
+assistant's input you see which panes the next message works on. Without
+`@`, it works on the active pane and the other one. For anything else,
+name it:
+
+- `@3`, `@left`, `@right`: an open pane.
+- `@report.pdf`, `@photos/`: a file or folder of the active pane. Naming a
+  file is consent to send its content, with no card.
+- `@/srv/data`, `@~/Downloads`: any other path.
+
+`@` opens a list of the panes and what the folder holds; `@file`,
+`@folder` and `@pane` narrow it, and Tab completes. In the terminal,
+"pane 2" becomes `@2` as you type it. The words after `@` are English in
+every language. So "unzip @photos.zip into @2" is one message.
+
 > 💡 This is not the same thing as an agent driving norte from outside. That is a different door with its own approvals and its own undo, and it is on [[agents]].

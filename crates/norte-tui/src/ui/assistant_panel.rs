@@ -632,6 +632,22 @@ fn after_the_turns(app: &App, width: usize, with_keyboard: bool, lines: &mut Vec
         for l in wrapped(&t("assistant-empty"), width) {
             lines.push(Line::styled(format!("  {l}"), info));
         }
+        // How to name panes and files (ADR 0204): the window folds it; here
+        // it shows while the conversation is empty, and F1 has it too.
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(
+            format!("  {}", t("assistant-mentions-help-title")),
+            info.add_modifier(ratatui::style::Modifier::BOLD),
+        ));
+        for item in t("assistant-mentions-help").lines() {
+            for (i, l) in wrapped(item, width.saturating_sub(2))
+                .into_iter()
+                .enumerate()
+            {
+                let lead = if i == 0 { "  · " } else { "    " };
+                lines.push(Line::styled(format!("{lead}{l}"), info));
+            }
+        }
     }
 }
 
