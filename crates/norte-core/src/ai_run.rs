@@ -350,6 +350,9 @@ impl crate::Engine {
             if let AiMention::Pane { n } = m
                 && let Some(pane) = p.panes.iter().find(|pane| pane.n == *n)
                 && !roots.contains(&pane.path)
+                && !closed
+                    .iter()
+                    .any(|d| crate::policy::is_under(d, &pane.path))
             {
                 roots.push(pane.path.clone());
             }
@@ -740,7 +743,9 @@ async fn run_loop(
         };
         let mut blocked = None;
         if let Some(root) = walks {
-            if !within(&roots, &config.denied_prefixes, root) {
+            // `closed`, not only the denied prefixes: the prompt tells the
+            // model a pane under a protected root is closed, so it is.
+            if !within(&roots, &reach.closed, root) {
                 blocked = Some(Outcome::refused("outside the reader's panes"));
             } else if engine.through_a_link(&anchors, root, true).await {
                 blocked = Some(Outcome::text(LINK_REFUSAL.to_owned()));
@@ -1009,6 +1014,34 @@ mod tests {
             VPath::parse("file:///home/ana").expect("vpath"),
             None,
         )
+    }
+
+    /// Review of ADR 0204: a mentioned pane under a closed prefix is not in
+    /// reach — the prompt calls it closed, and the tools agree.
+    #[tokio::test]
+    async fn a_mentioned_pane_under_a_closed_prefix_is_not_in_reach() {
+        let vp = |s: &str| VPath::parse(s).expect("vpath");
+        let pane = |n, path: &str, active| AiPane {
+            n,
+            path: vp(path),
+            active,
+        };
+        let p = AiRunParams {
+            panes: vec![
+                pane(1, "file:///home/ana", true),
+                pane(2, "file:///home/ana/.ssh", false),
+            ],
+            mentions: vec![AiMention::Pane { n: 2 }],
+            ..params()
+        };
+        let reach = crate::Engine::new()
+            .ai_reach(&p, &[vp("file:///home/ana/.ssh")])
+            .await;
+        assert!(
+            !reach.roots.contains(&vp("file:///home/ana/.ssh")),
+            "{:?}",
+            reach.roots
+        );
     }
 
     /// ADR 0204: the model learns every open pane by number, which it may
