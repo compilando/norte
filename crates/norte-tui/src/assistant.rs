@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use norte_core::backend::Backend;
-use norte_frontend::assistant::Actionable;
+use norte_frontend::assistant::{Actionable, PaneRef, PanesCtx};
 use norte_frontend::shell_profiles::ShellProfile;
 use norte_proto::methods::{AiRunAnswer, AiRunEvent, AiRunParams};
 use norte_proto::{Error, TaskState};
@@ -25,20 +25,51 @@ pub const KIND: &str = "assistant";
 /// with the panel holding the keyboard. A chord with ctrl/alt writes
 /// nothing, so `alt+Y` still closes the panel from inside; Tab and the F
 /// keys reach the panel commands, as in the window — except Tab while `/`
-/// offers skills, which completes the name.
+/// offers skills or `@` mentions, which completes.
 #[must_use]
 pub fn types_text(app: &App, mods: KeyModifiers, code: KeyCode) -> bool {
-    let completes = code == KeyCode::Tab && !app.assistant.skill_matches().is_empty();
+    let completes = code == KeyCode::Tab
+        && (!app.assistant.skill_matches().is_empty()
+            || !app.assistant.mention_matches(&panes_ctx(app)).is_empty());
     app.key_owner() == KeyOwner::Assistant
         && (mods.is_empty() || mods == KeyModifiers::SHIFT)
         && (completes || !matches!(code, KeyCode::Tab | KeyCode::BackTab | KeyCode::F(_)))
 }
 
+/// The visible listings as the assistant takes them (ADR 0204): numbered
+/// from 1, left to right, the focused one active and the destination the
+/// other.
+#[must_use]
+pub fn panes_ctx(app: &App) -> PanesCtx<'_> {
+    panes_ctx_of(&app.panes, app.focus(), app.target_index())
+}
+
+/// [`panes_ctx`] from the panes alone, so it can be held while the
+/// assistant, another field of the app, is changed.
+fn panes_ctx_of(
+    panes: &crate::panel::PaneSlots,
+    focus: usize,
+    other: Option<usize>,
+) -> PanesCtx<'_> {
+    let refs = (0..panes.len())
+        .map(|i| PaneRef {
+            slot: u64::from(panes.slot_of(i).0),
+            n: u32::try_from(i + 1).unwrap_or(u32::MAX),
+            path: panes[i].dir().clone(),
+            active: i == focus,
+            other: Some(i) == other,
+        })
+        .collect();
+    PanesCtx {
+        panes: refs,
+        // Not the `..` row: by name it reads as a child of the folder.
+        entries: panes[focus].real_entries(),
+    }
+}
+
 /// Sends what is typed, if anything and if nothing is in flight.
 pub fn submit(app: &mut App, backend: &Backend, work: &mut InFlight) {
-    let here = app.focused().dir().clone();
-    let other = app.target_index().map(|i| app.panes[i].dir().clone());
-    let ctx = norte_frontend::assistant::PanesCtx::two(&here, other.as_ref());
+    let ctx = panes_ctx_of(&app.panes, app.focus(), app.target_index());
     match app.assistant.submit(&ctx) {
         Ok(Some(params)) => send(app, backend, work, params),
         Ok(None) => {}
@@ -54,9 +85,7 @@ pub fn submit(app: &mut App, backend: &Backend, work: &mut InFlight) {
 /// Sends `text` as the reader's message without touching the input (`@` in
 /// the box); while a turn is in flight it is refused and said.
 pub fn ask(app: &mut App, backend: &Backend, work: &mut InFlight, text: &str) {
-    let here = app.focused().dir().clone();
-    let other = app.target_index().map(|i| app.panes[i].dir().clone());
-    let ctx = norte_frontend::assistant::PanesCtx::two(&here, other.as_ref());
+    let ctx = panes_ctx_of(&app.panes, app.focus(), app.target_index());
     match app.assistant.ask(text, &ctx) {
         Ok(Some(params)) => send(app, backend, work, params),
         Ok(None) if app.assistant.pending() => {
@@ -289,15 +318,22 @@ pub async fn on_key(
                 app.assistant.toggle_unfold(abs)
             } => {}
         KeyCode::Char(c) if plain => {
-            app.assistant.push_char(c);
+            let ctx = panes_ctx_of(&app.panes, app.focus(), app.target_index());
+            app.assistant.push_char_in(c, &ctx);
             if c == '/' && empty {
                 refresh_skills(app, backend).await;
             }
         }
         KeyCode::Tab if plain => {
-            app.assistant.complete_skill();
+            if !app.assistant.complete_skill() {
+                let ctx = panes_ctx_of(&app.panes, app.focus(), app.target_index());
+                app.assistant.complete_mention(&ctx);
+            }
         }
-        KeyCode::Backspace if plain => app.assistant.backspace(),
+        KeyCode::Backspace if plain => {
+            let ctx = panes_ctx_of(&app.panes, app.focus(), app.target_index());
+            app.assistant.backspace_in(&ctx);
+        }
         KeyCode::Up if plain => app.assistant.up(),
         KeyCode::Down if plain => app.assistant.down(),
         // Esc first stops a command the run is running (the run goes on),

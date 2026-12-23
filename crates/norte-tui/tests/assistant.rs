@@ -1295,3 +1295,84 @@ async fn more_than_twenty_rows_say_how_many_more() {
     assert!(!screen.contains("f20.pdf"), "{screen}");
     assert!(screen.contains("… 5 more"), "{screen}");
 }
+
+/// The painted rows, one string each.
+fn rows(app: &App, w: u16, h: u16) -> Vec<String> {
+    let screen = painted(app, w, h);
+    let cells: Vec<char> = screen.chars().collect();
+    cells
+        .chunks(usize::from(w))
+        .map(|r| r.iter().collect())
+        .collect()
+}
+
+/// ADR 0204: each pane's header carries the number `@1`/`@2` name, so the
+/// reader can see which is which.
+#[tokio::test]
+async fn the_pane_titles_carry_their_number() {
+    let (app, _backend) = rig(&[], true);
+    let top = rows(&app, 120, 30)
+        .into_iter()
+        .find(|r| r.contains("⟨mem⟩/d"))
+        .expect("the panes' top border");
+    let one = top.find("@1 ").expect("pane 1 numbered");
+    let two = top.find("@2 ").expect("pane 2 numbered");
+    assert!(one < two, "left is 1, right is 2: {top}");
+}
+
+/// ADR 0204: the panel lists the open panes above the input, with which one
+/// the next message works in.
+#[tokio::test]
+async fn the_assistant_panel_shows_its_panes() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, _backend) = rig(&[], true);
+    app.open_assistant();
+    let screen = painted(&app, 160, 40);
+    assert!(screen.contains("@1 ⟨mem⟩/d"), "{screen}");
+    assert!(screen.contains("@2 ⟨mem⟩/o"), "{screen}");
+}
+
+/// ADR 0204: `@` offers the panes, then the active listing's entries; Tab
+/// completes the only match, closed by a space.
+#[tokio::test]
+async fn at_opens_a_picker_and_tab_completes() {
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend) = rig(&[], true);
+    let mut work = InFlight::default();
+    app.open_assistant();
+    // The listing shows `b.txt` once already; the picker is the second.
+    let before = painted(&app, 160, 40).matches("b.txt").count();
+    press(
+        &mut app,
+        &backend,
+        &mut work,
+        crossterm::event::KeyCode::Char('@'),
+    )
+    .await;
+    let screen = painted(&app, 160, 40);
+    assert_eq!(
+        screen.matches("b.txt").count(),
+        before + 1,
+        "the picker offers the entries: {screen}"
+    );
+    press(
+        &mut app,
+        &backend,
+        &mut work,
+        crossterm::event::KeyCode::Char('a'),
+    )
+    .await;
+    assert!(norte_tui::assistant::types_text(
+        &app,
+        crossterm::event::KeyModifiers::NONE,
+        crossterm::event::KeyCode::Tab
+    ));
+    press(
+        &mut app,
+        &backend,
+        &mut work,
+        crossterm::event::KeyCode::Tab,
+    )
+    .await;
+    assert_eq!(app.assistant.input(), "@a.pdf ");
+}

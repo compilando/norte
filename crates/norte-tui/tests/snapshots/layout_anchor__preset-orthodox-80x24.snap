@@ -4,7 +4,7 @@ expression: "lines.join(\"\\n\")"
 ---
  Archivo Operar Marcar Ir Paneles Pestañas Buscar Ver Herramientas Ayuda        
  Sitios  Visor  Tareas  Info  Árbol  Log  Mapa  Historial  Terminal  Buscar  IA 
-┌/casa─────────────────────────────────┐┌/casa─────────────────────────────────┐
+┌@1 /casa──────────────────────────────┐┌@2 /casa──────────────────────────────┐
 │Nombre▲             Tamaño       Fecha││Nombre▲             Tamaño       Fecha│
 │   f00                 1 B            ││   f00                 1 B            │
 │   f01                 1 B            ││   f01                 1 B            │

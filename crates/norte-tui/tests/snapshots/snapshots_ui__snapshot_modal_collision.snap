@@ -3,7 +3,7 @@ source: crates/norte-tui/tests/snapshots_ui.rs
 expression: render(&app)
 ---
 " Archivo Operar Marcar Ir Paneles Pestañas Buscar Ver Herramientas Ayuda        "
-"   ┌/casa───────────────────────────────┐┌/otro────────────────────────────────┐"
+"   ┌@1 /casa────────────────────────────┐┌@2 /otro─────────────────────────────┐"
 "   │Nombre▲           Tamaño       Fecha││Nombre▲            Tamaño       Fecha│"
 "   │  /docs                             ││   cosa               1 B            │"
 "   │  /src                              ││                                     │"

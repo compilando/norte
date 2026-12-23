@@ -4,7 +4,7 @@ expression: "lines.join(\"\\n\")"
 ---
  Archivo Operar Marcar Ir Paneles       
  S  V  T  I  Á  L  M  H  E  B  A        
-┌/casa─────────────────────────────────┐
+┌@1 /casa──────────────────────────────┐
 │Nombre▲             Tamaño       Fecha│
 │   f00                 1 B            │
 │   f01                 1 B            │
