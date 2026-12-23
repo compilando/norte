@@ -353,6 +353,36 @@ describe("Session", () => {
     expect(view.focus).toBe(2);
   });
 
+  // A layout change rebuilt the layout field by field and lost the ones it
+  // did not name: the pane numbers (bridge 133) and the target mark.
+  it("a layout change keeps every field the host sent", () => {
+    s.receive(
+      env(1, {
+        update: "patch",
+        base_sequence: 0,
+        changes: [
+          {
+            change: "layout",
+            tabs: [],
+            cells: [120, 40],
+            placements: [],
+            mark_target: true,
+            pane_numbers: [
+              [1, 1],
+              [2, 2],
+            ],
+          },
+        ],
+      }),
+    );
+    const layout = (s.view() as ViewSnapshot).layout;
+    expect(layout.pane_numbers).toEqual([
+      [1, 1],
+      [2, 2],
+    ]);
+    expect(layout.mark_target).toBe(true);
+  });
+
   it("a cursor from another generation is not applied: that row isn't it anymore", () => {
     const before = (s.view() as ViewSnapshot).slots[0];
     expect(before?.kind).toBe("browser");

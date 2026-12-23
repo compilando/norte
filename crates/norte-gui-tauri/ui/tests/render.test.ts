@@ -7896,3 +7896,37 @@ describe("the search panel", () => {
     expect(first.count).toBeLessThanOrEqual(500);
   });
 });
+
+// ADR 0204, bridge 133: the number `@1`/`@2` name in the assistant is on
+// the pane's own header, so the reader sees which is which.
+describe("pane numbers", () => {
+  it("a slot header shows its number", () => {
+    const { screen } = mount();
+    const v = view({});
+    const first = v.slots[0];
+    if (first === undefined || first.kind !== "browser") {
+      throw new Error("the starting view carries a listing");
+    }
+    v.slots.push({ ...first, slot_id: 2 });
+    v.layout.placements = [
+      { slot_id: 1, x: 0, y: 0, width: 60, height: 38, role: "active", focus_index: 0 },
+      { slot_id: 2, x: 60, y: 0, width: 60, height: 38, role: null, focus_index: 1 },
+      { slot_id: 4, x: 0, y: 39, width: 120, height: 1, role: null, focus_index: 2 },
+    ];
+    v.layout.pane_numbers = [
+      [1, 1],
+      [2, 2],
+    ];
+    screen.paint(v);
+    const number = (id: number): string | null =>
+      document.querySelector(`[data-slot-id="${String(id)}"] .slot-title .slot-number`)
+        ?.textContent ?? null;
+    expect(number(1)).toBe("1");
+    expect(number(2)).toBe("2");
+    // Renumbered (a pane closed, a split moved): the header follows, even
+    // though the path, and with it the rest of the header, did not change.
+    screen.paint({ ...v, layout: { ...v.layout, pane_numbers: [[2, 1]] } });
+    expect(number(2)).toBe("1");
+    expect(number(1), "not a listing in reach of a number").toBeNull();
+  });
+});

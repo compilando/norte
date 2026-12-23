@@ -253,6 +253,9 @@ pub struct RunArgs {
     pub interactive: bool,
     /// Seconds; 0 = the default. Clamped where it runs.
     pub timeout_s: u64,
+    /// The folder it runs in, as written; `None` is the active pane's. It
+    /// must be in the run's reach (ADR 0204).
+    pub cwd: Option<VPath>,
 }
 
 /// What a `find` call asked.
@@ -494,6 +497,9 @@ struct Raw {
     lang: String,
     #[serde(default)]
     writes: String,
+    // Where `run` runs (ADR 0204); "" = the active pane.
+    #[serde(default)]
+    cwd: String,
     // `classify`/`extract`/`export`'s fields (`ai.run`, ADR 0202).
     #[serde(default)]
     labels: Vec<String>,
@@ -506,8 +512,12 @@ struct Raw {
 }
 
 /// `run`'s arguments: a line or a script, never both, and where it writes.
-fn run_args(raw: &Raw) -> Result<RunArgs, ReplyError> {
+fn run_args(raw: &Raw, here: &VPath) -> Result<RunArgs, ReplyError> {
     let bad = |why: &str| ReplyError::BadArguments(why.to_owned());
+    let cwd = match raw.cwd.trim() {
+        "" => None,
+        written => Some(resolve(here, written).ok_or_else(|| bad("run's cwd is not a path"))?),
+    };
     let writes = match raw.writes.trim() {
         "" | "out" => Writes::Out,
         "here" => Writes::Here,
@@ -551,6 +561,7 @@ fn run_args(raw: &Raw) -> Result<RunArgs, ReplyError> {
         writes,
         why: raw.why.clone(),
         timeout_s: raw.timeout_s,
+        cwd,
     })
 }
 
@@ -692,7 +703,7 @@ pub fn parse_reply(raw: &str, here: &VPath) -> Result<Reply, ReplyError> {
                 "find" => ToolCall::Find(find()?),
                 "read" => ToolCall::Read(find()?),
                 "skill" => ToolCall::Skill(raw.path.trim().to_owned()),
-                "run" => ToolCall::Run(run_args(&raw)?),
+                "run" => ToolCall::Run(run_args(&raw, here)?),
                 "classify" => ToolCall::Classify(ClassifyArgs {
                     find: files()?,
                     labels: names("labels", raw.labels.clone(), 2)?,
@@ -725,13 +736,18 @@ pub fn parse_reply(raw: &str, here: &VPath) -> Result<Reply, ReplyError> {
 }
 
 /// A path as the model wrote it (the grammar's escapes) on `here`'s
-/// provider: relative, or `/…` from its root. A `scheme://` path is `None`.
+/// provider: relative, or `/…` from its root; or a `scheme://` URI as the
+/// panes are shown to it (ADR 0204). Nothing here confines it: every tool
+/// checks its path against the run's reach.
 fn resolve(here: &VPath, written: &str) -> Option<VPath> {
     let written = if written.trim().is_empty() {
         "."
     } else {
         written
     };
+    if leaves_provider(written.as_bytes()) {
+        return VPath::parse(written.trim()).ok();
+    }
     let Stage::Cd(bytes) = norte_orders::parse(&format!("cd {written}"))
         .ok()?
         .stages
@@ -892,7 +908,10 @@ impl crate::Engine {
                             text: "(the assistant kept looking and did not answer)".to_owned(),
                         });
                     }
-                    let result = self.run_tool(&call, &roots, &config, cancel).await;
+                    // `ai.chat` names no paths: its roots are its anchors.
+                    let result = self
+                        .run_tool(&call, (&roots, &roots), &config, cancel)
+                        .await;
                     rounds.push((raw, result));
                 }
                 last => match settle(last, &p.here, &roots, &mut vetted_out) {
@@ -903,12 +922,13 @@ impl crate::Engine {
         }
     }
 
-    /// One read-only tool, confined to the panes and the AI gate. A refusal
-    /// is the RESULT the model reads, not an error of the turn.
+    /// One read-only tool, confined to the `roots` and the AI gate, links
+    /// checked from the `anchors` (`ai_run::Reach`). A refusal is the
+    /// RESULT the model reads, not an error of the turn.
     pub(crate) async fn run_tool(
         &self,
         call: &ToolCall,
-        roots: &[&VPath],
+        (roots, anchors): (&[&VPath], &[&VPath]),
         config: &crate::ai::AiConfig,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> String {
@@ -923,7 +943,7 @@ impl crate::Engine {
         let linked = || LINK_REFUSAL.to_owned();
         match call {
             ToolCall::List(dir) if allowed(dir) => {
-                if self.through_a_link(roots, dir, true).await {
+                if self.through_a_link(anchors, dir, true).await {
                     return linked();
                 }
                 self.tool_list(dir, config).await
@@ -931,7 +951,7 @@ impl crate::Engine {
             // `stat` describes a link without following it: only what is
             // above the leaf has to be checked.
             ToolCall::Stat(path) if allowed(path) => {
-                if self.through_a_link(roots, path, false).await {
+                if self.through_a_link(anchors, path, false).await {
                     return linked();
                 }
                 match self.stat(path).await {
@@ -940,7 +960,7 @@ impl crate::Engine {
                 }
             }
             ToolCall::Sizes(dir) if allowed(dir) => {
-                if self.through_a_link(roots, dir, true).await {
+                if self.through_a_link(anchors, dir, true).await {
                     return linked();
                 }
                 self.tool_sizes(dir, cancel).await
@@ -1259,6 +1279,7 @@ mod tests {
                 why: "w".into(),
                 interactive: false,
                 timeout_s: 0,
+                cwd: None,
             })))
         );
         let r = parse_reply(
@@ -1528,10 +1549,22 @@ mod tests {
         );
     }
 
+    /// A pane on another provider is named by its URI (ADR 0204); whether
+    /// it may be touched is the run's reach, checked by every tool.
     #[test]
-    fn a_tool_path_on_another_provider_is_refused() {
+    fn a_tool_path_on_another_provider_is_its_uri() {
         let r = parse_reply(
             r#"{"kind":"tool","tool":"list","path":"sftp://h/x"}"#,
+            &here(),
+        );
+        assert_eq!(
+            r,
+            Ok(Reply::Tool(ToolCall::List(
+                VPath::parse("sftp://h/x").expect("vpath")
+            )))
+        );
+        let r = parse_reply(
+            r#"{"kind":"tool","tool":"list","path":"not a uri ://"}"#,
             &here(),
         );
         assert_eq!(r, Err(ReplyError::UnknownTool));

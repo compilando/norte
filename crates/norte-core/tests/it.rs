@@ -13,6 +13,8 @@
 mod ai_chat;
 #[path = "ai_consent.rs"]
 mod ai_consent;
+#[path = "ai_reach.rs"]
+mod ai_reach;
 #[path = "ai_read.rs"]
 mod ai_read;
 #[path = "ai_rename.rs"]

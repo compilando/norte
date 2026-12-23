@@ -527,7 +527,7 @@ async fn a_run_publishes_its_live_steps() {
     .await;
     let live = &assistant_of(&snap).expect("open").live;
     assert!(
-        live[0].contains("find") && live[0].contains('3'),
+        live[0].contains("*.txt") && live[0].contains("→ 3"),
         "{live:?}"
     );
     // Cancelling stops the task itself, not only the wait.
@@ -572,7 +572,7 @@ async fn unfolding_a_steps_turn_lists_each_step() {
     .await;
     let rows = &assistant_of(&snap).expect("open").turns[1].rows;
     assert_eq!(rows.len(), 1);
-    assert!(rows[0].contains("find"), "{rows:?}");
+    assert!(rows[0].contains("*.txt"), "{rows:?}");
 }
 
 /// A run's table reaches the window as its own turn: the summary as
@@ -1276,4 +1276,184 @@ async fn a_handover_opens_a_pasted_terminal() {
     .await;
     assert_eq!(t.instances.len(), 1, "one new tab");
     gate.open();
+}
+
+/// ADR 0204: listing panes are numbered 1, 2, 3 in reading order, and one
+/// behind a tab has no number — `@3` never names what is not seen.
+#[tokio::test]
+async fn three_listing_slots_are_numbered_in_reading_order() {
+    use norte_frontend::layout::{Dir, KindId, Node, Size, SlotId};
+    let layout = Node::Split {
+        dir: Dir::Horizontal,
+        children: vec![
+            Node::slot(SlotId(1), KindId::browser()),
+            Node::slot(SlotId(2), KindId::browser()),
+            Node::Tabs {
+                children: vec![
+                    Node::slot(SlotId(3), KindId::browser()),
+                    Node::slot(SlotId(4), KindId::browser()),
+                ],
+                active: 0,
+            },
+        ],
+        sizes: vec![Size::Weight(1), Size::Weight(1), Size::Weight(1)],
+    };
+    let (_h, snap) = host_with_layout(with_turn(None), layout).await;
+    assert_eq!(snap.layout.pane_numbers, vec![(1, 1), (2, 2), (3, 3)]);
+}
+
+/// ADR 0204: the panel says which panes it works on, and follows the
+/// focus.
+#[tokio::test]
+async fn the_context_line_follows_focus() {
+    let (h, _snap) = super::transfers::two_panes_with_separate_destination(with_turn(None)).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "hola").await;
+    let ctx = &assistant_of(&snap).expect("open").context;
+    let active: Vec<u32> = ctx.iter().filter(|p| p.active).map(|p| p.n).collect();
+    assert_eq!(active, vec![1], "{ctx:?}");
+    assert!(
+        ctx.iter().filter(|p| p.active).all(|p| p.in_reach),
+        "the active pane is always in reach: {ctx:?}"
+    );
+    h.dispatch(UiAction::FocusSlot { slot_id: 2 })
+        .await
+        .expect("host alive");
+    // A PATCH, not a snapshot: the renderer asks for none on a focus
+    // change, so the panel must travel with it.
+    let follows = async {
+        loop {
+            let Update::Message(m) = sub.recv().await.expect("the host is alive") else {
+                continue;
+            };
+            let UiUpdate::Patch(p) = &m.payload else {
+                continue;
+            };
+            if p.changes.iter().any(|c| {
+                matches!(c, norte_ui_host::dto::ViewChange::Slot { slot } if matches!(&**slot,
+                    SlotView::Assistant(a) if a.context.iter().any(|p| p.active && p.n == 2)))
+            }) {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), follows)
+        .await
+        .expect("a patch repaints the panel with pane 2 active");
+}
+
+/// ADR 0204: with two listings, the one the reader is not in is "the other
+/// pane" while the assistant has the keyboard too. Focusing the panel moved
+/// the target role onto the listing it came from, and the other listing
+/// fell out of reach: "copy this to the other pane" had no other pane.
+#[tokio::test]
+async fn with_two_listings_the_other_stays_in_reach_from_the_panel() {
+    let (h, _snap) = Box::pin(host_con_layout(with_turn(None), "orthodox", (160, 40))).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "hola").await;
+    let ctx = &assistant_of(&snap).expect("open").context;
+    assert_eq!(ctx.len(), 2, "{ctx:?}");
+    assert!(ctx.iter().all(|p| p.in_reach), "{ctx:?}");
+}
+
+/// ADR 0204: designating a destination puts that pane in reach, and the
+/// context line says so. Neither the focus nor the active folder moved:
+/// only the panel's own context follows it.
+#[tokio::test]
+async fn a_new_destination_repaints_the_context_line() {
+    use norte_frontend::layout::{Dir, KindId, Node, Size, SlotId};
+    let layout = Node::Split {
+        dir: Dir::Horizontal,
+        children: (1..=3)
+            .map(|i| Node::slot(SlotId(i), KindId::browser()))
+            .collect(),
+        sizes: vec![Size::Weight(1); 3],
+    };
+    let (h, _snap) = host_with_layout(with_turn(None), layout).await;
+    let mut sub = h.subscribe();
+    ask(&h, &mut sub, "hola").await;
+    let mut palette = h.subscribe();
+    let ack = super::search::execute_via_palette_ack(&h, &mut palette, "layout.set-target").await;
+    assert!(matches!(ack, ActionAck::Applied { .. }), "{ack:?}");
+    let repainted = async {
+        loop {
+            let Update::Message(m) = sub.recv().await.expect("the host is alive") else {
+                continue;
+            };
+            let UiUpdate::Patch(p) = &m.payload else {
+                continue;
+            };
+            if p.changes.iter().any(|c| {
+                matches!(c, norte_ui_host::dto::ViewChange::Slot { slot }
+                    if matches!(&**slot, SlotView::Assistant(a)
+                        if a.context.iter().filter(|p| p.in_reach).count() == 2))
+            }) {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), repainted)
+        .await
+        .expect("a patch shows the destination in reach");
+}
+
+/// ADR 0204: the `@` picker's candidates are the panes, then the active
+/// listing's entries.
+#[tokio::test]
+async fn the_picker_offers_the_panes_then_the_entries() {
+    let (h, _snap) = host_tree(with_turn(None)).await;
+    let mut sub = h.subscribe();
+    ask(&h, &mut sub, "hola").await;
+    let snap = wait_snapshot(&h, &mut sub, "the listing reaches the picker", |s| {
+        assistant_of(s).is_some_and(|a| a.mentions.iter().any(|m| m.kind != "pane"))
+    })
+    .await;
+    let m = &assistant_of(&snap).expect("open").mentions;
+    assert_eq!(m[0].kind, "pane", "{m:?}");
+    assert_eq!(m[0].insert, "@1", "{m:?}");
+    let first_entry = m.iter().position(|i| i.kind != "pane").expect("entries");
+    assert!(m[first_entry..].iter().all(|i| i.kind != "pane"), "{m:?}");
+}
+
+/// The `..` row is not an entry of the folder: offered, it read as the
+/// parent's NAME (`@casa/`), which resolves inside the folder, where there
+/// is no such thing.
+#[tokio::test]
+async fn the_picker_does_not_offer_the_parent_row() {
+    let mut f = Fake::default();
+    f.put(
+        "mem:///casa",
+        vec![(b"docs".to_vec(), true), (b"notas.txt".to_vec(), false)],
+    );
+    f.put("mem:///casa/docs", vec![(b"a.md".to_vec(), false)]);
+    // The `..` row is on, as in any window opened with the defaults.
+    let (h, snap) = Box::pin(super::attributes_processes::host_full_with_parent_row(
+        Arc::new(f),
+    ))
+    .await;
+    let mut sub = h.subscribe();
+    let b = listing_of(&snap, 1);
+    let docs = b
+        .rows
+        .iter()
+        .find(|r| r.display_name == "docs")
+        .expect("docs");
+    h.dispatch(UiAction::Activate {
+        slot_id: 1,
+        key: docs.key,
+        generation: b.generation,
+    })
+    .await
+    .expect("host alive");
+    wait_snapshot(&h, &mut sub, "lands in /casa/docs", |s| {
+        listing_of(s, 1).path_display.ends_with("/casa/docs")
+    })
+    .await;
+    ask(&h, &mut sub, "hola").await;
+    let snap = wait_snapshot(&h, &mut sub, "docs reaches the picker", |s| {
+        assistant_of(s).is_some_and(|a| a.mentions.iter().any(|m| m.label == "a.md"))
+    })
+    .await;
+    let m = &assistant_of(&snap).expect("open").mentions;
+    assert!(m.iter().all(|i| i.insert != "@casa/"), "{m:?}");
 }

@@ -585,6 +585,16 @@
     ],
     "change": "layout",
     "mark_target": true,
+    "pane_numbers": [
+      [
+        1,
+        1
+      ],
+      [
+        2,
+        2
+      ]
+    ],
     "placements": [
       {
         "focus_index": 0,

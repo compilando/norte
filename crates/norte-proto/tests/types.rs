@@ -1443,14 +1443,21 @@ fn current_version_window() {
     // 1.1.0: five `ai.*` methods for Settings → AI and `fs.list { sized }`.
     // A 1.0 client never uses them; a 1.1 client does not negotiate with a
     // 1.0 daemon.
-    assert!(version_compatible(PROTOCOL_VERSION, "1.1.4"), "N");
-    assert!(version_compatible(PROTOCOL_VERSION, "1.0.0"), "N-1");
+    // 1.2.0: `ai.run { panes, mentions }`. A 1.1 client never sends them;
+    // a 1.1 daemon would ignore them, but does not negotiate with a 1.2
+    // client.
+    assert!(version_compatible(PROTOCOL_VERSION, "1.2.4"), "N");
+    assert!(version_compatible(PROTOCOL_VERSION, "1.1.0"), "N-1");
+    assert!(
+        version_compatible(PROTOCOL_VERSION, "1.0.0"),
+        "the whole major (ADR 0182)"
+    );
     assert!(
         !version_compatible(PROTOCOL_VERSION, "0.87.0"),
         "the last alpha does not negotiate across the major"
     );
     assert!(
-        !version_compatible(PROTOCOL_VERSION, "1.2.0"),
+        !version_compatible(PROTOCOL_VERSION, "1.3.0"),
         "a client from the future"
     );
 }

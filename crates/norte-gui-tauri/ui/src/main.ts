@@ -232,7 +232,8 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
 
   // What the screen SHOWS, into the trace (`scripts/gui-e2e`): after each
   // paint, after a theme's variables land (they come after the patch that
-  // announced them) and when the focus moves without a host update.
+  // announced them), when the focus moves without a host update, and when
+  // a field the renderer owns repaints its own picker (the assistant's).
   const probe = (): void => {
     if (catalog.trace === true) {
       void invokeTraceDom(traceProbes(doc));
@@ -240,6 +241,8 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
   };
   if (catalog.trace === true) {
     doc.addEventListener("focusin", () => requestAnimationFrame(probe));
+    doc.addEventListener("input", () => requestAnimationFrame(probe));
+    doc.addEventListener("keyup", () => requestAnimationFrame(probe));
   }
 
   // Updates are applied as they arrive and painted once per frame (#400): a

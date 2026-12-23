@@ -164,14 +164,15 @@ async fn file(mem: &MemProvider, wire: &str) {
 
 pub(crate) fn run(text: &str, skill: Option<&str>) -> AiRunParams {
     AiRunParams {
-        messages: vec![AiChatMessage {
-            role: AiChatRole::User,
-            text: text.to_owned(),
-        }],
-        here: vp("mem:///d"),
-        other: Some(vp("mem:///o")),
         skill: skill.map(str::to_owned),
-        table: None,
+        ..AiRunParams::new(
+            vec![AiChatMessage {
+                role: AiChatRole::User,
+                text: text.to_owned(),
+            }],
+            vp("mem:///d"),
+            Some(vp("mem:///o")),
+        )
     }
 }
 

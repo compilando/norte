@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use norte_ai::JsonContract;
 use norte_proto::methods::{
-    AiChatTurn, AiFindKind, AiFindQuery, AiRunEvent, AiRunEvents, AiRunParams, AiSkillContent,
-    FsSearchParams,
+    AiChatTurn, AiFindKind, AiFindQuery, AiMention, AiPane, AiRunEvent, AiRunEvents, AiRunParams,
+    AiSkillContent, FsSearchParams,
 };
 use norte_proto::{EntryKind, Error, VPath};
 use tokio::sync::mpsc;
@@ -153,7 +153,7 @@ fn contract(tools: &[String]) -> JsonContract {
             "required": ["kind", "text", "note", "tool", "path", "n", "name",
                          "min_bytes", "max_bytes", "days", "recursive", "type",
                          "line", "why", "interactive", "timeout_s",
-                         "script", "lang", "writes",
+                         "script", "lang", "writes", "cwd",
                          "labels", "fields", "question", "format"],
             "properties": {
                 "kind": {"type": "string", "enum": kinds},
@@ -175,6 +175,7 @@ fn contract(tools: &[String]) -> JsonContract {
                 "script": {"type": "string"},
                 "lang": {"type": "string", "enum": ["", "sh", "python", "powershell"]},
                 "writes": {"type": "string", "enum": ["", "out", "here"]},
+                "cwd": {"type": "string"},
                 "labels": {"type": "array", "items": {"type": "string"}},
                 "fields": {"type": "array", "items": {"type": "string"}},
                 "question": {"type": "string"},
@@ -186,7 +187,7 @@ fn contract(tools: &[String]) -> JsonContract {
 
 #[cfg(test)]
 fn prompt(p: &AiRunParams, tools: &[String], active: Option<&Skill>, skills: &Catalogue) -> String {
-    prompt_in(p, tools, active, skills, None)
+    prompt_in(p, tools, active, skills, None, &Reach::two(p))
 }
 
 /// The run's system prompt; with `run` allowed, `env` describes the
@@ -197,11 +198,16 @@ fn prompt_in(
     active: Option<&Skill>,
     skills: &Catalogue,
     env: Option<&crate::ai_cmd::env::AiEnv>,
+    reach: &Reach,
 ) -> String {
     let run_tool = tools.iter().any(|t| t == "run");
     let mut s = system_prompt_with(&p.here, p.other.as_ref(), run_tool);
     if let Some(env) = env.filter(|_| run_tool) {
         let _ = write!(s, "\n\n{}", crate::ai_cmd::env::env_line(env));
+    }
+    let panes = panes_line(&p.panes, reach);
+    if !panes.is_empty() {
+        let _ = write!(s, "\n\n{panes}");
     }
     let _ = write!(
         s,
@@ -209,7 +215,7 @@ fn prompt_in(
          The tools you may call now: {}. \
          Your JSON object also carries `name`, `min_bytes`, `max_bytes`, `days`, \
          `recursive`, `type`, `line`, `why`, `interactive`, `timeout_s`, \
-         `script`, `lang`, `writes`, `labels`, `fields`, `question` and `format`; use \"\", 0, false or [] \
+         `script`, `lang`, `writes`, `cwd`, `labels`, `fields`, `question` and `format`; use \"\", 0, false or [] \
          when they do not apply.\n\
          `find` searches under `path` by a name glob (`name`, e.g. `*.pdf`; a \
          name without wildcards matches anywhere in the name), \
@@ -278,6 +284,178 @@ fn describe(call: &ToolCall) -> (&'static str, Option<VPath>) {
     }
 }
 
+/// What a run may act on (ADR 0204): the folders its tools work under, and
+/// the files whose content the reader agreed to send by naming them.
+#[derive(Debug, Default)]
+pub(crate) struct Reach {
+    /// `here`, `other`, the mentioned panes, the named paths: what
+    /// [`within`] confines to.
+    pub roots: Vec<VPath>,
+    /// Where every link check starts: the panes, and for a named path no
+    /// pane holds, its provider's top. NEVER a named path itself — the
+    /// deepest anchor is where `through_a_link` starts, and a named path
+    /// as its own anchor would never be checked again, so a file swapped
+    /// for a link mid-run (by a command the reader approved) would be sent
+    /// with no card.
+    pub anchors: Vec<VPath>,
+    /// The named paths: a read of one asks nothing.
+    pub files: Vec<VPath>,
+    /// The denied and protected prefixes: a pane under one is masked in
+    /// the prompt, as no name under them reaches a provider.
+    pub closed: Vec<VPath>,
+}
+
+impl Reach {
+    /// `here` and `other` alone, as a run with no mentions reaches.
+    #[cfg(test)]
+    pub(crate) fn two(p: &AiRunParams) -> Self {
+        let roots: Vec<VPath> = std::iter::once(p.here.clone())
+            .chain(p.other.clone())
+            .collect();
+        Self {
+            anchors: roots.clone(),
+            roots,
+            ..Self::default()
+        }
+    }
+
+    /// The roots as the tools take them.
+    pub(crate) fn borrowed(&self) -> Vec<&VPath> {
+        self.roots.iter().collect()
+    }
+
+    /// The anchors as the link checks take them.
+    pub(crate) fn anchored(&self) -> Vec<&VPath> {
+        self.anchors.iter().collect()
+    }
+}
+
+impl crate::Engine {
+    /// The reach of `p`: `here`, `other`, every mentioned pane, and every
+    /// named path under no denied or protected prefix and through no link,
+    /// checked from the pane that holds it, else from its provider's top.
+    /// Every later use checks links again from the same anchor. A pane
+    /// number no pane carries, and a kind this core does not know, grant
+    /// nothing.
+    pub(crate) async fn ai_reach(&self, p: &AiRunParams, denied: &[VPath]) -> Reach {
+        let closed: Vec<VPath> = denied
+            .iter()
+            .cloned()
+            .chain(crate::policy::protected_roots())
+            .collect();
+        let mut roots: Vec<VPath> = std::iter::once(p.here.clone())
+            .chain(p.other.clone())
+            .collect();
+        for m in &p.mentions {
+            if let AiMention::Pane { n } = m
+                && let Some(pane) = p.panes.iter().find(|pane| pane.n == *n)
+                && !roots.contains(&pane.path)
+                && !closed
+                    .iter()
+                    .any(|d| crate::policy::is_under(d, &pane.path))
+            {
+                roots.push(pane.path.clone());
+            }
+        }
+        let mut anchors = roots.clone();
+        let mut files = Vec::new();
+        for m in &p.mentions {
+            let AiMention::Path { path } = m else {
+                continue;
+            };
+            if closed.iter().any(|d| crate::policy::is_under(d, path)) {
+                continue;
+            }
+            let holder = anchors
+                .iter()
+                .filter(|r| crate::policy::is_under(r, path))
+                .max_by_key(|r| r.segments().count())
+                .cloned()
+                .unwrap_or_else(|| top(path));
+            if self.through_a_link(&[&holder], path, true).await {
+                continue;
+            }
+            if !anchors.contains(&holder) {
+                anchors.push(holder);
+            }
+            if !roots.contains(path) {
+                roots.push(path.clone());
+            }
+            files.push(path.clone());
+        }
+        Reach {
+            roots,
+            anchors,
+            files,
+            closed,
+        }
+    }
+}
+
+/// The open panes as the model is told them (ADR 0204): number and folder,
+/// whether it may act there, and the files the reader named. A pane under
+/// a closed prefix keeps its number and loses its name. Empty when the
+/// client sent no panes (one older than protocol 1.2).
+pub(crate) fn panes_line(panes: &[AiPane], reach: &Reach) -> String {
+    use std::fmt::Write as _;
+    let show = |p: &VPath| norte_orders::escape_name(p.to_wire().as_bytes());
+    let under = |set: &[VPath], p: &VPath| set.iter().any(|r| crate::policy::is_under(r, p));
+    let mut s = String::new();
+    if !panes.is_empty() {
+        s.push_str("Panes open:");
+        for (i, pane) in panes.iter().enumerate() {
+            let sep = if i == 0 { " " } else { ", " };
+            let n = pane.n;
+            if under(&reach.closed, &pane.path) {
+                let _ = write!(s, "{sep}@{n} (closed to the assistant)");
+                continue;
+            }
+            let state = match (pane.active, under(&reach.roots, &pane.path)) {
+                (true, _) => "active, in reach".to_owned(),
+                (false, true) => "in reach".to_owned(),
+                (false, false) => {
+                    format!("not in reach: ask the reader to mention it as @{n}")
+                }
+            };
+            let _ = write!(s, "{sep}@{n} `{}` ({state})", show(&pane.path));
+        }
+        s.push_str(
+            ".\nAct only on panes in reach and on what the reader mentioned: a \
+             mention is the reader's explicit choice. Never touch a pane not in \
+             reach; answer asking the reader to mention it. Tool paths may be \
+             absolute in any folder in reach; a pane on another provider is \
+             named by its URI exactly as listed. `run` takes `cwd`: the folder \
+             in reach it runs in, \"\" for the focused one; it runs only in a \
+             local folder, and what `$OUT` holds comes into THAT folder. To \
+             put results in the focused folder leave `cwd` \"\" and name the \
+             files elsewhere by their absolute path.",
+        );
+    }
+    if !reach.files.is_empty() {
+        let named: Vec<String> = reach
+            .files
+            .iter()
+            .map(|f| format!("`{}`", show(f)))
+            .collect();
+        let _ = write!(
+            s,
+            "{}The reader named {}: read them without asking again.",
+            if s.is_empty() { "" } else { "\n" },
+            named.join(", ")
+        );
+    }
+    s
+}
+
+/// The root of `path`'s provider.
+fn top(path: &VPath) -> VPath {
+    let mut at = path.clone();
+    while let Some(up) = at.parent() {
+        at = up;
+    }
+    at
+}
+
 /// Under one of the panes and under no denied prefix.
 pub(crate) fn within(roots: &[&VPath], denied: &[VPath], path: &VPath) -> bool {
     roots.iter().any(|r| crate::policy::is_under(r, path))
@@ -332,13 +510,15 @@ async fn content_tool(
     call: &ToolCall,
     active: Option<&Skill>,
     p: &AiRunParams,
-    roots: &[&VPath],
+    reach: &Reach,
     limits: AiRunLimits,
     parts: &RunParts,
     reading: &mut Reading,
     out: &Out<'_>,
     ctx: &TaskCtx,
 ) -> Result<Sent, Error> {
+    let (roots, anchors) = (reach.borrowed(), reach.anchored());
+    let (roots, anchors) = (roots.as_slice(), anchors.as_slice());
     let (provider, config) = (&parts.provider, &parts.config);
     let tool = describe(call).0;
     let Some(skill) = active.filter(|s| s.content == AiSkillContent::Send) else {
@@ -355,6 +535,8 @@ async fn content_tool(
         skill,
         reader_chose: p.skill.as_deref() == Some(skill.name.as_str()),
         roots,
+        anchors,
+        named: &reach.files,
         config,
         limits,
         caps: provider.capabilities(),
@@ -448,7 +630,12 @@ async fn run_loop(
 ) -> Result<(), Error> {
     let (provider, config) = (&parts.provider, &parts.config);
     let send = |events: Vec<AiRunEvent>| out.send(events);
-    let roots: Vec<&VPath> = std::iter::once(&p.here).chain(p.other.as_ref()).collect();
+    // Stats, maybe on a remote that hangs: cancellable like any step.
+    let reach = tokio::select! {
+        () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
+        r = engine.ai_reach(p, &config.denied_prefixes) => r,
+    };
+    let (roots, anchors) = (reach.borrowed(), reach.anchored());
     let mut active: Option<Skill> = p.skill.as_ref().and_then(|n| skills.get(n).cloned());
     let mut rounds: Vec<(String, String)> = Vec::new();
     let mut bad_replies = 0;
@@ -468,7 +655,14 @@ async fn run_loop(
                 m.attachments.clone_from(atts);
             }
         }
-        req.system = Some(prompt_in(p, &tools, active.as_ref(), skills, Some(&env)));
+        req.system = Some(prompt_in(
+            p,
+            &tools,
+            active.as_ref(),
+            skills,
+            Some(&env),
+            &reach,
+        ));
         req.json_schema = Some(contract(&tools));
         config.cap_output(&mut req);
         let raw = tokio::select! {
@@ -523,8 +717,13 @@ async fn run_loop(
         }
         step += 1;
         let (tool, path) = describe(&call);
-        // A command looks at the folder it runs in.
-        let path = path.or_else(|| matches!(call, ToolCall::Run(_)).then(|| p.here.clone()));
+        // A command looks at the folder it runs in: the active pane's, or
+        // one in reach it names (ADR 0204).
+        let cwd = match &call {
+            ToolCall::Run(a) => Some(a.cwd.as_ref().unwrap_or(&p.here)),
+            _ => None,
+        };
+        let path = path.or_else(|| cwd.cloned());
         send(vec![AiRunEvent::Step {
             step,
             tool: tool.to_owned(),
@@ -539,13 +738,16 @@ async fn run_loop(
             ToolCall::Find(a) | ToolCall::Read(a) => Some(&a.root),
             ToolCall::Classify(a) => Some(&a.find.root),
             ToolCall::Extract(a) => Some(&a.find.root),
+            ToolCall::Run(_) => cwd,
             _ => None,
         };
         let mut blocked = None;
         if let Some(root) = walks {
-            if !within(&roots, &config.denied_prefixes, root) {
+            // `closed`, not only the denied prefixes: the prompt tells the
+            // model a pane under a protected root is closed, so it is.
+            if !within(&roots, &reach.closed, root) {
                 blocked = Some(Outcome::refused("outside the reader's panes"));
-            } else if engine.through_a_link(&roots, root, true).await {
+            } else if engine.through_a_link(&anchors, root, true).await {
                 blocked = Some(Outcome::text(LINK_REFUSAL.to_owned()));
             }
         }
@@ -571,7 +773,7 @@ async fn run_loop(
                         &call,
                         active.as_ref(),
                         p,
-                        &roots,
+                        &reach,
                         limits,
                         parts,
                         reading,
@@ -585,13 +787,14 @@ async fn run_loop(
                 }
                 ToolCall::Export(args) => {
                     engine
-                        .ai_export(args, table.as_ref(), &roots, config, ctx)
+                        .ai_export(args, table.as_ref(), (&roots, &anchors), config, ctx)
                         .await?
                 }
                 ToolCall::Run(args) => {
                     let cc = crate::ai_cmd::engine::CmdCtx {
                         roots: &roots,
-                        here: &p.here,
+                        anchors: &anchors,
+                        here: cwd.unwrap_or(&p.here),
                         config,
                         consent: &parts.consent,
                         out: Out {
@@ -602,7 +805,11 @@ async fn run_loop(
                     };
                     engine.ai_command(args, &cc, reading, ctx).await?
                 }
-                other => Outcome::text(engine.run_tool(other, &roots, config, &ctx.cancel).await),
+                other => Outcome::text(
+                    engine
+                        .run_tool(other, (&roots, &anchors), config, &ctx.cancel)
+                        .await,
+                ),
             }
         };
         if !atts.is_empty() {
@@ -802,13 +1009,92 @@ mod tests {
     }
 
     fn params() -> AiRunParams {
-        AiRunParams {
-            messages: Vec::new(),
-            here: VPath::parse("file:///home/ana").expect("vpath"),
-            other: None,
-            skill: None,
-            table: None,
+        AiRunParams::new(
+            Vec::new(),
+            VPath::parse("file:///home/ana").expect("vpath"),
+            None,
+        )
+    }
+
+    /// Review of ADR 0204: a mentioned pane under a closed prefix is not in
+    /// reach — the prompt calls it closed, and the tools agree.
+    #[tokio::test]
+    async fn a_mentioned_pane_under_a_closed_prefix_is_not_in_reach() {
+        let vp = |s: &str| VPath::parse(s).expect("vpath");
+        let pane = |n, path: &str, active| AiPane {
+            n,
+            path: vp(path),
+            active,
+        };
+        let p = AiRunParams {
+            panes: vec![
+                pane(1, "file:///home/ana", true),
+                pane(2, "file:///home/ana/.ssh", false),
+            ],
+            mentions: vec![AiMention::Pane { n: 2 }],
+            ..params()
+        };
+        let reach = crate::Engine::new()
+            .ai_reach(&p, &[vp("file:///home/ana/.ssh")])
+            .await;
+        assert!(
+            !reach.roots.contains(&vp("file:///home/ana/.ssh")),
+            "{:?}",
+            reach.roots
+        );
+    }
+
+    /// ADR 0204: the model learns every open pane by number, which it may
+    /// act on, how to name the rest (a mention), and `run`'s `cwd` — and a
+    /// pane under a closed prefix keeps only its number.
+    #[test]
+    fn the_prompt_lists_the_panes_and_their_reach() {
+        let vp = |s: &str| VPath::parse(s).expect("vpath");
+        let pane = |n, path: &str, active| AiPane {
+            n,
+            path: vp(path),
+            active,
+        };
+        let p = AiRunParams {
+            panes: vec![
+                pane(1, "file:///home/ana/Downloads", true),
+                pane(2, "file:///home/ana/obra", false),
+                pane(3, "sftp://obra/", false),
+                pane(4, "file:///home/ana/.ssh", false),
+            ],
+            ..AiRunParams::new(
+                Vec::new(),
+                vp("file:///home/ana/Downloads"),
+                Some(vp("file:///home/ana/obra")),
+            )
+        };
+        let reach = Reach {
+            files: vec![vp("file:///home/ana/obra/notas.txt")],
+            closed: vec![vp("file:///home/ana/.ssh")],
+            ..Reach::two(&p)
+        };
+        let tools = allowed_tools(None, &catalogue(), AiCommandsMode::Ask);
+        let s = prompt_in(&p, &tools, None, &catalogue(), None, &reach);
+        for want in [
+            "Panes open: @1 `file:///home/ana/Downloads` (active, in reach)",
+            "@2 `file:///home/ana/obra` (in reach)",
+            "@3 `sftp://obra/` (not in reach: ask the reader to mention it as @3)",
+            "@4 (closed to the assistant)",
+            "a mention is the reader's explicit choice",
+            "`run` takes `cwd`",
+            "named by its URI",
+            "The reader named `file:///home/ana/obra/notas.txt`",
+        ] {
+            assert!(s.contains(want), "{want}\n---\n{s}");
         }
+        assert!(!s.contains(".ssh"), "a closed pane's name left: {s}");
+        // A client older than 1.2 sends no panes: no line, nothing invented.
+        let old = prompt(&params(), &tools, None, &catalogue());
+        assert!(!old.contains("Panes open"), "{old}");
+        // The strict contract carries `cwd`, or a JSON-output provider can
+        // never send it.
+        let schema = contract(&tools).schema.to_string();
+        assert!(schema.contains("\"cwd\""), "{schema}");
     }
 
     #[test]
@@ -931,10 +1217,24 @@ mod tests {
             home: None,
         };
         let tools = allowed_tools(None, &skills, AiCommandsMode::Ask);
-        let s = prompt_in(&params(), &tools, None, &skills, Some(&env));
+        let s = prompt_in(
+            &params(),
+            &tools,
+            None,
+            &skills,
+            Some(&env),
+            &Reach::two(&params()),
+        );
         assert!(s.contains("Programs found: pandoc"), "{s}");
         let off = allowed_tools(None, &skills, AiCommandsMode::Off);
-        let s = prompt_in(&params(), &off, None, &skills, Some(&env));
+        let s = prompt_in(
+            &params(),
+            &off,
+            None,
+            &skills,
+            Some(&env),
+            &Reach::two(&params()),
+        );
         assert!(!s.contains("Programs found"), "{s}");
     }
 }

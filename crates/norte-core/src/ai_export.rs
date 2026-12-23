@@ -280,7 +280,7 @@ impl crate::Engine {
         &self,
         args: &ExportArgs,
         table: Option<&AiTable>,
-        roots: &[&VPath],
+        (roots, anchors): (&[&VPath], &[&VPath]),
         config: &crate::ai::AiConfig,
         ctx: &TaskCtx,
     ) -> Result<Outcome, Error> {
@@ -292,7 +292,7 @@ impl crate::Engine {
         if !within(roots, &config.denied_prefixes, &args.folder) {
             return Ok(Outcome::refused("outside the reader's panes"));
         }
-        if self.through_a_link(roots, &args.folder, true).await {
+        if self.through_a_link(anchors, &args.folder, true).await {
             return Ok(Outcome::text(LINK_REFUSAL.to_owned()));
         }
         let (bytes, ext) = match args.format {

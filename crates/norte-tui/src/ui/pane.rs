@@ -352,6 +352,7 @@ pub(crate) fn pane_columns(
 /// does.
 fn pane_title(
     pane: &Pane,
+    number: Option<u32>,
     is_dest: bool,
     busy: Option<&norte_frontend::busy::Busy>,
     width: u16,
@@ -392,6 +393,11 @@ fn pane_title(
         );
     }
     let mut lead = String::new();
+    // The pane's number (ADR 0204), spelled as the assistant takes it.
+    if let Some(n) = number {
+        use std::fmt::Write as _;
+        let _ = write!(lead, "@{n} ");
+    }
     // The DESTINATION is marked in the chrome, and only when needed: with
     // two panels the destination is the other one and nobody needs to be
     // told, but from three on a copy toward a panel the reader did not have
@@ -525,6 +531,8 @@ pub(crate) fn draw_pane(
     // PAINTED row's, not the entry's index — a listing filtered by quick
     // search still alternates, which is what the stripe is about.
     stripes: bool,
+    // Its number (ADR 0204), what `@1` names in the assistant.
+    number: Option<u32>,
 ) {
     let border_style = if focused {
         theme.role(Role::BorderFocus)
@@ -533,7 +541,7 @@ pub(crate) fn draw_pane(
     };
     // The BORDER's width minus its two corners: it is what ratatui leaves
     // for the title before clipping without warning.
-    let title = pane_title(pane, is_dest, busy, area.width.saturating_sub(2));
+    let title = pane_title(pane, number, is_dest, busy, area.width.saturating_sub(2));
     let mut block = Block::default()
         .borders(Borders::ALL)
         .border_style(border_style)
@@ -1095,6 +1103,7 @@ mod draw_pane_attr_tests {
                     None,
                     norte_config::load::DirIndicator::default(),
                     false,
+                    None,
                 );
             })
             .expect("draw");
@@ -1170,6 +1179,7 @@ mod draw_pane_attr_tests {
                     None,
                     norte_config::load::DirIndicator::default(),
                     false,
+                    None,
                 );
             })
             .expect("draw");
@@ -1211,7 +1221,7 @@ mod draw_pane_attr_tests {
         let dir = VPath::parse("mem:///uno/dos/tres/cuatro/cinco/la-carpeta").unwrap();
         let mut pane = Pane::new(dir.clone(), vec![entry(&dir, "x")]);
         pane.unlisted = true;
-        let title = pane_title(&pane, false, None, 30);
+        let title = pane_title(&pane, None, false, None, 30);
         assert!(
             norte_frontend::display::cells(&title) <= 30,
             "fits: {title:?}"
@@ -1221,6 +1231,7 @@ mod draw_pane_attr_tests {
         assert!(title.ends_with(']'), "and the mark after it: {title:?}");
         let short = pane_title(
             &Pane::new(VPath::parse("mem:///a").unwrap(), Vec::new()),
+            None,
             false,
             None,
             30,
@@ -1257,6 +1268,7 @@ mod draw_pane_attr_tests {
                         None,
                         norte_config::load::DirIndicator::default(),
                         false,
+                        None,
                     );
                 })
                 .expect("draw");
@@ -1347,6 +1359,7 @@ mod draw_pane_attr_tests {
                     None,
                     norte_config::load::DirIndicator::default(),
                     false,
+                    None,
                 );
             })
             .expect("draw");
@@ -1398,6 +1411,7 @@ mod draw_pane_attr_tests {
                     None,
                     norte_config::load::DirIndicator::default(),
                     false,
+                    None,
                 );
             })
             .expect("draw");
@@ -1453,6 +1467,7 @@ mod draw_pane_attr_tests {
                     None,
                     norte_config::load::DirIndicator::default(),
                     true,
+                    None,
                 );
             })
             .expect("draw");

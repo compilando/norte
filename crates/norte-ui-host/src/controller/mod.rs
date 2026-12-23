@@ -2911,6 +2911,11 @@ struct State {
     command_history_path: Option<std::path::PathBuf>,
     /// The bar as it last crossed the bridge, to republish only changes.
     last_command_bar: Option<crate::dto::CommandBarView>,
+    /// The assistant's context as it last crossed: its panes and the
+    /// active listing's generation (ADR 0204), to repaint the panel when
+    /// the focus, a pane or the active folder changes. Boxed: `State`
+    /// lives in the host's future, which `large_futures` caps.
+    last_assistant_context: Option<Box<(Vec<crate::dto::AssistantPaneView>, u64)>>,
     /// The configuration this window started with, to show it.
     config: norte_frontend::config::FrontendConfig,
     /// Where each thing lives.
@@ -3623,6 +3628,7 @@ impl State {
             path_edit_revision: 0,
             command_history_path: norte_config::command_history::path(),
             last_command_bar: None,
+            last_assistant_context: None,
             help: None,
             settings: None,
             extensions: None,

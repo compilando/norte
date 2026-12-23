@@ -6224,16 +6224,8 @@ fn handle_ai_answer(
     }
 }
 
-/// `ai.run` (1.1.0, ADR 0199): the assistant as a task, its `ai.events`
-/// to the owner only. Human-only BEFORE parsing, as `ai.chat`.
-async fn handle_ai_run(
-    params: Option<serde_json::Value>,
-    conn_id: u64,
-    actor: &Actor,
-    shared: &Arc<Shared>,
-) -> Reply {
-    human_only(actor)?;
-    let p: methods::AiRunParams = parse_params(params)?;
+/// The caps of an `ai.run` request, checked before any gate or task.
+fn check_run_params(p: &methods::AiRunParams) -> Result<(), RpcError> {
     check_chat_messages(&p.messages)?;
     if p.skill
         .as_ref()
@@ -6249,6 +6241,39 @@ async fn handle_ai_run(
             .check_carried()
             .map_err(|why| invalid_params(why.to_owned()))?;
     }
+    if p.panes.len() > methods::AI_MAX_PANES {
+        return Err(invalid_params(format!(
+            "a run carries at most {} panes",
+            methods::AI_MAX_PANES
+        )));
+    }
+    let mut numbers: Vec<u32> = p.panes.iter().map(|pane| pane.n).collect();
+    numbers.sort_unstable();
+    if numbers.first() == Some(&0) || numbers.windows(2).any(|w| w[0] == w[1]) {
+        return Err(invalid_params(
+            "pane numbers start at 1 and name one pane each".to_owned(),
+        ));
+    }
+    if p.mentions.len() > methods::AI_MAX_MENTIONS {
+        return Err(invalid_params(format!(
+            "a run carries at most {} mentions",
+            methods::AI_MAX_MENTIONS
+        )));
+    }
+    Ok(())
+}
+
+/// `ai.run` (1.1.0, ADR 0199): the assistant as a task, its `ai.events`
+/// to the owner only. Human-only BEFORE parsing, as `ai.chat`.
+async fn handle_ai_run(
+    params: Option<serde_json::Value>,
+    conn_id: u64,
+    actor: &Actor,
+    shared: &Arc<Shared>,
+) -> Reply {
+    human_only(actor)?;
+    let p: methods::AiRunParams = parse_params(params)?;
+    check_run_params(&p)?;
     read_gate(actor, &p.here, shared)?;
     if let Some(other) = &p.other {
         read_gate(actor, other, shared)?;

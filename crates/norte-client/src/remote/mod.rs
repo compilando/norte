@@ -4207,13 +4207,8 @@ mod tests {
         let inner = test_inner_for(socket);
         let backend = backend_for(Arc::clone(&inner));
         backend.establish(false).await.expect("handshake");
-        let params = methods::AiRunParams {
-            messages: Vec::new(),
-            here: VPath::parse("mem:///").expect("wire"),
-            other: None,
-            skill: None,
-            table: None,
-        };
+        let params =
+            methods::AiRunParams::new(Vec::new(), VPath::parse("mem:///").expect("wire"), None);
         assert!(matches!(
             backend.ai_run(&params).await.map(|_| ()),
             Err(Error::Unsupported)

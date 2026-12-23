@@ -1137,6 +1137,21 @@ body {
   margin-left: 4px;
 }
 
+/* The pane's number (ADR 0204): what `@1` names in the assistant. */
+.slot-number {
+  flex: none;
+  margin-right: 0.6ch;
+  padding: 0 0.5ch;
+  border-radius: 3px;
+  background: var(--badge-bg, var(--separator, var(--border)));
+  color: var(--badge-fg, var(--title-fg));
+  font-weight: 600;
+}
+.slot[data-role="active"] .slot-number {
+  background: var(--selection-bg);
+  color: var(--selection-fg);
+}
+
 .slot-columns {
   flex: 0 0 var(--cell-h);
   display: flex;
@@ -2271,6 +2286,25 @@ button.status-item:hover {
   padding-left: 1.1em;
   color: var(--muted, var(--fg));
 }
+/* What a command is for, in the model's words: read before the question. */
+.assistant-ask-why {
+  padding-left: 1.1em;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+/* "▸ show script": a link-like toggle, not one of the answers. */
+.assistant-ask-show {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--info-fg);
+  cursor: pointer;
+}
+.assistant-ask-show:hover,
+.assistant-ask-show:focus-visible {
+  text-decoration: underline;
+}
 /* The file a line runs, as text. */
 .assistant-ask-file {
   margin: 0.2em 0 0.3em 1.1em;
@@ -2412,6 +2446,40 @@ button.status-item:hover {
 }
 .assistant-input::placeholder {
   color: var(--muted, color-mix(in srgb, var(--fg) 55%, transparent));
+}
+/* The panes the next message works on (ADR 0204), above the prompt line. */
+.assistant-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em 0.6em;
+  margin-bottom: 0.45em;
+  font-size: 0.85em;
+}
+.assistant-context[hidden] {
+  display: none;
+}
+.assistant-context-pane {
+  max-width: 28ch;
+  overflow: hidden;
+  padding: 0 0.6ch;
+  border: 1px solid var(--separator, var(--border));
+  border-radius: 3px;
+  color: var(--fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.assistant-context-pane > b {
+  color: var(--title-fg);
+}
+.assistant-context-pane[aria-current="true"] {
+  border-color: var(--border-focus, var(--focus-border));
+}
+.assistant-context-pane[data-reach="out"] {
+  border-style: dashed;
+  color: var(--muted, var(--info-fg));
+}
+.assistant-skill[data-kind="dir"] .assistant-skill-name::after {
+  content: "/";
 }
 .assistant-hint {
   margin-top: 0.45em;

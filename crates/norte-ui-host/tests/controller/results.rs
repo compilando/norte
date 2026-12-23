@@ -673,3 +673,25 @@ async fn a_restored_results_slot_re_runs_even_hidden() {
         "the results tab's root is never listed"
     );
 }
+
+/// Review of ADR 0204: with a results tab active, a message to the
+/// assistant is sent, not dropped without a word.
+#[tokio::test(start_paused = true)]
+async fn the_assistant_works_from_a_results_tab() {
+    let (mut h, fake, _panel, _tab) = with_results_tab().await;
+    h.act(UiAction::Key(norte_ui_host::keys::KeyInput {
+        key: "g".to_owned(),
+        ctrl: true,
+        alt: false,
+        shift: false,
+        meta: false,
+    }))
+    .await;
+    for c in "@hola".chars() {
+        h.act(press(&c.to_string())).await;
+    }
+    h.act(press("Enter")).await;
+    h.settle().await;
+    let calls = fake.ai.calls.lock().expect("lock").clone();
+    assert!(calls.iter().any(|c| c.starts_with("ai_run")), "{calls:?}");
+}

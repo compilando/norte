@@ -4,7 +4,7 @@ expression: terminal.backend().to_string()
 ---
 " Archivo  Operar  Marcar  Ir  Paneles  Pestañas  Buscar  Ver  Herramientas  Ayuda    [|] [-] [=] [#]"
 " Sitios  Visor  Tareas  Info  Árbol  Log  Mapa  Historial  Terminal  Buscar  IA                     "
-"┌ Sitios ──────┐┌/casa───────────────────────────────────┐┌/casa───────────────────────────────────┐"
+"┌ Sitios ──────┐┌@1 /casa────────────────────────────────┐┌@2 /casa────────────────────────────────┐"
 "│▾ Unidades    ││Nombre▲               Tamaño       Fecha││Nombre▲               Tamaño       Fecha│"
 "│ /       38G  ││   f00                   1 B            ││   f00                   1 B            │"
 "│ boot   383M  ││   f01                   1 B            ││   f01                   1 B            │"

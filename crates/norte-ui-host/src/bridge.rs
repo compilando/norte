@@ -684,7 +684,12 @@ use serde::{Deserialize, Serialize};
 ///   `.file_text`, `.writes` and `.writes_warn`; a turn of kind `imported`
 ///   whose `undo` labels the button `assistant_apply` answers with the
 ///   timeline's undo confirmation over the import's range.
-pub const BRIDGE_VERSION: u32 = 132;
+/// - **133**: the assistant works on any open pane (ADR 0204):
+///   `LayoutView.pane_numbers` (`[slot_id, n]`, visible listings only),
+///   `AssistantSlotView.context` (the panes and whether each is in reach)
+///   and `.mentions` (the `@` picker's candidates, filtered by the
+///   renderer like `skills`).
+pub const BRIDGE_VERSION: u32 = 133;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

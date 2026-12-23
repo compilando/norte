@@ -1294,6 +1294,7 @@ fn reference_layout() -> LayoutView {
             panels: false,
         }],
         placements: reference_placements(),
+        pane_numbers: vec![(1, 1), (2, 2)],
     }
 }
 
@@ -3645,7 +3646,7 @@ fn the_corpus_shape_does_not_change_without_bumping_the_bridge() {
     // 122: `PickerView.hint`, the list's keys.
     // 123 (ADR 0194): Settings → AI, its rows and the provider dialog.
     // 129: `View.copy_on_select`.
-    const SHAPE: u64 = 4_232_806_774_341_994_856;
+    const SHAPE: u64 = 4_138_197_875_763_580_837;
 
     let mut paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for file in ["changes.json", "updates.json", "variants.json", "acks.json"] {

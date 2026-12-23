@@ -83,6 +83,26 @@ function firstLine(text: string): string {
   return text.slice(0, end);
 }
 
+/** The pane's number (ADR 0204) at the head of its title, or none. Put
+ *  back on every paint: the title repaints only when its path changes, and
+ *  a renumbering changes no path. */
+function paintPaneNumber(title: HTMLElement, n: number | undefined): void {
+  let badge = title.querySelector<HTMLElement>(":scope > .slot-number");
+  if (n === undefined) {
+    badge?.remove();
+    return;
+  }
+  if (badge === null) {
+    badge = document.createElement("span");
+    badge.className = "slot-number";
+  }
+  badge.textContent = String(n);
+  badge.title = `@${String(n)}`;
+  if (title.firstElementChild !== badge) {
+    title.prepend(badge);
+  }
+}
+
 /*
  * The members are public for TypeScript's sake because `render/*`'s
  * painters reach them through `this: Screen`; outside `src/render*` nobody
@@ -351,6 +371,7 @@ export class Screen {
     // TypeScript a number that already lives in Rust — the same decision in
     // two places.
     const markTarget = view.layout.mark_target ?? false;
+    const numbers = new Map(view.layout.pane_numbers ?? []);
     for (const p of view.layout.placements) {
       const dom = this.slots.get(p.slot_id);
       const slot = view.slots.find((s) => s.slot_id === p.slot_id);
@@ -365,6 +386,7 @@ export class Screen {
         view.layout.tabs.find((g) => g.slot_id === p.slot_id),
       );
       this.paintSlot(dom, slot, view, cell);
+      paintPaneNumber(dom.title, numbers.get(p.slot_id));
     }
     this.paintMenu(view.menu, view.layout_buttons ?? []);
     this.paintPanelBar(view.panel_bar);

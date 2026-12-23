@@ -814,6 +814,7 @@ impl State {
             cells: self.viewport,
             tabs: self.tab_groups(),
             placements,
+            pane_numbers: self.pane_numbers(),
             // Slots that CAN be a target are counted, not the placed ones: a
             // split also carries the status bar and the task strip, and
             // counting them would make "three or more" always hold — which

@@ -9,12 +9,18 @@
 use std::collections::BTreeSet;
 
 use norte_proto::methods::{
-    AI_ANSWER_NOTE_MAX, AI_CHAT_MAX_MESSAGES, AI_CHAT_MAX_TEXT_BYTES, AI_SKILL_NAME_MAX,
-    AiChatMessage, AiChatRole, AiChatTurn, AiCommandKill, AiConsentHow, AiFindQuery, AiRowFailure,
-    AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent, AiRunParams, AiScript, AiScriptLang, AiSkillInfo,
-    AiTable, AiUndoRange, AiWrites,
+    AI_ANSWER_NOTE_MAX, AI_CHAT_MAX_MESSAGES, AI_CHAT_MAX_TEXT_BYTES, AI_MAX_MENTIONS,
+    AI_SKILL_NAME_MAX, AiChatMessage, AiChatRole, AiChatTurn, AiCommandKill, AiConsentHow,
+    AiFindQuery, AiMention, AiRowFailure, AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent, AiRunParams,
+    AiScript, AiScriptLang, AiSkillInfo, AiTable, AiUndoRange, AiWrites,
 };
 use norte_proto::{TaskId, VPath};
+
+mod mentions;
+pub use mentions::{
+    MENTION_MATCHES_MAX, MentionError, MentionItem, PaneRef, PaneWords, PanesCtx,
+    mention_candidates, mention_error_text,
+};
 
 /// What a run is waiting for the reader to say (ADR 0200).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +139,8 @@ pub struct StepRow {
     pub killed: Option<AiCommandKill>,
     /// It needed a terminal: it went to a new tab, not run here.
     pub handed: bool,
+    /// What a `find` looked for (its name pattern), once it is done.
+    pub what: Option<String>,
 }
 
 /// A run's `find` with hits: its query, the count and whether it is a floor.
@@ -266,6 +274,14 @@ pub struct Assistant {
     /// A line the run handed to a terminal tab, `(line, folder)`, until the
     /// frontend opens it.
     handover: Option<(String, VPath)>,
+    /// The panes a message of this conversation mentioned, by slot: they
+    /// stay in reach for the next ones (ADR 0204).
+    reach: BTreeSet<u64>,
+    /// The words that turn "panel 3" into `@3` as it is typed: set, or the
+    /// active language's, read when used so a language switch applies.
+    /// Boxed: the TUI's `App` holds this inline and its futures sit at
+    /// clippy's `large_futures` limit.
+    words: Option<Box<PaneWords>>,
 }
 
 /// `/name rest` → the name and the rest, when the name could be a skill's
@@ -347,16 +363,78 @@ impl Assistant {
         self.cursor = (self.cursor + 1).min(self.turns.len().saturating_sub(1));
     }
 
+    /// Types a character; a space may turn "panel 3" into `@3` when pane 3
+    /// is open (ADR 0204).
+    pub fn push_char_in(&mut self, c: char, ctx: &PanesCtx<'_>) {
+        self.push_char(c);
+        if c != ' ' {
+            return;
+        }
+        let words = match &self.words {
+            Some(w) => mentions::rewrite_words(&self.input, w, ctx),
+            None => mentions::rewrite_words(
+                &self.input,
+                &PaneWords::for_lang(norte_i18n::active()),
+                ctx,
+            ),
+        };
+        if let Some(done) = words {
+            self.input = done;
+        }
+    }
+
+    /// Deletes the last character, or the whole mention it ends.
+    pub fn backspace_in(&mut self, ctx: &PanesCtx<'_>) {
+        match mentions::backspace(&self.input, ctx) {
+            Some(rest) => self.input = rest,
+            None => self.backspace(),
+        }
+    }
+
+    /// The `@` picker's rows for the mention being typed.
+    #[must_use]
+    pub fn mention_matches(&self, ctx: &PanesCtx<'_>) -> Vec<MentionItem> {
+        mentions::matches(&self.input, ctx)
+    }
+
+    /// Tab on a mention: the one match, or the prefix the matches share.
+    pub fn complete_mention(&mut self, ctx: &PanesCtx<'_>) -> bool {
+        match mentions::complete(&self.input, ctx) {
+            Some(done) => {
+                self.input = done;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The panes this conversation mentioned, by slot.
+    #[must_use]
+    pub fn reach(&self) -> &BTreeSet<u64> {
+        &self.reach
+    }
+
+    /// The reader's words for "pane", "left" and "right", instead of the
+    /// active language's.
+    pub fn set_pane_words(&mut self, words: PaneWords) {
+        self.words = Some(Box::new(words));
+    }
+
     /// The reader's Enter: the request to send, or `None` while one is in
     /// flight or there is nothing typed. The history is the newest turns
     /// that fit [`AI_CHAT_MAX_MESSAGES`]; an order goes back as its line,
     /// a failure not at all.
-    pub fn submit(&mut self, here: &VPath, other: Option<&VPath>) -> Option<AiRunParams> {
-        if self.pending.is_some() || self.input.trim().is_empty() {
-            return None;
+    ///
+    /// # Errors
+    /// A mention that cannot be sent ([`MentionError`]): nothing is sent
+    /// and the input stays as it was.
+    pub fn submit(&mut self, ctx: &PanesCtx<'_>) -> Result<Option<AiRunParams>, MentionError> {
+        if self.pending.is_some() || self.input.trim().is_empty() || ctx.active().is_none() {
+            return Ok(None);
         }
+        let scan = mentions::scan(&self.input, ctx)?;
         let text = std::mem::take(&mut self.input);
-        self.ask(&text, here, other)
+        Ok(self.ask_scanned(&text, ctx, scan))
     }
 
     /// A message that does not come from the input (`@` in the box, the
@@ -366,11 +444,31 @@ impl Assistant {
     /// `/name rest` follows skill `name` with `rest` as the message; a name
     /// the listed skills lack, or a broken one, is refused here with why,
     /// and nothing is sent. Before the list arrives the daemon judges it.
-    pub fn ask(&mut self, text: &str, here: &VPath, other: Option<&VPath>) -> Option<AiRunParams> {
+    ///
+    /// # Errors
+    /// As [`Assistant::submit`].
+    pub fn ask(
+        &mut self,
+        text: &str,
+        ctx: &PanesCtx<'_>,
+    ) -> Result<Option<AiRunParams>, MentionError> {
+        let scan = mentions::scan(text, ctx)?;
+        Ok(self.ask_scanned(text, ctx, scan))
+    }
+
+    fn ask_scanned(
+        &mut self,
+        text: &str,
+        ctx: &PanesCtx<'_>,
+        scan: mentions::Scan,
+    ) -> Option<AiRunParams> {
         let text = capped(text.trim(), AI_CHAT_MAX_TEXT_BYTES);
+        let active = ctx.active()?;
         if self.pending.is_some() || text.is_empty() {
             return None;
         }
+        let here = active.path.clone();
+        let other = ctx.other().map(|o| o.path.clone());
         let (skill, body) = match skill_prefix(&text) {
             Some((name, body)) => {
                 if let Some(why) = self.refusal(name) {
@@ -417,10 +515,18 @@ impl Assistant {
         }
         let skip = messages.len().saturating_sub(AI_CHAT_MAX_MESSAGES);
         messages.drain(..skip);
+        // A pane mentioned earlier stays in reach while it is open, under
+        // whatever number it has now; one closed since falls away.
+        self.reach.extend(scan.slots.iter().copied());
+        let mut mentions = scan.mentions;
+        for pane in ctx.panes.iter().filter(|p| self.reach.contains(&p.slot)) {
+            let m = AiMention::Pane { n: pane.n };
+            if !mentions.contains(&m) && mentions.len() < AI_MAX_MENTIONS {
+                mentions.push(m);
+            }
+        }
+        let keep: Vec<u64> = self.reach.iter().copied().collect();
         Some(AiRunParams {
-            messages,
-            here: here.clone(),
-            other: other.cloned(),
             skill,
             // Only one the daemon takes: a table it refuses would fail
             // this request and every later one.
@@ -428,6 +534,9 @@ impl Assistant {
                 .last_table()
                 .filter(|t| t.check_carried().is_ok())
                 .cloned(),
+            panes: mentions::wire_panes(ctx, &keep),
+            mentions,
+            ..AiRunParams::new(messages, here, other)
         })
     }
 
@@ -565,6 +674,7 @@ impl Assistant {
                         row.at_least = *at_least;
                         row.refused = *refused;
                         row.ms = *ms;
+                        row.what = find.as_ref().map(|q| q.name.clone());
                     }
                     if let (Some(q), Some(n)) = (find, count)
                         && *n > 0
@@ -1036,20 +1146,55 @@ fn count_text(n: u64, at_least: bool, lang: norte_i18n::Lang) -> String {
     }
 }
 
-/// One step as a row: `find /d … 212`. Not masked: a name the model chose
-/// is in it, so each frontend masks it as it paints.
+/// One step as a row, as a sentence: `find *.pdf in ~/d → 212 found`,
+/// `run in ~/d`. Not masked: a name the model chose is in it, so each
+/// frontend masks it as it paints. A tool this build does not know keeps
+/// its own name.
 #[must_use]
 pub fn step_line(row: &StepRow, lang: norte_i18n::Lang) -> String {
-    let mut s = row.tool.clone();
-    if let Some(skill) = &row.skill {
-        s.push(' ');
-        s.push_str(skill);
+    let key = format!("assistant-tool-{}", row.tool);
+    // A missing id translates to itself.
+    let known = norte_i18n::t_in(lang, &key);
+    let named = known != key;
+    let verb = if named { known } else { row.tool.clone() };
+    let place = row
+        .path
+        .as_ref()
+        .map(|p| home_tilde(&crate::path_display(p).0, home_display().as_deref()));
+    let mut s = if let Some(skill) = &row.skill {
+        format!("{verb} {skill}")
     } else if let Some(line) = &row.line {
-        s.push(' ');
-        s.push_str(line);
-    } else if let Some(p) = &row.path {
-        s.push(' ');
-        s.push_str(&crate::path_display(p).0);
+        format!("{verb} {line}")
+    } else {
+        match (&row.what, &place) {
+            (Some(what), Some(at)) => format!(
+                "{verb} {}",
+                norte_i18n::ta_in(lang, "assistant-step-in", &[("what", what), ("where", at)])
+            ),
+            (None, Some(at)) if named => {
+                let in_ =
+                    norte_i18n::ta_in(lang, "assistant-step-in", &[("what", ""), ("where", at)]);
+                format!("{verb} {}", in_.trim_start())
+            }
+            (_, Some(at)) => format!("{verb} {at}"),
+            (_, None) => verb,
+        }
+    };
+    if row.what.is_some()
+        && let Some(n) = row.count
+        && !row.refused
+    {
+        s.push_str(" → ");
+        s.push_str(&if n == 1 && !row.at_least {
+            norte_i18n::t_in(lang, "assistant-step-found-one")
+        } else {
+            norte_i18n::ta_in(
+                lang,
+                "assistant-step-found",
+                &[("n", &count_text(n, row.at_least, lang))],
+            )
+        });
+        return s;
     }
     let ended = if row.handed {
         Some(norte_i18n::t_in(lang, "assistant-handover"))
@@ -1137,8 +1282,12 @@ fn asking_of(ask: &AiRunAsk) -> Option<Asking> {
 /// frontend can paint each as it needs — the terminal scrolls `code`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandCard {
-    /// Where, how isolated, for which provider.
+    /// What it is for, in the model's words: read first.
+    pub why: String,
+    /// The question: run it, and where.
     pub head: String,
+    /// How isolated, and who sees what it prints.
+    pub isolation: String,
     /// Where it writes ([`card_writes_line`]).
     pub writes: String,
     /// It writes only new files that can be undone: the one reassuring
@@ -1148,8 +1297,6 @@ pub struct CommandCard {
     /// frontend masks as it paints), or a script's header and masked
     /// code; then the file a line runs, masked, with its header.
     pub code: Vec<String>,
-    /// Why, in the model's words.
-    pub why: String,
     /// The answers on offer, as the terminal's key legend.
     pub answers: String,
 }
@@ -1178,24 +1325,21 @@ pub fn command_card(asking: &Asking, lang: norte_i18n::Lang) -> Option<CommandCa
     } else {
         "assistant-ask-command-not-isolated"
     });
-    let head = norte_i18n::ta_in(
+    let where_ = home_tilde(&crate::path_display(cwd).0, home_display().as_deref());
+    let head = norte_i18n::ta_in(lang, "assistant-ask-command", &[("cwd", &where_)]);
+    let isolation = norte_i18n::ta_in(
         lang,
-        "assistant-ask-command",
+        "assistant-ask-command-isolation",
         &[
-            ("cwd", &crate::path_display(cwd).0),
             ("isolation", &isolation),
-            ("provider", provider),
+            ("provider", &provider_display(provider)),
         ],
     );
     let mut code = Vec::new();
     match script {
         // Every line of the code that would run, masked.
         Some(s) => {
-            code.push(norte_i18n::ta_in(
-                lang,
-                "assistant-card-script",
-                &[("lang", script_lang_name(s.lang))],
-            ));
+            code.push(script_header(s, lang));
             code.extend(masked_lines(&s.body));
         }
         // Every byte of it, a row per line of it.
@@ -1213,29 +1357,47 @@ pub fn command_card(asking: &Asking, lang: norte_i18n::Lang) -> Option<CommandCa
         "assistant-ask-command-always",
         &[("programs", &programs.join(" "))],
     );
-    let no = t("assistant-ask-no-note");
     Some(CommandCard {
+        why: why.clone(),
         head,
+        isolation,
         writes: card_writes_line(*writes, *sandboxed, lang),
         writes_safe: *writes == AiWrites::Out && *sandboxed,
         code,
-        why: norte_i18n::ta_in(lang, "assistant-ask-command-why", &[("why", why)]),
-        answers: if *offers_always {
-            format!("1 {} · 2 {always} · 3 {no}", t("assistant-ask-once"))
-        } else {
-            format!("1 {} · 3 {no}", t("assistant-ask-once"))
-        },
+        answers: answers_legend(
+            &t("assistant-ask-run"),
+            offers_always.then_some(always.as_str()),
+            &t("assistant-ask-no-note"),
+        ),
     })
 }
 
-/// A command card as rows: head, where it writes, the code, why, answers.
+/// A script's header: `Python script · 12 lines`.
+#[must_use]
+pub fn script_header(s: &norte_proto::methods::AiScript, lang: norte_i18n::Lang) -> String {
+    let n = s.body.lines().count();
+    norte_i18n::ta_in(
+        lang,
+        if n == 1 {
+            "assistant-card-script-one"
+        } else {
+            "assistant-card-script"
+        },
+        &[
+            ("lang", script_lang_display(s.lang)),
+            ("lines", &n.to_string()),
+        ],
+    )
+}
+
+/// A command card as rows: why, the question, isolation, where it writes,
+/// the code, answers.
 fn command_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
     let Some(c) = command_card(asking, lang) else {
         return Vec::new();
     };
-    let mut lines = vec![c.head, c.writes];
+    let mut lines = vec![c.why, c.head, c.isolation, c.writes];
     lines.extend(c.code);
-    lines.push(c.why);
     lines.push(c.answers);
     lines
 }
@@ -1256,13 +1418,51 @@ pub fn card_writes_line(writes: AiWrites, sandboxed: bool, lang: norte_i18n::Lan
     )
 }
 
-/// How a card names a script's language.
+/// A folder as the reader says it: `~/Downloads` under their home.
 #[must_use]
-pub fn script_lang_name(l: AiScriptLang) -> &'static str {
+pub fn home_tilde(display: &str, home: Option<&str>) -> String {
+    let Some(home) = home.filter(|h| !h.is_empty() && *h != "/") else {
+        return display.to_owned();
+    };
+    match display.strip_prefix(home) {
+        Some("") => "~".to_owned(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => display.to_owned(),
+    }
+}
+
+/// This process's home folder, for display only (lossy).
+fn home_display() -> Option<String> {
+    std::env::home_dir().map(|h| h.to_string_lossy().into_owned())
+}
+
+/// A provider's name as its maker spells it, when it is one of the known
+/// ones; the reader's own name for it otherwise.
+#[must_use]
+pub fn provider_display(name: &str) -> String {
+    let known = match name {
+        "openai" => "OpenAI",
+        "openrouter" => "OpenRouter",
+        "anthropic" => "Anthropic",
+        "claude" => "Claude",
+        "ollama" => "Ollama",
+        "gemini" => "Gemini",
+        "vertex" => "Vertex AI",
+        "mistral" => "Mistral",
+        "groq" => "Groq",
+        "deepseek" => "DeepSeek",
+        _ => return name.to_owned(),
+    };
+    known.to_owned()
+}
+
+/// A script's language as a person names it.
+#[must_use]
+pub fn script_lang_display(l: AiScriptLang) -> &'static str {
     match l {
-        AiScriptLang::Sh => "sh",
-        AiScriptLang::Python => "python",
-        AiScriptLang::Powershell => "powershell",
+        AiScriptLang::Sh => "shell",
+        AiScriptLang::Python => "Python",
+        AiScriptLang::Powershell => "PowerShell",
         AiScriptLang::Unknown => "?",
     }
 }
@@ -1391,20 +1591,11 @@ pub fn ask_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
                     &[("n", &more.to_string())],
                 ));
             }
-            lines.push(if *offers_always {
-                format!(
-                    "1 {} · 2 {} · 3 {}",
-                    t("assistant-ask-once"),
-                    t("assistant-ask-always"),
-                    t("assistant-ask-no")
-                )
-            } else {
-                format!(
-                    "1 {} · 3 {}",
-                    t("assistant-ask-once"),
-                    t("assistant-ask-no")
-                )
-            });
+            lines.push(answers_legend(
+                &t("assistant-ask-once"),
+                offers_always.then(|| t("assistant-ask-always")).as_deref(),
+                &t("assistant-ask-no"),
+            ));
             lines
         }
         Asking::Command { .. } => command_lines(asking, lang),
@@ -1423,13 +1614,31 @@ pub fn ask_lines(asking: &Asking, lang: norte_i18n::Lang) -> Vec<String> {
             };
             vec![
                 line,
-                format!(
-                    "1 {} · 3 {}",
-                    t("assistant-ask-continue"),
-                    t("assistant-ask-stop")
-                ),
+                answers_legend(&t("assistant-ask-continue"), None, &t("assistant-ask-stop")),
             ]
         }
+    }
+}
+
+/// A card's key legend, numbered with no gap: `1 yes · 2 always · 3 no`,
+/// or `1 yes · 2 no` when there is no "always" ([`digit_answer`]).
+#[must_use]
+pub fn answers_legend(yes: &str, always: Option<&str>, no: &str) -> String {
+    match always {
+        Some(always) => format!("1 {yes} · 2 {always} · 3 {no}"),
+        None => format!("1 {yes} · 2 {no}"),
+    }
+}
+
+/// The answer a digit gives a card: 1 yes; 2 "always" where offered, else
+/// no; 3 always no, so the old habit still says no.
+#[must_use]
+pub fn digit_answer(c: char, offers_always: bool) -> Option<AiRunAnswer> {
+    match c {
+        '1' => Some(AiRunAnswer::Once),
+        '2' if offers_always => Some(AiRunAnswer::Always),
+        '2' | '3' => Some(AiRunAnswer::No),
+        _ => None,
     }
 }
 
@@ -1502,6 +1711,23 @@ mod tests {
         VPath::parse("file:///home").expect("vpath")
     }
 
+    /// A message from `here()`, one pane, no mentions.
+    trait OnePane {
+        fn submit2(&mut self) -> Option<AiRunParams>;
+        fn ask2(&mut self, text: &str) -> Option<AiRunParams>;
+    }
+
+    impl OnePane for Assistant {
+        fn submit2(&mut self) -> Option<AiRunParams> {
+            self.submit(&PanesCtx::two(&here(), None))
+                .expect("no mention")
+        }
+        fn ask2(&mut self, text: &str) -> Option<AiRunParams> {
+            self.ask(text, &PanesCtx::two(&here(), None))
+                .expect("no mention")
+        }
+    }
+
     fn typed(a: &mut Assistant, s: &str) {
         a.push_str(s);
     }
@@ -1510,12 +1736,12 @@ mod tests {
     fn submit_sends_the_history_and_where_the_reader_is() {
         let mut a = Assistant::default();
         typed(&mut a, "hola");
-        let p = a.submit(&here(), None).expect("request");
+        let p = a.submit2().expect("request");
         assert_eq!(p.messages.len(), 1);
         assert_eq!(p.here, here());
         a.land(Ok(AiChatTurn::Answer { text: "hi".into() }));
         typed(&mut a, "copy the pdfs");
-        let p = a.submit(&here(), None).expect("request");
+        let p = a.submit2().expect("request");
         let roles: Vec<AiChatRole> = p.messages.iter().map(|m| m.role).collect();
         assert_eq!(
             roles,
@@ -1527,9 +1753,9 @@ mod tests {
     fn a_second_submit_while_pending_sends_nothing() {
         let mut a = Assistant::default();
         typed(&mut a, "one");
-        assert!(a.submit(&here(), None).is_some());
+        assert!(a.submit2().is_some());
         typed(&mut a, "two");
-        assert!(a.submit(&here(), None).is_none());
+        assert!(a.submit2().is_none());
         assert_eq!(a.input(), "two", "what was typed is kept");
     }
 
@@ -1537,14 +1763,14 @@ mod tests {
     fn nothing_typed_sends_nothing() {
         let mut a = Assistant::default();
         typed(&mut a, "   ");
-        assert!(a.submit(&here(), None).is_none());
+        assert!(a.submit2().is_none());
     }
 
     #[test]
     fn apply_takes_the_order_under_the_cursor() {
         let mut a = Assistant::default();
         typed(&mut a, "copy");
-        let _ = a.submit(&here(), None);
+        let _ = a.submit2();
         a.land(Ok(AiChatTurn::Order {
             text: "sel *.pdf | cp >other".into(),
             note: "n".into(),
@@ -1572,11 +1798,11 @@ mod tests {
     fn ask_never_parks_text_while_a_turn_is_in_flight() {
         let mut a = Assistant::default();
         typed(&mut a, "half typed");
-        assert!(a.ask("a", &here(), None).is_some());
+        assert!(a.ask2("a").is_some());
         assert_eq!(a.input(), "half typed", "the input is not touched");
-        assert!(a.ask("b", &here(), None).is_none(), "refused while pending");
+        assert!(a.ask2("b").is_none(), "refused while pending");
         a.land(Ok(AiChatTurn::Answer { text: "ok".into() }));
-        let p = a.ask("c", &here(), None).expect("request");
+        let p = a.ask2("c").expect("request");
         assert_eq!(p.messages.last().map(|m| m.text.as_str()), Some("c"));
         assert!(p.messages.iter().all(|m| m.text != "b" && m.text != "bc"));
     }
@@ -1585,11 +1811,11 @@ mod tests {
     fn a_failure_is_shown_but_never_sent_back() {
         let mut a = Assistant::default();
         typed(&mut a, "one");
-        let _ = a.submit(&here(), None);
+        let _ = a.submit2();
         a.land(Err("AI is off".into()));
         assert!(!a.pending());
         typed(&mut a, "two");
-        let p = a.submit(&here(), None).expect("request");
+        let p = a.submit2().expect("request");
         assert!(p.messages.iter().all(|m| m.text != "AI is off"));
         assert_eq!(p.messages.len(), 2);
     }
@@ -1598,7 +1824,7 @@ mod tests {
     fn a_turn_of_a_later_kind_says_it_needs_a_newer_norte() {
         let mut a = Assistant::default();
         typed(&mut a, "one");
-        let _ = a.submit(&here(), None);
+        let _ = a.submit2();
         a.land(Ok(AiChatTurn::Unknown));
         assert!(!a.pending());
         assert!(
@@ -1611,13 +1837,13 @@ mod tests {
         let mut a = Assistant::default();
         for i in 0..30 {
             typed(&mut a, &format!("q{i}"));
-            let _ = a.submit(&here(), None);
+            let _ = a.submit2();
             a.land(Ok(AiChatTurn::Answer {
                 text: format!("a{i}"),
             }));
         }
         typed(&mut a, "last");
-        let p = a.submit(&here(), None).expect("request");
+        let p = a.submit2().expect("request");
         assert_eq!(p.messages.len(), AI_CHAT_MAX_MESSAGES);
         assert_eq!(p.messages.last().map(|m| m.text.as_str()), Some("last"));
     }
@@ -1654,7 +1880,7 @@ mod tests {
     fn an_answer_drops_markdown_emphasis() {
         let mut a = Assistant::default();
         typed(&mut a, "x");
-        a.submit(&here(), None).expect("request");
+        a.submit2().expect("request");
         a.land(Ok(AiChatTurn::Answer {
             text: "## Files\n- **Dónde cabe Zen**: a page\n* __init__.py".into(),
         }));
@@ -1713,7 +1939,7 @@ mod tests {
     #[test]
     fn a_cancelled_turn_drops_its_late_answer() {
         let mut a = Assistant::default();
-        a.ask("one", &here(), None).expect("request");
+        a.ask2("one").expect("request");
         let first = a.generation();
         assert!(a.cancel(norte_i18n::Lang::En));
         assert!(!a.pending());
@@ -1727,7 +1953,7 @@ mod tests {
         );
         assert_eq!(a.turns().len(), 2, "the late answer is dropped");
 
-        a.ask("two", &here(), None).expect("request");
+        a.ask2("two").expect("request");
         a.land_for(
             first,
             Ok(AiChatTurn::Answer {
@@ -1748,7 +1974,7 @@ mod tests {
     fn the_conversation_is_capped() {
         let mut a = Assistant::default();
         for i in 0..MAX_TURNS {
-            a.ask(&format!("q{i}"), &here(), None).expect("request");
+            a.ask2(&format!("q{i}")).expect("request");
             a.land(Ok(AiChatTurn::Answer { text: "a".into() }));
         }
         assert_eq!(a.turns().len(), MAX_TURNS);
@@ -1761,7 +1987,7 @@ mod tests {
     #[test]
     fn an_order_keeps_its_number_across_the_cap() {
         let mut a = Assistant::default();
-        a.ask("q", &here(), None).expect("request");
+        a.ask2("q").expect("request");
         a.land(Ok(AiChatTurn::Order {
             text: "sel *".into(),
             note: String::new(),
@@ -1769,12 +1995,12 @@ mod tests {
         let abs = a.first() + 1;
         assert_eq!(a.actionable_numbered(abs), Some(Actionable::Order("sel *")));
         for _ in 0..MAX_TURNS / 2 - 1 {
-            a.ask("q", &here(), None).expect("request");
+            a.ask2("q").expect("request");
             a.land(Ok(AiChatTurn::Answer { text: "a".into() }));
         }
         assert_eq!(a.first(), 0, "nothing dropped yet");
         assert_eq!(a.actionable_numbered(abs), Some(Actionable::Order("sel *")));
-        a.ask("q", &here(), None).expect("request");
+        a.ask2("q").expect("request");
         a.land(Ok(AiChatTurn::Answer { text: "a".into() }));
         assert_eq!(a.first(), 2);
         assert_eq!(a.actionable_numbered(abs), None, "dropped: found nothing");
@@ -1787,7 +2013,7 @@ mod tests {
     #[test]
     fn a_command_turn_is_actionable_and_goes_back_as_its_line() {
         let mut a = Assistant::default();
-        a.ask("disk?", &here(), None).expect("request");
+        a.ask2("disk?").expect("request");
         a.land(Ok(AiChatTurn::Command {
             shell: "sh".into(),
             line: "df -h".into(),
@@ -1807,12 +2033,12 @@ mod tests {
             a.actionable_numbered(abs),
             Some(Actionable::Command("df -h"))
         );
-        let p = a.ask("thanks", &here(), None).expect("request");
+        let p = a.ask2("thanks").expect("request");
         assert_eq!(p.messages[1].role, AiChatRole::Assistant);
         assert_eq!(p.messages[1].text, "df -h");
         for _ in 0..MAX_TURNS {
             a.land(Ok(AiChatTurn::Answer { text: "a".into() }));
-            a.ask("q", &here(), None).expect("request");
+            a.ask2("q").expect("request");
         }
         assert_eq!(a.actionable_numbered(abs), None, "dropped: found nothing");
     }
@@ -1892,7 +2118,7 @@ mod tests {
     #[test]
     fn a_slash_name_picks_the_skill_and_sends_the_rest() {
         let mut a = with_skills();
-        let p = a.ask("/count pdfs here", &here(), None).expect("request");
+        let p = a.ask2("/count pdfs here").expect("request");
         assert_eq!(p.skill.as_deref(), Some("count"));
         assert_eq!(
             p.messages.last().map(|m| m.text.as_str()),
@@ -1904,10 +2130,10 @@ mod tests {
     #[test]
     fn an_unknown_skill_is_refused_without_a_request() {
         let mut a = with_skills();
-        assert!(a.ask("/nope pdfs", &here(), None).is_none());
+        assert!(a.ask2("/nope pdfs").is_none());
         assert!(!a.pending());
         assert!(matches!(a.turns().last(), Some(Turn::Failed(why)) if why.contains("nope")));
-        assert!(a.ask("/bad pdfs", &here(), None).is_none(), "broken");
+        assert!(a.ask2("/bad pdfs").is_none(), "broken");
         assert!(matches!(a.turns().last(), Some(Turn::Failed(why)) if why.contains("bad")));
     }
 
@@ -1916,7 +2142,7 @@ mod tests {
     #[test]
     fn a_broken_skill_says_why() {
         let mut a = with_skills();
-        assert!(a.ask("/bad pdfs", &here(), None).is_none());
+        assert!(a.ask2("/bad pdfs").is_none());
         assert!(
             matches!(a.turns().last(), Some(Turn::Failed(why)) if why.contains("no front matter")),
             "{:?}",
@@ -1929,7 +2155,7 @@ mod tests {
     #[test]
     fn a_skill_before_the_list_arrives_is_left_to_the_daemon() {
         let mut a = Assistant::default();
-        let p = a.ask("/largest here", &here(), None).expect("request");
+        let p = a.ask2("/largest here").expect("request");
         assert_eq!(p.skill.as_deref(), Some("largest"));
         assert!(a.skills_unknown());
         a.set_skills(Vec::new());
@@ -1940,7 +2166,7 @@ mod tests {
     #[test]
     fn a_path_is_not_a_skill() {
         let mut a = with_skills();
-        let p = a.ask("/home/x what is it", &here(), None).expect("request");
+        let p = a.ask2("/home/x what is it").expect("request");
         assert_eq!(p.skill, None);
         assert_eq!(p.messages[0].text, "/home/x what is it");
     }
@@ -1948,7 +2174,7 @@ mod tests {
     #[test]
     fn live_steps_follow_the_events_of_the_current_run_only() {
         let mut a = Assistant::default();
-        a.ask("x", &here(), None).expect("request");
+        a.ask2("x").expect("request");
         let generation = a.generation();
         a.on_events(generation - 1, &[step(1, "list")]);
         assert!(a.live_steps().is_empty(), "an earlier run's event");
@@ -1961,7 +2187,7 @@ mod tests {
     #[test]
     fn landing_files_the_steps_before_the_answer() {
         let mut a = Assistant::default();
-        a.ask("pdfs?", &here(), None).expect("request");
+        a.ask2("pdfs?").expect("request");
         let generation = a.generation();
         a.on_events(
             generation,
@@ -1998,7 +2224,7 @@ mod tests {
     fn a_find_with_hits_is_actionable_and_one_without_is_not() {
         for (count, actionable) in [(3, true), (0, false)] {
             let mut a = Assistant::default();
-            a.ask("pdfs?", &here(), None).expect("request");
+            a.ask2("pdfs?").expect("request");
             let generation = a.generation();
             a.on_events(
                 generation,
@@ -2021,13 +2247,13 @@ mod tests {
     #[test]
     fn steps_are_not_sent_back_to_the_model() {
         let mut a = Assistant::default();
-        a.ask("pdfs?", &here(), None).expect("request");
+        a.ask2("pdfs?").expect("request");
         let generation = a.generation();
         a.on_events(
             generation,
             &[step(1, "list"), done(1, 1, None), answer("ok")],
         );
-        let p = a.ask("more", &here(), None).expect("request");
+        let p = a.ask2("more").expect("request");
         let roles: Vec<AiChatRole> = p.messages.iter().map(|m| m.role).collect();
         assert_eq!(
             roles,
@@ -2056,7 +2282,7 @@ mod tests {
     #[test]
     fn only_a_steps_turn_unfolds() {
         let mut a = Assistant::default();
-        a.ask("x", &here(), None).expect("request");
+        a.ask2("x").expect("request");
         let generation = a.generation();
         a.on_events(
             generation,
@@ -2093,7 +2319,7 @@ mod tests {
     #[test]
     fn an_ask_shows_a_card_until_answered() {
         let mut a = Assistant::default();
-        a.ask("lee", &here(), None).expect("request");
+        a.ask2("lee").expect("request");
         assert_eq!(a.answer(AiRunAnswer::Once), None, "nothing asks yet");
         a.on_events(a.generation(), &[step(1, "read"), consent_ask(4)]);
         assert!(matches!(a.asking(), Some(Asking::Consent { files: 2, .. })));
@@ -2108,7 +2334,7 @@ mod tests {
     #[test]
     fn always_is_not_offered_for_a_cap() {
         let mut a = Assistant::default();
-        a.ask("lee", &here(), None).expect("request");
+        a.ask2("lee").expect("request");
         let cap = AiRunEvent::Ask {
             id: 2,
             ask: AiRunAsk::Cap {
@@ -2134,7 +2360,7 @@ mod tests {
     #[test]
     fn a_fresh_card_is_not_ready_for_keys() {
         let mut a = Assistant::default();
-        a.ask("lee", &here(), None).expect("request");
+        a.ask2("lee").expect("request");
         assert!(!a.answer_ready(), "nothing asks");
         a.on_events(a.generation(), &[consent_ask(1)]);
         assert!(!a.answer_ready(), "just appeared");
@@ -2147,7 +2373,7 @@ mod tests {
     #[test]
     fn always_is_not_offered_when_the_model_chose_the_skill() {
         let mut a = Assistant::default();
-        a.ask("lee", &here(), None).expect("request");
+        a.ask2("lee").expect("request");
         a.on_events(a.generation(), &[consent_ask_with(3, false)]);
         let asking = a.asking().expect("asking").clone();
         assert!(!asking.offers_always());
@@ -2163,7 +2389,7 @@ mod tests {
     #[test]
     fn egress_lands_with_the_turn() {
         let mut a = Assistant::default();
-        a.ask("lee", &here(), None).expect("request");
+        a.ask2("lee").expect("request");
         let egress = AiRunEvent::Egress {
             provider: "claude".into(),
             files: 2,
@@ -2197,7 +2423,7 @@ mod tests {
     #[test]
     fn a_cancel_after_a_read_still_says_what_left() {
         let mut a = Assistant::default();
-        a.ask("lee", &here(), None).expect("request");
+        a.ask2("lee").expect("request");
         let said = |files| AiRunEvent::Egress {
             provider: "claude".into(),
             files,
@@ -2226,10 +2452,10 @@ mod tests {
     #[test]
     fn a_stale_ask_is_dropped() {
         let mut a = Assistant::default();
-        a.ask("lee", &here(), None).expect("request");
+        a.ask2("lee").expect("request");
         let old = a.generation();
         a.cancel(norte_i18n::Lang::En);
-        a.ask("otra", &here(), None).expect("request");
+        a.ask2("otra").expect("request");
         a.on_events(old, &[consent_ask(1)]);
         assert!(a.asking().is_none());
         a.on_events(a.generation(), &[consent_ask(1)]);
@@ -2243,7 +2469,7 @@ mod tests {
 
     fn command_card(sandboxed: bool, offers_always: bool) -> Assistant {
         let mut a = Assistant::default();
-        a.ask("junta las capturas", &here(), None).expect("request");
+        a.ask2("junta las capturas").expect("request");
         let ask = AiRunEvent::Ask {
             id: 7,
             ask: AiRunAsk::Command {
@@ -2271,7 +2497,7 @@ mod tests {
     /// A card for `ask`, as the run would send it.
     fn card_for(ask: AiRunAsk) -> Vec<String> {
         let mut a = Assistant::default();
-        a.ask("haz", &here(), None).expect("request");
+        a.ask2("haz").expect("request");
         a.on_events(
             a.generation(),
             &[step(1, "run"), AiRunEvent::Ask { id: 7, ask }],
@@ -2336,7 +2562,7 @@ mod tests {
         };
         let lines = card_for(ask_with(Some(script), AiWrites::Out, true, None));
         let all = lines.join("\n");
-        assert!(all.contains("python script"), "{all}");
+        assert!(all.contains("Python script · 2 lines"), "{all}");
         assert!(all.contains("print('a')"), "{all}");
         assert!(!all.contains('\u{202e}'), "{all}");
         let lines = card_for(ask_with(
@@ -2374,7 +2600,7 @@ mod tests {
     #[test]
     fn an_import_is_a_turn_with_its_undo() {
         let mut a = Assistant::default();
-        a.ask("haz", &here(), None).expect("request");
+        a.ask2("haz").expect("request");
         a.on_events(a.generation(), &[step(1, "run"), imported(1, 3)]);
         a.land(Ok(AiChatTurn::Answer {
             text: "hecho".into(),
@@ -2423,7 +2649,7 @@ mod tests {
         );
         assert!(summary.contains('1') && summary.contains('2'), "{summary}");
         let mut b = Assistant::default();
-        b.ask("haz", &here(), None).expect("request");
+        b.ask2("haz").expect("request");
         b.on_events(b.generation(), &[step(1, "run"), imported(1, 5)]);
         b.land(Ok(AiChatTurn::Answer {
             text: "hecho".into(),
@@ -2438,7 +2664,7 @@ mod tests {
             "{}",
             imported_summary(five, EN)
         );
-        let next = a.ask("otra", &here(), None).expect("request");
+        let next = a.ask2("otra").expect("request");
         assert!(
             next.messages.iter().all(|m| !m.text.contains("f0.pdf")),
             "{next:?}"
@@ -2450,7 +2676,7 @@ mod tests {
     #[test]
     fn a_cancelled_run_keeps_no_import_turn_unlanded() {
         let mut a = Assistant::default();
-        a.ask("haz", &here(), None).expect("request");
+        a.ask2("haz").expect("request");
         a.on_events(a.generation(), &[step(1, "run"), imported(1, 1)]);
         assert!(a.cancel(EN));
         assert!(
@@ -2461,7 +2687,7 @@ mod tests {
             a.turns()
         );
         // And the next run starts with none of it live.
-        a.ask("otra", &here(), None).expect("request");
+        a.ask2("otra").expect("request");
         a.land(Ok(AiChatTurn::Answer { text: "ok".into() }));
         let n = a
             .turns()
@@ -2481,13 +2707,106 @@ mod tests {
             for want in [
                 "img2pdf a.png -o b.pdf",
                 "/home/d",
-                "claude",
+                "Claude",
                 "one PDF",
                 &norte_i18n::t_in(EN, says),
             ] {
                 assert!(lines.contains(want), "{want:?} in {lines}");
             }
         }
+    }
+
+    /// 2026-12-23: the card read "? ▸ run in /home/…   sandbox · output
+    /// goes to openai", then the code, and the reason last as "Why: …".
+    /// It now says what it will do, then asks, then what that means.
+    #[test]
+    fn the_command_card_says_why_first_then_asks() {
+        let lines = card(&command_card(true, true));
+        assert_eq!(lines[0], "one PDF");
+        assert_eq!(lines[1], "Run it in /home/d?");
+        assert_eq!(lines[2], "Isolated · Claude will see what it prints");
+        assert!(!lines.iter().any(|l| l.contains("Why:")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_digit_answers_as_its_legend_numbers_it() {
+        assert_eq!(digit_answer('1', false), Some(AiRunAnswer::Once));
+        assert_eq!(digit_answer('2', true), Some(AiRunAnswer::Always));
+        assert_eq!(digit_answer('2', false), Some(AiRunAnswer::No));
+        // The old habit still says no.
+        assert_eq!(digit_answer('3', false), Some(AiRunAnswer::No));
+        assert_eq!(digit_answer('4', true), None);
+    }
+
+    #[test]
+    fn home_reads_as_a_tilde() {
+        assert_eq!(
+            home_tilde("/home/ana/Downloads", Some("/home/ana")),
+            "~/Downloads"
+        );
+        assert_eq!(home_tilde("/home/ana", Some("/home/ana")), "~");
+        assert_eq!(
+            home_tilde("/home/anabel", Some("/home/ana")),
+            "/home/anabel"
+        );
+        assert_eq!(home_tilde("/srv/x", None), "/srv/x");
+    }
+
+    #[test]
+    fn a_known_provider_is_spelt_as_its_maker_does() {
+        assert_eq!(provider_display("openai"), "OpenAI");
+        assert_eq!(provider_display("openrouter"), "OpenRouter");
+        assert_eq!(provider_display("claude"), "Claude");
+        assert_eq!(provider_display("mi-servidor"), "mi-servidor");
+    }
+
+    #[test]
+    fn the_script_header_counts_its_lines() {
+        let asking = Asking::Command {
+            line: String::new(),
+            cwd: VPath::parse("file:///home/d").expect("wire"),
+            why: "unpack".into(),
+            provider: "openai".into(),
+            sandboxed: true,
+            offers_always: false,
+            programs: Vec::new(),
+            script: Some(norte_proto::methods::AiScript {
+                lang: AiScriptLang::Python,
+                body: "import os\nprint(1)\nprint(2)".into(),
+            }),
+            writes: norte_proto::methods::AiWrites::Out,
+            file_text: None,
+        };
+        let c = super::command_card(&asking, EN).expect("a command card");
+        assert_eq!(c.code[0], "Python script · 3 lines");
+    }
+
+    /// The steps read as what was done: "find C10.zip in … → 1 found",
+    /// not "find /home … 1".
+    #[test]
+    fn steps_read_as_sentences() {
+        let mut a = Assistant::default();
+        a.ask2("x").expect("request");
+        a.on_events(
+            a.generation(),
+            &[step(1, "find"), done(1, 5, Some((212, false)))],
+        );
+        assert_eq!(
+            step_line(&a.live_steps()[0], EN),
+            "find *.pdf in /home → 212 found"
+        );
+        a.on_events(
+            a.generation(),
+            &[step(2, "find"), done(2, 5, Some((1, false)))],
+        );
+        assert_eq!(
+            step_line(&a.live_steps()[1], EN),
+            "find *.pdf in /home → 1 found"
+        );
+        a.on_events(a.generation(), &[step(3, "run")]);
+        assert_eq!(step_line(&a.live_steps()[2], EN), "run in /home");
+        a.on_events(a.generation(), &[step(4, "frob")]);
+        assert_eq!(step_line(&a.live_steps()[3], EN), "frob /home");
     }
 
     #[test]
@@ -2497,7 +2816,8 @@ mod tests {
         assert!(last.contains("2 always img2pdf here"), "{last}");
         let lines = card(&command_card(true, false));
         let last = lines.last().expect("answers");
-        assert!(!last.contains("2 "), "{last}");
+        // No gap: the no is 2 when there is no always.
+        assert_eq!(last, "1 Run · 2 No, and I'll say why…");
         assert!(
             command_card(true, true)
                 .asking()
@@ -2538,7 +2858,7 @@ mod tests {
     #[test]
     fn a_handover_is_taken_once() {
         let mut a = Assistant::default();
-        a.ask("instala", &here(), None).expect("request");
+        a.ask2("instala").expect("request");
         let handover = AiRunEvent::Handover {
             line: "sudo apt install img2pdf".into(),
             shell: "sh".into(),
@@ -2562,7 +2882,7 @@ mod tests {
     #[test]
     fn output_updates_the_live_step_tail() {
         let mut a = Assistant::default();
-        a.ask("cuánto ocupa", &here(), None).expect("request");
+        a.ask2("cuánto ocupa").expect("request");
         let started = AiRunEvent::CommandStarted {
             step: 1,
             task: norte_proto::TaskId::new(9),
@@ -2598,7 +2918,7 @@ mod tests {
             (AiCommandKill::Cancel, "assistant-step-killed-cancel"),
         ] {
             let mut a = Assistant::default();
-            a.ask("x", &here(), None).expect("request");
+            a.ask2("x").expect("request");
             let killed = AiRunEvent::CommandDone {
                 step: 1,
                 exit: None,
@@ -2656,7 +2976,7 @@ mod tests {
     #[test]
     fn a_table_lands_between_the_steps_and_the_answer() {
         let mut a = Assistant::default();
-        a.ask("sort these", &here(), None).expect("request");
+        a.ask2("sort these").expect("request");
         ran_a_table(&mut a);
         let kinds: Vec<&str> = a
             .turns()
@@ -2676,19 +2996,19 @@ mod tests {
     #[test]
     fn the_next_request_carries_the_last_table() {
         let mut a = Assistant::default();
-        let first = a.ask("sort these", &here(), None).expect("request");
+        let first = a.ask2("sort these").expect("request");
         assert_eq!(first.table, None, "no table yet");
         ran_a_table(&mut a);
-        let next = a.ask("export it", &here(), None).expect("request");
+        let next = a.ask2("export it").expect("request");
         assert_eq!(next.table, Some(classified()));
     }
 
     #[test]
     fn a_table_is_never_sent_as_a_message() {
         let mut a = Assistant::default();
-        a.ask("sort these", &here(), None).expect("request");
+        a.ask2("sort these").expect("request");
         ran_a_table(&mut a);
-        let next = a.ask("export it", &here(), None).expect("request");
+        let next = a.ask2("export it").expect("request");
         let texts: Vec<&str> = next.messages.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(
             texts,
@@ -2704,7 +3024,7 @@ mod tests {
     #[test]
     fn a_cancelled_run_leaves_no_table() {
         let mut a = Assistant::default();
-        a.ask("sort these", &here(), None).expect("request");
+        a.ask2("sort these").expect("request");
         let g = a.generation();
         a.on_events(g, &[step(1, "classify"), table_event(classified())]);
         assert!(a.cancel(EN));
@@ -2716,7 +3036,7 @@ mod tests {
     #[test]
     fn a_run_that_failed_leaves_no_table() {
         let mut a = Assistant::default();
-        a.ask("sort these", &here(), None).expect("request");
+        a.ask2("sort these").expect("request");
         let g = a.generation();
         a.on_events(g, &[step(1, "classify"), table_event(classified())]);
         a.land_for(g, Err("cancelled".into()));
@@ -2728,14 +3048,14 @@ mod tests {
     #[test]
     fn a_table_the_daemon_would_refuse_is_not_carried() {
         let mut a = Assistant::default();
-        a.ask("sort these", &here(), None).expect("request");
+        a.ask2("sort these").expect("request");
         let mut wide = classified();
         wide.columns = (0..=norte_proto::methods::AI_TABLE_MAX_COLUMNS)
             .map(|i| format!("c{i}"))
             .collect();
         let g = a.generation();
         a.on_events(g, &[step(1, "extract"), table_event(wide), answer("done")]);
-        let next = a.ask("export it", &here(), None).expect("request");
+        let next = a.ask2("export it").expect("request");
         assert_eq!(next.table, None);
     }
 

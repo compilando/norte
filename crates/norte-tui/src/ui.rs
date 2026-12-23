@@ -271,6 +271,7 @@ fn draw_body(frame: &mut Frame<'_>, app: &App) {
                 pane_footer(app, pane, rect.width).as_deref(),
                 app.chrome.dir_indicator(),
                 app.chrome.row_stripes(),
+                u32::try_from(i + 1).ok(),
             );
         }
         if let Some(rect) = cols.get(app.focus()).copied() {

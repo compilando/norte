@@ -1322,9 +1322,11 @@ fn golden_methods() {
     // run carries, each failure category and a later one, alone and nested.
     // 311 → 319: scripts and `$OUT` — a script card, a card showing the
     // file a line runs, each script language and writes mode, the import.
+    // 319 → 322: panes and mentions (ADR 0204) — each mention kind and a
+    // run carrying both.
     assert_eq!(
         fixtures.len(),
-        319,
+        322,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -1432,6 +1434,43 @@ fn check_methods_ai_chat(fixtures: &BTreeMap<String, Value>) {
     );
 }
 
+/// Panes and mentions in a run (1.2.0, ADR 0204): one fixture per mention
+/// kind, and a run that carries both.
+fn check_methods_ai_mentions(
+    fixtures: &BTreeMap<String, Value>,
+    messages: &[norte_proto::methods::AiChatMessage],
+) {
+    use norte_proto::methods::{AiMention, AiPane, AiRunParams};
+    let pane = AiMention::Pane { n: 3 };
+    let path = AiMention::Path {
+        path: vpath("file:///casa/fotos/recibo.pdf"),
+    };
+    check_one(fixtures, "ai_mention_pane", &pane);
+    check_one(fixtures, "ai_mention_path", &path);
+    let open = |n: u32, wire: &str, active: bool| AiPane {
+        n,
+        path: vpath(wire),
+        active,
+    };
+    check_one(
+        fixtures,
+        "ai_run_params_panes",
+        &AiRunParams {
+            panes: vec![
+                open(1, "file:///casa/docs", true),
+                open(2, "file:///casa/fotos", false),
+                open(3, "mem://cubo/2026", false),
+            ],
+            mentions: vec![pane, path],
+            ..AiRunParams::new(
+                messages.to_vec(),
+                vpath("file:///casa/docs"),
+                Some(vpath("file:///casa/fotos")),
+            )
+        },
+    );
+}
+
 /// The assistant's runs (1.1.0): one fixture per event kind and per find
 /// kind, and every skill content and source in one listing.
 fn check_methods_ai_run(fixtures: &BTreeMap<String, Value>) {
@@ -1444,14 +1483,13 @@ fn check_methods_ai_run(fixtures: &BTreeMap<String, Value>) {
         text: "cuántos pdf hay aquí y debajo".to_owned(),
     }];
     let params = |skill: Option<&str>| AiRunParams {
-        messages: messages.clone(),
-        here: vpath("file:///casa/docs"),
-        other: None,
         skill: skill.map(str::to_owned),
-        table: None,
+        ..AiRunParams::new(messages.clone(), vpath("file:///casa/docs"), None)
     };
+    // No panes and no mentions: the 1.1 shape, byte for byte.
     check_one(fixtures, "ai_run_params", &params(None));
     check_one(fixtures, "ai_run_params_skill", &params(Some("count")));
+    check_methods_ai_mentions(fixtures, &messages);
     let query = |kind: AiFindKind| AiFindQuery {
         root: vpath("file:///casa/docs"),
         name: "*.pdf".to_owned(),
@@ -1676,14 +1714,15 @@ fn check_methods_ai_tables(fixtures: &BTreeMap<String, Value>) {
         fixtures,
         "ai_run_params_table",
         &AiRunParams {
-            messages: vec![AiChatMessage {
-                role: AiChatRole::User,
-                text: "exporta eso a csv".to_owned(),
-            }],
-            here: vpath("file:///casa/docs"),
-            other: None,
-            skill: None,
             table: Some(table),
+            ..AiRunParams::new(
+                vec![AiChatMessage {
+                    role: AiChatRole::User,
+                    text: "exporta eso a csv".to_owned(),
+                }],
+                vpath("file:///casa/docs"),
+                None,
+            )
         },
     );
     for (name, failure) in [
@@ -5972,7 +6011,9 @@ fn method_names_frozen() {
     assert_eq!(methods::AI_SECRET_SET, "ai.secret_set");
     assert_eq!(methods::AI_SECRET_FORGET, "ai.secret_forget");
     assert_eq!(methods::AI_RELOAD, "ai.reload");
-    assert_eq!(norte_proto::PROTOCOL_VERSION, "1.1.0");
+    // 1.2.0: no new method. `ai.run` carries the open panes and the
+    // reader's mentions (ADR 0204).
+    assert_eq!(norte_proto::PROTOCOL_VERSION, "1.2.0");
 }
 
 /// An [`Entry`] for a comparison row: the four fields the panel paints,

@@ -204,3 +204,4 @@ edits.
 | [0201](0201-the-assistant-runs-commands-with-permission.md) | The assistant runs commands, with the reader's permission | accepted |
 | [0202](0202-the-assistant-classifies-extracts-and-exports.md) | The assistant classifies, extracts and exports, as a table | accepted |
 | [0203](0203-the-assistant-runs-scripts-and-writes-to-out.md) | The assistant runs scripts and writes to `$OUT`, undoably | accepted |
+| [0204](0204-the-assistant-works-on-any-open-pane.md) | The assistant works on any open pane, and the reader names things with `@` | accepted |

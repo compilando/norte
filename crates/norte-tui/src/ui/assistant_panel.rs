@@ -122,9 +122,15 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
     let width = usize::from(inner.width).saturating_sub(4);
     let a = &app.assistant;
     let (mut lines, selected_from) = conversation(app, width, with_keyboard);
+    let ctx = crate::assistant::panes_ctx(app);
     let mut picker = skill_picker(app, width);
-    // The picker never takes the whole panel: the conversation keeps a row.
-    picker.truncate(usize::from(inner.height).saturating_sub(2));
+    if picker.is_empty() {
+        picker = mention_picker(app, &ctx, width);
+    }
+    // The picker never takes the whole panel: the conversation and the
+    // context line keep a row each.
+    picker.truncate(usize::from(inner.height).saturating_sub(3));
+    picker.push(context_line(app, &ctx, usize::from(inner.width)));
     let below = u16::try_from(picker.len()).unwrap_or(0) + 1;
     let room = usize::from(inner.height.saturating_sub(below));
     // Anchored at the bottom, unless that hides the selected turn's start.
@@ -332,6 +338,65 @@ fn skill_picker(app: &App, width: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
+/// Up to five things `@` could name, under the input: the panes, then the
+/// active listing's entries (ADR 0204).
+fn mention_picker(
+    app: &App,
+    ctx: &norte_frontend::assistant::PanesCtx<'_>,
+    width: usize,
+) -> Vec<Line<'static>> {
+    use norte_frontend::assistant::MentionItem;
+    app.assistant
+        .mention_matches(ctx)
+        .into_iter()
+        .take(5)
+        .map(|m| {
+            let label = match &m {
+                MentionItem::Pane { n, path } => {
+                    format!("@{n} {}", norte_frontend::path_display(path).0)
+                }
+                MentionItem::Entry { .. } => m.insert(),
+            };
+            let text = norte_encoding::mask_terminal_hazards(&label);
+            Line::styled(
+                format!("  {}", head_cells(&text, width)),
+                app.theme.role(Role::Info),
+            )
+        })
+        .collect()
+}
+
+/// The panes the next message works on (ADR 0204): `@1 ~/a  @2 ~/b`, the
+/// active one bold, the ones out of reach muted — mention them to use them.
+fn context_line(
+    app: &App,
+    ctx: &norte_frontend::assistant::PanesCtx<'_>,
+    width: usize,
+) -> Line<'static> {
+    use ratatui::style::Modifier;
+    let reach = app.assistant.reach();
+    let mut spans = vec![Span::raw(" ")];
+    // Each pane gets its share, its path cut from the left: every number
+    // stays in view, which is what the line is for.
+    let share = width.saturating_sub(1) / ctx.panes.len().max(1);
+    for p in &ctx.panes {
+        let n = format!("@{} ", p.n);
+        let room = share.saturating_sub(n.len() + 2);
+        let path = norte_encoding::mask_terminal_hazards(&norte_frontend::path_display(&p.path).0);
+        let text = format!("{n}{}", norte_frontend::display::head_ellipsis(&path, room));
+        let in_reach = p.active || p.other || reach.contains(&p.slot);
+        let mut style = app
+            .theme
+            .role(if in_reach { Role::Regular } else { Role::Muted });
+        if p.active {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        spans.push(Span::styled(text, style));
+        spans.push(Span::raw("  "));
+    }
+    Line::from(spans)
+}
+
 /// The start of `s` that fits `width` cells.
 fn head_cells(s: &str, width: usize) -> String {
     use unicode_width::UnicodeWidthChar;
@@ -478,7 +543,10 @@ fn command_card(
             lines.push(Line::styled(format!("{m}{l}"), style));
         }
     };
+    // What it is for, then the question, then what that means.
+    say(lines, "  ", &card.why, app.theme.role(Role::Regular));
     say(lines, "? ", &card.head, warn);
+    say(lines, "  ", &card.isolation, info);
     let writes = if card.writes_safe { info } else { warn };
     say(lines, "  ", &card.writes, writes);
     // Cut by cells, never re-wrapped: indentation and every space stay.
@@ -505,7 +573,6 @@ fn command_card(
         let more = norte_i18n::ta("assistant-card-more", &[("n", &n)]);
         say(lines, "  ", &more, info);
     }
-    say(lines, "  ", &card.why, warn);
     say(lines, "  ", &card.answers, warn);
 }
 

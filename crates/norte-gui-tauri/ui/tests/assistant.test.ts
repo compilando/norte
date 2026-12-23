@@ -7,7 +7,13 @@ import { describe, expect, it } from "vitest";
 import type { Screen } from "../src/render";
 import { lastActionable, paintAssistant } from "../src/render/assistant";
 import type { SlotDom } from "../src/render/dom";
-import type { AssistantSlotView, AssistantTurnView, UiAction } from "../src/types";
+import type {
+  AssistantPaneView,
+  AssistantSlotView,
+  AssistantTurnView,
+  MentionItemView,
+  UiAction,
+} from "../src/types";
 
 function rig(): { dom: SlotDom; screen: Screen; sent: UiAction[] } {
   const root = document.createElement("section");
@@ -347,6 +353,76 @@ describe("the assistant's steps", () => {
     expect(picker(), "a space ends the name").toEqual([]);
   });
 
+  it("the @ picker lists panes then entries and Tab completes", () => {
+    const { dom, screen } = rig();
+    const mentions: MentionItemView[] = [
+      { label: "@1 ~/casa", insert: "@1", kind: "pane" },
+      { label: "@2 ~/obra", insert: "@2", kind: "pane" },
+      { label: "informe.pdf", insert: "@informe.pdf", kind: "file" },
+      { label: "info", insert: "@info/", kind: "dir" },
+      { label: "notas.txt", insert: "@notas.txt", kind: "file" },
+    ];
+    paintAssistant.call(screen, dom, view({ mentions }));
+    const field = dom.scroller.querySelector(".assistant-input") as HTMLInputElement;
+    const picker = (): string[] =>
+      [...dom.scroller.querySelectorAll(".assistant-skill-name")].map(
+        (e) => e.textContent ?? "",
+      );
+    const type = (s: string): void => {
+      field.value = s;
+      field.dispatchEvent(new Event("input"));
+    };
+    type("copia @");
+    expect(picker(), "panes first").toEqual([
+      "@1 ~/casa",
+      "@2 ~/obra",
+      "informe.pdf",
+      "info",
+      "notas.txt",
+    ]);
+    type("copia @inf");
+    expect(picker()).toEqual(["informe.pdf", "info"]);
+    key(field, "Tab");
+    expect(field.value, "the common prefix, no space").toBe("copia @info");
+    type("copia @no");
+    key(field, "Tab");
+    expect(field.value, "one match: whole, then a space").toBe("copia @notas.txt ");
+    type("ver @info");
+    key(field, "Tab");
+    expect(field.value, "two still match").toBe("ver @info");
+    type("ver @infor");
+    key(field, "Tab");
+    expect(field.value).toBe("ver @informe.pdf ");
+    type("@folder ");
+    expect(picker(), "@folder keeps folders").toEqual(["info"]);
+    type("@pane ");
+    expect(picker(), "@pane keeps panes").toEqual(["@1 ~/casa", "@2 ~/obra"]);
+    type("@fichero ");
+    expect(picker(), "category words are English").toEqual([]);
+    type("@2");
+    key(field, "Tab");
+    expect(field.value).toBe("@2 ");
+  });
+
+  it("says which panes the next message works on", () => {
+    const { dom, screen } = rig();
+    const context: AssistantPaneView[] = [
+      { n: 1, display: "~/casa", active: true, in_reach: true },
+      { n: 2, display: "~/obra", active: false, in_reach: true },
+      { n: 3, display: "sftp://obra/", active: false, in_reach: false },
+    ];
+    paintAssistant.call(screen, dom, view({ context }));
+    const panes = [...dom.scroller.querySelectorAll(".assistant-context-pane")];
+    expect(panes.map((p) => p.textContent)).toEqual([
+      "@1 ~/casa",
+      "@2 ~/obra",
+      "@3 sftp://obra/",
+    ]);
+    expect(panes[0]?.getAttribute("aria-current")).toBe("true");
+    expect((panes[2] as HTMLElement | undefined)?.dataset["reach"]).toBe("out");
+    expect(panes[2]?.getAttribute("title")).toBe("assistant-context-out");
+  });
+
   it("lists a broken skill with its reason and never completes it", () => {
     const { dom, screen } = rig();
     const skills = [
@@ -424,7 +500,7 @@ describe("the assistant's question", () => {
     const buttons = [...dom.scroller.querySelectorAll(".assistant-ask button")];
     expect(buttons.map((b) => b.textContent)).toEqual([
       "1 assistant-ask-continue",
-      "3 assistant-ask-stop",
+      "2 assistant-ask-stop",
     ]);
     (buttons[1] as HTMLButtonElement).click();
     expect(sent).toEqual([{ action: "assistant_answer", slot_id: 7, answer: "no" }]);
@@ -440,7 +516,7 @@ describe("the assistant's question", () => {
     const buttons = [...dom.scroller.querySelectorAll(".assistant-ask button")];
     expect(buttons.map((b) => b.textContent)).toEqual([
       "1 assistant-ask-once",
-      "3 assistant-ask-no",
+      "2 assistant-ask-no",
     ]);
   });
 
@@ -491,12 +567,18 @@ describe("the assistant's question", () => {
     expect(sent).toEqual([]);
   });
 
-  it("on a cap card 2 is not an answer", () => {
+  // The buttons are numbered with no gap: on a cap card 2 is stop, and 3,
+  // the old habit, still is.
+  it("on a cap card 2 stops", () => {
     const { dom, screen, sent } = rig();
     paintAssistant.call(screen, dom, view({ turns: [reader], pending: true, ask: cap }));
     const field = dom.scroller.querySelector("input") as HTMLInputElement;
     key(field, "2");
-    expect(sent).toEqual([]);
+    key(field, "3");
+    expect(sent).toEqual([
+      { action: "assistant_answer", slot_id: 7, answer: "no" },
+      { action: "assistant_answer", slot_id: 7, answer: "no" },
+    ]);
   });
 });
 
@@ -505,7 +587,7 @@ describe("the assistant's question", () => {
 describe("the assistant's command card", () => {
   const line = "img2pdf a.jpg b.jpg -o out.pdf && echo " + "x".repeat(300);
   const command = {
-    lines: ["▸ run in /casa   sandbox · output goes to work", "Why: join them"],
+    lines: ["join them", "Run it in /casa?", "Isolated · work will see what it prints"],
     offers_always: true,
     command: line,
     always: "always img2pdf echo here",
@@ -517,10 +599,14 @@ describe("the assistant's command card", () => {
   it("paints the script body as text", () => {
     const { dom, screen, sent } = rig();
     const script = {
-      lines: ["▸ run in /casa", "Why: rename them"],
+      lines: [
+        "rename them",
+        "Run it in /casa?",
+        "Isolated · work will see what it prints",
+      ],
       offers_always: false,
       body: ["for f in *.jpg", 'do  echo "<b>$f</b>"', "done"],
-      script: "sh script",
+      script: "shell script · 3 lines",
       writes: "Writes in this folder — cannot be undone",
       writes_warn: true,
     };
@@ -532,8 +618,8 @@ describe("the assistant's command card", () => {
     const code = dom.scroller.querySelector(".assistant-ask code") as HTMLElement;
     expect(code.textContent).toBe('for f in *.jpg\ndo  echo "<b>$f</b>"\ndone');
     expect(code.querySelector("b")).toBeNull();
-    expect(dom.scroller.querySelector(".assistant-ask-script")?.textContent).toBe(
-      "sh script",
+    expect(dom.scroller.querySelector(".assistant-ask-script")?.textContent).toContain(
+      "shell script · 3 lines",
     );
     const writes = dom.scroller.querySelector(".assistant-ask-writes") as HTMLElement;
     expect(writes.textContent).toContain("cannot be undone");
@@ -572,9 +658,53 @@ describe("the assistant's command card", () => {
     expect(code.textContent).toBe(line);
     const buttons = [...dom.scroller.querySelectorAll(".assistant-ask button")];
     expect(buttons.map((b) => b.textContent)).toEqual([
-      "1 assistant-ask-once",
+      "1 assistant-ask-run",
       "2 always img2pdf echo here",
       "3 assistant-ask-no-note",
+    ]);
+  });
+
+  // 2026-12-23: the card led with "▸ run in /home/…" and ended with
+  // "Why: …". It reads as a sentence now: why, the question, what that
+  // means; a script folded under its header until Space.
+  it("the card says what it will do first", () => {
+    const { dom, screen } = rig();
+    const script = {
+      lines: [
+        "Unpack the zip",
+        "¿Lo ejecuto en ~/Downloads?",
+        "Aislado · OpenAI verá lo que imprima",
+      ],
+      offers_always: false,
+      body: ["import zipfile", "zipfile.ZipFile('C10.zip').extractall()"],
+      script: "Script de Python · 2 líneas",
+      writes: "Crea ficheros nuevos; podrás deshacerlo",
+      writes_warn: false,
+    };
+    paintAssistant.call(
+      screen,
+      dom,
+      view({ turns: [reader], pending: true, ask: script }),
+    );
+    const card = dom.scroller.querySelector(".assistant-ask") as HTMLElement;
+    const rows = [...card.children].map((c) => c.textContent ?? "");
+    expect(rows[0]).toBe("Unpack the zip");
+    expect(rows[1]).toContain("¿Lo ejecuto en ~/Downloads?");
+    expect(card.textContent).not.toContain("Por qué:");
+    const pre = card.querySelector(".assistant-ask-command") as HTMLElement;
+    expect(pre.hidden).toBe(true);
+    expect(card.querySelector(".assistant-ask-script")?.textContent).toContain(
+      "Script de Python · 2 líneas",
+    );
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    key(field, " ");
+    expect(
+      (dom.scroller.querySelector(".assistant-ask-command") as HTMLElement).hidden,
+    ).toBe(false);
+    const buttons = [...card.querySelectorAll("button[data-answer]")];
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "1 assistant-ask-run",
+      "2 assistant-ask-no-note",
     ]);
   });
 

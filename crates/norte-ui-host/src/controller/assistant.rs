@@ -244,7 +244,120 @@ impl State {
             ask: self.ask_view(),
             running: self.assistant.running_command().is_some(),
             tail: self.command_tail(),
+            context: self.context_view(),
+            mentions: self.mentions_view(),
         }
+    }
+
+    /// The visible listings' numbers, `(slot_id, n)` from 1 in reading
+    /// order (ADR 0204): a slot behind a tab has none. A results tab has
+    /// one, as in the terminal: active, it is where a message works.
+    pub(super) fn pane_numbers(&self) -> Vec<(u32, u32)> {
+        self.tree
+            .slot_ids()
+            .into_iter()
+            .map(|SlotId(id)| id)
+            .filter(|id| !self.hidden(*id) && self.slots.contains_key(id))
+            .zip(1..)
+            .collect()
+    }
+
+    /// The open panes as the assistant takes them (ADR 0204).
+    pub(super) fn panes_ctx(&self) -> norte_frontend::assistant::PanesCtx<'_> {
+        let active = self.active();
+        let numbers = self.pane_numbers();
+        // With the panel focused the target role sits on the listing the
+        // reader came from, which is also `active()`, so `slot_dest` has
+        // nothing. The other pane is then the only other listing, if there
+        // is exactly one; with more, none is guessed (as F5's rule).
+        let other = self.slot_dest().ok().or_else(|| {
+            let mut rest = numbers.iter().map(|(id, _)| *id).filter(|id| *id != active);
+            match (rest.next(), rest.next()) {
+                (Some(id), None) => Some(id),
+                _ => None,
+            }
+        });
+        let panes = numbers
+            .into_iter()
+            .map(|(id, n)| norte_frontend::assistant::PaneRef {
+                slot: u64::from(id),
+                n,
+                path: self.slots[&id].pane.dir().clone(),
+                active: id == active,
+                other: Some(id) == other,
+            })
+            .collect();
+        norte_frontend::assistant::PanesCtx {
+            panes,
+            // Not the `..` row: by name it reads as a child of the folder.
+            entries: self.slot().pane.real_entries(),
+        }
+    }
+
+    /// Adds the assistant panel to `changes` when its context moved since
+    /// it last crossed (ADR 0204): a focus change, a pane opened or closed,
+    /// or the active listing re-listed. The paths that do so do not know
+    /// the panel shows them — the command bar's mechanism.
+    pub(super) fn follow_assistant_context(&mut self, changes: &mut Vec<ViewChange>) {
+        let Some(id) = self.slot_of_kind(KIND) else {
+            self.last_assistant_context = None;
+            return;
+        };
+        let now = (self.context_view(), self.slot().pane.listing_epoch());
+        if self.last_assistant_context.as_deref() == Some(&now) {
+            return;
+        }
+        self.last_assistant_context = Some(Box::new(now));
+        let painted = changes.iter().any(|c| {
+            matches!(c, ViewChange::Slot { slot } if matches!(&**slot, crate::dto::SlotView::Assistant(_)))
+        });
+        if !painted {
+            changes.push(ViewChange::Slot {
+                slot: Box::new(crate::dto::SlotView::Assistant(Box::new(
+                    self.assistant_view(id.0),
+                ))),
+            });
+        }
+    }
+
+    /// The context line: every numbered pane and whether it is in reach.
+    fn context_view(&self) -> Vec<crate::dto::AssistantPaneView> {
+        let ctx = self.panes_ctx();
+        let reach = self.assistant.reach();
+        ctx.panes
+            .iter()
+            .map(|p| crate::dto::AssistantPaneView {
+                n: p.n,
+                display: norte_frontend::path_display(&p.path).0,
+                active: p.active,
+                in_reach: p.active || p.other || reach.contains(&p.slot),
+            })
+            .collect()
+    }
+
+    /// The `@` picker's candidates, sanitized.
+    fn mentions_view(&self) -> Vec<crate::dto::MentionItemView> {
+        use norte_frontend::assistant::MentionItem;
+        let ctx = self.panes_ctx();
+        norte_frontend::assistant::mention_candidates(&ctx, crate::dto::ASSISTANT_MENTION_ENTRIES)
+            .into_iter()
+            .map(|m| {
+                let (label, kind) = match &m {
+                    MentionItem::Pane { n, path } => (
+                        format!("@{n} {}", norte_frontend::path_display(path).0),
+                        "pane",
+                    ),
+                    MentionItem::Entry { name, dir, .. } => {
+                        (name.clone(), if *dir { "dir" } else { "file" })
+                    }
+                };
+                crate::dto::MentionItemView {
+                    label: shown(&label),
+                    insert: shown(&m.insert()),
+                    kind: kind.to_owned(),
+                }
+            })
+            .collect()
     }
 
     /// One turn, numbered `abs`, as the renderer sees it, masked.
@@ -406,8 +519,8 @@ impl State {
             return Some(view);
         };
         // What runs travels apart, whole, to be shown as code: the rows
-        // keep where and how isolated, and why.
-        view.lines = vec![shown(&card.head), shown(&card.why)];
+        // are why, the question (where), and how isolated.
+        view.lines = vec![shown(&card.why), shown(&card.head), shown(&card.isolation)];
         let always = norte_i18n::ta_in(
             self.lang,
             "assistant-ask-command-always",
@@ -419,11 +532,7 @@ impl State {
         match script {
             Some(s) => {
                 view.body = code_rows(&s.body, self.lang);
-                view.script = shown(&norte_i18n::ta_in(
-                    self.lang,
-                    "assistant-card-script",
-                    &[("lang", norte_frontend::assistant::script_lang_name(s.lang))],
-                ));
+                view.script = shown(&norte_frontend::assistant::script_header(s, self.lang));
             }
             None => view.command = norte_encoding::mask_terminal_hazards_keep_lines(line),
         }
@@ -456,17 +565,24 @@ impl State {
         backend: &Arc<dyn HostBackend>,
         mailbox: &mpsc::Sender<Message>,
     ) -> Vec<BridgeEnvelope<UiUpdate>> {
-        let here = self.slot().pane.dir().clone();
-        let other = self.directory_dest().ok();
         // `ask`, not the input buffer: the window's field is the renderer's,
         // so parked text would be invisible and glued onto the next message.
-        let Some(run) = self.assistant.ask(text, &here, other.as_ref()) else {
+        // Taken out for the call: the panes borrow the listing, `ask` the
+        // conversation, and both are `self`'s.
+        let mut assistant = std::mem::take(&mut self.assistant);
+        let asked = assistant.ask(text, &self.panes_ctx());
+        self.assistant = assistant;
+        let run = match asked {
+            Ok(Some(run)) => run,
+            Err(e) => {
+                return self.say_text(norte_frontend::assistant::mention_error_text(
+                    e,
+                    norte_i18n::active(),
+                ));
+            }
             // Busy, or refused with a turn that says why (an unknown skill).
-            return if self.assistant.pending() {
-                self.say("assistant-busy")
-            } else {
-                self.repaint_assistant()
-            };
+            Ok(None) if self.assistant.pending() => return self.say("assistant-busy"),
+            Ok(None) => return self.repaint_assistant(),
         };
         let generation = self.assistant.generation();
         let (stop, stopped) = tokio::sync::oneshot::channel();
