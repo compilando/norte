@@ -60,6 +60,21 @@ enum JournalSource {
     Lazy(Arc<crate::embedded::LazyJournal>),
 }
 
+/// How long an AI request waits for the daemon's deferred keys: past it, it
+/// goes on with what is installed (`Unsupported`, or the gate's "off").
+pub(crate) const AI_SETTLE_MAX: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// `[ai]` still being equipped while this lives: see
+/// [`Engine::begin_ai_settling`]. A drop, a panic included, ends it, so an
+/// equip that dies never leaves the AI waiting forever.
+pub struct AiSettling(Arc<Engine>);
+
+impl Drop for AiSettling {
+    fn drop(&mut self) {
+        self.0.ai_settling.send_replace(false);
+    }
+}
+
 /// Embedded core: registry of providers by scheme + operations. Reads
 /// (`stat`/`list`) are direct; mutations (`copy`/`move_`/`delete`) are Tasks
 /// with progress and cancellation.
@@ -167,6 +182,12 @@ pub struct Engine {
     /// `[ai]` config (opt-in/local-only/denied-paths). Default disabled → the
     /// gate rejects every AI operation.
     ai_config: RwLock<crate::ai::AiConfig>,
+    /// `true` while the daemon resolves `[ai]`'s keys AFTER its bind: what
+    /// asks for AI meanwhile waits in [`Self::ai_settled`] instead of
+    /// finding no provider. Set by [`Self::begin_ai_settling`].
+    ai_settling: tokio::sync::watch::Sender<bool>,
+    /// See [`Self::ai_epoch`].
+    ai_epoch: std::sync::atomic::AtomicU64,
     /// The standing "always" grants for file content (ADR 0200). In memory
     /// until [`Self::set_ai_consent`] gives it the daemon's file.
     ai_consent: Arc<std::sync::Mutex<crate::ai_consent::ConsentStore>>,
@@ -432,6 +453,8 @@ impl Engine {
             ai_embed: RwLock::new(None),
             ai_source: RwLock::new(None),
             ai_config: RwLock::new(crate::ai::AiConfig::default()),
+            ai_settling: tokio::sync::watch::Sender::new(false),
+            ai_epoch: std::sync::atomic::AtomicU64::new(0),
             ai_consent: Arc::new(std::sync::Mutex::new(
                 crate::ai_consent::ConsentStore::in_memory(),
             )),
@@ -1414,6 +1437,51 @@ impl Engine {
         *self.ai_config.write().expect("ai_config lock is sound") = config;
     }
 
+    /// Marks `[ai]` as still being equipped until the returned guard drops:
+    /// every AI entry point waits for it, for at most 15 s.
+    ///
+    /// The daemon takes it BEFORE its bind and equips after it, so the
+    /// keyring — slow on a session just opened — no longer holds the socket
+    /// back.
+    #[must_use = "dropping the guard ends the settling at once"]
+    pub fn begin_ai_settling(self: &Arc<Self>) -> AiSettling {
+        self.ai_settling.send_replace(true);
+        AiSettling(Arc::clone(self))
+    }
+
+    /// Returns once the [`AiSettling`] is gone — at once, unless the daemon
+    /// is still resolving `[ai]`'s keys — or after [`AI_SETTLE_MAX`]. A flag,
+    /// not a count: only `compose` takes one.
+    ///
+    /// Bounded because a locked keyring nobody unlocks never answers, and
+    /// the daemon serves one request at a time per connection: an unbounded
+    /// `ai.status` froze every listing queued behind it.
+    pub(crate) async fn ai_settled(&self) {
+        let mut rx = self.ai_settling.subscribe();
+        // An inner `Err` only if the sender is gone, and `self` owns it.
+        if tokio::time::timeout(AI_SETTLE_MAX, rx.wait_for(|settling| !*settling))
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                "[ai] keys still resolving after {}s: going on without them",
+                AI_SETTLE_MAX.as_secs()
+            );
+        }
+    }
+
+    /// Counts `ai.reload`s, so the daemon's own deferred equip can tell one
+    /// happened after it started and not install over it.
+    pub(crate) fn ai_epoch(&self) -> u64 {
+        self.ai_epoch.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// See [`Self::ai_epoch`].
+    pub(crate) fn bump_ai_epoch(&self) {
+        self.ai_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// The provider rename and organize send names to (`None`: none).
     pub(crate) fn ai_rename_provider(&self) -> Option<norte_ai::SharedAiProvider> {
         self.ai_rename
@@ -1702,6 +1770,7 @@ impl Engine {
             return Err(Error::InvalidPath);
         }
 
+        self.ai_settled().await;
         let provider = self.ai_rename_provider().ok_or(Error::Unsupported)?;
 
         // PRE-content gate: nothing goes out until it passes (spec §9). The
@@ -1864,6 +1933,7 @@ impl Engine {
         if only.len() > norte_proto::methods::AI_RENAME_NAMES_MAX {
             return Err(Error::InvalidPath);
         }
+        self.ai_settled().await;
         let provider = self.ai_rename_provider().ok_or(Error::Unsupported)?;
         // PRE-content gate: nothing goes out until it passes. Organize is
         // evaluated as `Rename` because that is what it is —proposing new
@@ -3558,6 +3628,7 @@ impl Engine {
         actor: crate::journal::Actor,
     ) -> Result<TaskHandle, Error> {
         let index = self.index.clone().ok_or(Error::Unsupported)?;
+        self.ai_settled().await;
         let embedder = self
             .ai_embed
             .read()
@@ -3673,6 +3744,7 @@ impl Engine {
         k: u32,
     ) -> Result<Vec<(VPath, f64)>, Error> {
         let index = self.index.clone().ok_or(Error::Unsupported)?;
+        self.ai_settled().await;
         let embedder = self
             .ai_embed
             .read()

@@ -87,6 +87,7 @@ pub fn check_spec(spec: &AiProviderSpec) -> Result<(), String> {
 /// `[ai]` as the engine has it loaded, with where each key lives.
 #[tracing::instrument(skip_all)]
 pub async fn status(engine: &Engine, config_dir: &Path) -> AiStatusResult {
+    engine.ai_settled().await;
     let cfg = engine.ai_config_snapshot();
     let resolver = SecretResolver::new(config_dir);
     let mut providers = Vec::with_capacity(cfg.providers.len());

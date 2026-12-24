@@ -101,7 +101,9 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
   }
   const metrics: Metrics = { keyToPaint: [], scrollToPaint: [], updates: 0, resyncs: 0 };
   const session = new Session();
+  // Answers when the daemon is up: until then `#starting` holds the window.
   const catalog = await port.catalog();
+  doc.getElementById("starting")?.remove();
   let currentCatalog = catalog;
   // The document's language is the host's, not the `index.html` constant:
   // screen readers, hyphenation and spellcheck follow it.
@@ -823,6 +825,7 @@ if (typeof document !== "undefined" && document.getElementById("screen") !== nul
       // that dies in the terminal tells whoever opened it from a launcher
       // nothing at all), and without this `catch` the user saw an empty
       // window.
+      document.getElementById("starting")?.remove();
       const fatal = document.getElementById("fatal");
       if (fatal !== null) {
         fatal.textContent = e instanceof Error ? e.message : String(e);

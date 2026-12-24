@@ -6279,6 +6279,8 @@ async fn handle_ai_run(
         read_gate(actor, other, shared)?;
     }
     let skills = load_skills(shared).await?;
+    // Here and not inside `ai_run_as`, which is sync: see #64 below.
+    shared.engine.ai_settled().await;
     // Resolved HERE, not in the task: the reader learns at once, and a
     // run that cannot start never shows up in `task.list`.
     if let Some(name) = &p.skill
@@ -6731,6 +6733,7 @@ async fn dispatch_fs_task(
                 zeroize::Zeroize::zeroize(k);
             }
             let key = key?;
+            shared.engine.ai_settled().await;
             let cfg = shared.engine.ai_config_snapshot();
             let loaded = cfg.providers.iter().find(|l| l.name == p.provider.name);
             let dir = ai_config_dir(shared);

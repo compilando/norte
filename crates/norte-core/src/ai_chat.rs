@@ -867,6 +867,10 @@ impl crate::Engine {
         use norte_proto::Error;
         use norte_proto::methods::AiChatTurn;
 
+        tokio::select! {
+            () = self.ai_settled() => {}
+            () = cancel.cancelled() => return Err(Error::Cancelled),
+        }
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }

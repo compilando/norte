@@ -7,6 +7,11 @@
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
+    <!-- What the window shows while its daemon starts: the window opens
+         before startup ends, and the renderer removes this as soon as the
+         catalogue arrives. FIRST, so that anything painted later covers it,
+         the fatal notice included. Only the name: no language is known yet. -->
+    <div id="starting" aria-busy="true">norte</div>
     <main id="screen" role="application" aria-label="norte"></main>
     <!-- The menu bar goes AFTER the screen, and it isn't aesthetic: there is
          no `z-index` anywhere here, so among positioned elements document

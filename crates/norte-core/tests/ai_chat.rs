@@ -95,6 +95,48 @@ fn rig(script: &[&str], local: bool, config: AiConfig) -> Rig {
     }
 }
 
+/// The daemon binds first and resolves `[ai]`'s keys after: a turn asked in
+/// between WAITS for them, it does not answer `Unsupported`.
+///
+/// Single-threaded runtime on purpose: one `yield_now` runs the spawned turn
+/// until it blocks, and without the wait it would have finished right there.
+#[tokio::test]
+async fn a_turn_waits_for_the_keys_the_daemon_is_still_resolving() {
+    let engine = Arc::new(Engine::new());
+    let settling = engine.begin_ai_settling();
+    let turn = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move {
+            engine
+                .ai_chat(&ask("hello"), &CancellationToken::new())
+                .await
+        })
+    };
+    tokio::task::yield_now().await;
+    assert!(!turn.is_finished(), "answered before the keys were there");
+    engine.set_ai_provider(Arc::new(Scripted {
+        replies: Mutex::new(vec![r#"{"kind":"answer","text":"hi"}"#.to_owned()]),
+        local: true,
+        seen: Arc::default(),
+        max_tokens: Arc::default(),
+    }));
+    engine.set_ai_config(enabled());
+    drop(settling);
+    turn.await.expect("join").expect("a turn, not Unsupported");
+}
+
+/// A keyring nobody unlocks never answers: the turn gives up after the
+/// bound, or it held its connection — and every listing behind it — forever.
+#[tokio::test(start_paused = true)]
+async fn a_turn_does_not_wait_forever_for_a_locked_keyring() {
+    let engine = Arc::new(Engine::new());
+    let _settling = engine.begin_ai_settling();
+    let r = engine
+        .ai_chat(&ask("hello"), &CancellationToken::new())
+        .await;
+    assert!(matches!(r, Err(Error::Unsupported)), "{r:?}");
+}
+
 /// `[ai] max_output_tokens` caps what the assistant may ask for: lower
 /// than its own default, it wins.
 #[tokio::test]

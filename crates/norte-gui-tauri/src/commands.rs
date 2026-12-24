@@ -189,28 +189,73 @@ impl Bridge {
     }
 }
 
-/// What the process has: a live bridge, or the reason it does not.
+/// How startup ended: a live bridge, or the reason there is none.
 ///
 /// Starting without a daemon is NOT a window that fails to open: it is a
 /// window that says what happened. That is why the failure is a state and not
 /// an `exit`, and why every command has to know how to answer it.
-pub enum AppState {
+pub enum Booted {
     /// Everything mounted.
     Ready(Box<Bridge>),
     /// Could not start; this is what gets shown.
     Failed(String),
 }
 
+/// What the process has: startup still running, or how it ended.
+///
+/// The window opens BEFORE startup ends: a daemon that takes seconds to
+/// answer — a keyring on a session just opened — used to be seconds with no
+/// window at all, and a click on the launcher that seemed to do nothing.
+pub struct AppState {
+    booted: std::sync::OnceLock<Booted>,
+    done: tokio::sync::watch::Sender<bool>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::starting()
+    }
+}
+
 impl AppState {
-    /// The bridge, or the reason.
+    /// Startup still running.
+    #[must_use]
+    pub fn starting() -> Self {
+        Self {
+            booted: std::sync::OnceLock::new(),
+            done: tokio::sync::watch::Sender::new(false),
+        }
+    }
+
+    /// Startup ended: whoever waits in [`Self::booted_bridge`] goes on. Only
+    /// the first call counts.
+    pub fn finish(&self, booted: Booted) {
+        let _ = self.booted.set(booted);
+        self.done.send_replace(true);
+    }
+
+    /// The bridge, or the reason. While starting, an error: only the
+    /// catalogue is asked for before startup ends, and it waits instead.
     ///
     /// # Errors
     /// The startup message, already ready to paint.
     pub fn bridge(&self) -> Result<&Bridge, String> {
-        match self {
-            Self::Ready(b) => Ok(b),
-            Self::Failed(e) => Err(e.clone()),
+        match self.booted.get() {
+            Some(Booted::Ready(b)) => Ok(b),
+            Some(Booted::Failed(e)) => Err(e.clone()),
+            None => Err("norte is still starting".to_owned()),
         }
+    }
+
+    /// [`Self::bridge`] once startup has ended.
+    ///
+    /// # Errors
+    /// The startup message, already ready to paint.
+    pub async fn booted_bridge(&self) -> Result<&Bridge, String> {
+        let mut rx = self.done.subscribe();
+        // `Err` only if the sender is gone, and `self` owns it.
+        let _ = rx.wait_for(|done| *done).await;
+        self.bridge()
     }
 }
 
@@ -409,5 +454,20 @@ mod tests {
                 generation: 4
             }
         );
+    }
+
+    /// The window opens before startup ends, so the renderer's first call
+    /// WAITS for it; answering "still starting" would paint that as fatal.
+    #[tokio::test]
+    async fn the_first_call_waits_for_startup_to_end() {
+        let state = std::sync::Arc::new(AppState::starting());
+        let waiting = {
+            let state = std::sync::Arc::clone(&state);
+            tokio::spawn(async move { state.booted_bridge().await.err() })
+        };
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished(), "answered before startup ended");
+        state.finish(Booted::Failed("no daemon".to_owned()));
+        assert_eq!(waiting.await.expect("join").as_deref(), Some("no daemon"));
     }
 }

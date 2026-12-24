@@ -7,6 +7,18 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The daemon answers before the keyring does.** It used to read the AI
+  provider's key from the system keyring before opening its socket, and on
+  a session just opened that took seconds — or forever, with a locked
+  keyring nobody unlocks. Now it opens the socket first and listing works
+  at once; only AI requests wait for the key, at most 15 s.
+- **The window opens at once.** It used to appear only once its daemon
+  answered, so a slow start was a click on the launcher that seemed to do
+  nothing; now it opens straight away and shows "norte" until the daemon
+  is up.
+
 ## [1.0.0-beta.2] - 2026-12-24
 
 ### Added
