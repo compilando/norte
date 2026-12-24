@@ -17,6 +17,10 @@ independently through `PROTOCOL_VERSION`.
   the row it used to sit on, so a folder that had gained or lost a file
   meanwhile (your home, typically) put it one off. It now follows the
   entry, in the terminal and in the window.
+- **Going up lands on the folder you left, in big folders too.** In a
+  folder of more than 100 entries (hidden ones count) the one you came
+  from could arrive after the first page, and the cursor ended on another
+  folder.
 
 ## [1.0.0-beta.3] - 2026-12-24
 

@@ -320,6 +320,10 @@ pub struct PaneState {
     /// [`Self::set_listing`], whether or not it matches an entry of the
     /// listing. Identity by byte-exact `VPath`, same as the memory.
     pending_focus: Option<VPath>,
+    /// The entry the cursor was meant to land on that the FIRST page did
+    /// not bring, and the path the cursor sat on instead: a later page
+    /// ([`Self::extend`]) lands it, unless the reader moved meanwhile.
+    seek: Option<(VPath, Option<VPath>)>,
     /// See [`Self::land_on_created`].
     land_on: Option<VPath>,
     /// The listing's chosen sort order (#108 L7). Default = name/asc/dirs-
@@ -426,6 +430,7 @@ impl PaneState {
             skipped: None,
             cursor_memory: Vec::new(),
             pending_focus: None,
+            seek: None,
             land_on: None,
             show_hidden: true,
             hidden_stash: Vec::new(),
@@ -839,26 +844,39 @@ impl PaneState {
         // would start it on a stale row (`begin_results` restores its own).
         // The hint is still CONSUMED: kept, it would survive into the next
         // real listing and land that one on a row asked for long before.
+        self.seek = None;
         let restored = if self.results.is_some() {
             self.pending_focus = None;
             None
         } else {
-            self.pending_focus
+            // What the cursor wants to land on: the child we came up from,
+            // else the entry remembered for this dir (its row as fallback).
+            let remembered = self
+                .cursor_memory
+                .iter()
+                .find(|(d, _, _)| *d == self.dir)
+                .map(|(_, row, at)| (*row, at.clone()));
+            let wanted: Vec<VPath> = self
+                .pending_focus
                 .take()
-                .and_then(|child| self.entries.iter().position(|e| e.path == child))
-                .or_else(|| {
-                    self.cursor_memory
-                        .iter()
-                        .find(|(d, _, _)| *d == self.dir)
-                        .map(|(_, row, at)| {
-                            at.as_ref()
-                                .and_then(|at| self.entries.iter().position(|e| e.path == *at))
-                                .unwrap_or(*row)
-                        })
-                })
+                .into_iter()
+                .chain(remembered.as_ref().and_then(|(_, at)| at.clone()))
+                .collect();
+            let found = wanted
+                .iter()
+                .find_map(|w| self.entries.iter().position(|e| e.path == *w));
+            if found.is_none() {
+                // Not on this page: a paginated listing may bring it later
+                // (`extend`), in `readdir` order.
+                self.seek = wanted.into_iter().next().map(|w| (w, None));
+            }
+            found.or_else(|| remembered.map(|(row, _)| row))
         };
         if let Some(i) = restored {
             self.set_cursor(i);
+        }
+        if let Some((_, sat)) = &mut self.seek {
+            *sat = self.entries.get(self.cursor).map(|e| e.path.clone());
         }
         if self.results.is_none() {
             self.land_if_created();
@@ -1483,6 +1501,14 @@ impl PaneState {
             return;
         }
         let quick_prev = self.quick_selected_path();
+        // The landing the first page could not make: still wanted only if
+        // the cursor is where that landing left it.
+        let under = self.entries.get(self.cursor).map(|e| e.path.clone());
+        let seek = self
+            .seek
+            .take()
+            .filter(|(_, sat)| *sat == under)
+            .map(|(want, _)| want);
         // The cursor AT THE TOP anchors to its POSITION, not the path: a
         // paginated dir's first page arrives in `readdir` order (FS hash),
         // so its first element once sorted is arbitrary. Anchoring it by
@@ -1518,6 +1544,14 @@ impl PaneState {
         self.cursor = anchor
             .and_then(|p| self.entries.iter().position(|e| e.path == p))
             .unwrap_or_else(|| self.cursor.min(self.entries.len().saturating_sub(1)));
+        if let Some(want) = seek {
+            if let Some(i) = self.entries.iter().position(|e| e.path == want) {
+                self.cursor = i;
+            } else {
+                let sat = self.entries.get(self.cursor).map(|e| e.path.clone());
+                self.seek = Some((want, sat));
+            }
+        }
         if let Some(q) = &mut self.quick {
             q.refresh(&self.entries, quick_prev.as_ref());
         }
@@ -1536,6 +1570,7 @@ impl PaneState {
     /// must be COMPLETE, since a partial page would silently discard the
     /// marks it omits.
     pub fn refill(&mut self, entries: Vec<Entry>) {
+        self.seek = None;
         self.end_results();
         self.replace_entries_keeping(entries);
     }
