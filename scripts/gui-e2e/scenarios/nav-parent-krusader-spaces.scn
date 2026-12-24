@@ -1,0 +1,33 @@
+# Up out of a folder in a BIG home: 300 hidden files around it, so in
+# `readdir` order it arrives after the first page (100). With krusader's
+# Backspace and hidden files off, the cursor lands ON it — it used to land
+# on the row it had, which the later pages filled with `driveogm`.
+config quick_search = "filter"
+config show_hidden = false
+config parent_entry = true
+config [keymap]
+config preset = "krusader"
+files 150 .a
+file Descargas/d.txt
+file Documentos/d.txt
+file driveogm/g.txt
+file FLARB LLC/f.txt
+file go/g.txt
+file Imágenes/i.txt
+file snap/s.txt
+file a.txt
+file Zeta.txt
+files 150 .z
+start
+# Rows: .., Descargas, Documentos, FLARB LLC, Imágenes, driveogm, go…
+key Down Down Down
+expect-dom-has cursor FLARB LLC
+key Return
+expect-dom-has active data›FLARB LLC
+key BackSpace
+expect-dom-lacks active FLARB
+expect-dom-has cursor FLARB LLC
+key Return
+key alt+Left
+expect-dom-lacks active FLARB
+expect-dom-has cursor FLARB LLC

@@ -1021,6 +1021,79 @@ fn cursor_memory_follows_the_entry_not_its_row() {
     );
 }
 
+/// Going up into a big folder: its first page comes in `readdir` order and
+/// the folder you left is in a LATER one. The cursor still ends on it — it
+/// used to take the remembered row, and the merge put another entry there
+/// (`FLARB LLC` → `driveogm`, a home of 195 entries, 2026-12-24).
+#[test]
+fn the_wanted_entry_lands_even_from_a_later_page() {
+    let mut p = pane(&["x"]);
+    p.set_listing(vp("mem:///casa/FLARB LLC"), vec![]);
+    p.set_pending_focus(vp("mem:///casa/FLARB LLC"));
+    p.set_listing(
+        vp("mem:///casa"),
+        vec![
+            e("mem:///casa/go", EntryKind::File),
+            e("mem:///casa/Zeta", EntryKind::File),
+        ],
+    );
+    p.set_loading(true);
+    p.extend(vec![
+        e("mem:///casa/driveogm", EntryKind::File),
+        e("mem:///casa/FLARB LLC", EntryKind::File),
+        e("mem:///casa/Descargas", EntryKind::File),
+    ]);
+    assert_eq!(
+        p.cursor_entry().map(|x| x.path.clone()),
+        Some(vp("mem:///casa/FLARB LLC"))
+    );
+}
+
+/// The same through the cursor memory (`nav.back`).
+#[test]
+fn the_remembered_entry_lands_even_from_a_later_page() {
+    let mut p = pane(&["a", "b", "c"]);
+    p.set_cursor(2);
+    p.remember_cursor();
+    p.set_listing(vp("mem:///c"), vec![]);
+    p.remember_cursor();
+    p.set_listing(vp("mem:///"), vec![e("mem:///z", EntryKind::File)]);
+    p.extend(vec![
+        e("mem:///a", EntryKind::File),
+        e("mem:///b", EntryKind::File),
+        e("mem:///c", EntryKind::File),
+    ]);
+    assert_eq!(
+        p.cursor_entry().map(|x| x.path.clone()),
+        Some(vp("mem:///c"))
+    );
+}
+
+/// But a reader who moved before the page arrived is not yanked back.
+#[test]
+fn a_move_before_the_later_page_wins() {
+    let mut p = pane(&["x"]);
+    p.set_pending_focus(vp("mem:///casa/m"));
+    p.set_listing(
+        vp("mem:///casa"),
+        vec![
+            e("mem:///casa/a", EntryKind::File),
+            e("mem:///casa/b", EntryKind::File),
+        ],
+    );
+    let b = p
+        .entries()
+        .iter()
+        .position(|x| x.path == vp("mem:///casa/b"))
+        .expect("b");
+    p.set_cursor(b);
+    p.extend(vec![e("mem:///casa/m", EntryKind::File)]);
+    assert_eq!(
+        p.cursor_entry().map(|x| x.path.clone()),
+        Some(vp("mem:///casa/b"))
+    );
+}
+
 /// And the entry it was on is GONE: the old row still beats the top.
 #[test]
 fn cursor_memory_falls_back_to_the_row_when_the_entry_is_gone() {

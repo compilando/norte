@@ -18,6 +18,7 @@
 #   config <toml line>     appended to norte.toml before the window starts
 #   env <NAME>=<value>     set in the window's environment (GDK_SCALE=2)
 #   file <path>            an empty file under ~/data (folders are made)
+#   files <n> <prefix>     n empty files <prefix>1..n in ~/data
 #   start [dir]            starts the window on ~/data/<dir> (default: ~/data)
 #   restart                stops the window (and its daemon) and starts it
 #                          again WITHOUT a folder, so the session decides
@@ -229,6 +230,7 @@ for scn in "${scenarios[@]}"; do
 		config) printf '%s\n' "$rest" >> "$home/.config/norte/norte.toml" ;;
 		env) extra_env+=(--setenv "${rest%%=*}" "${rest#*=}") ;;
 		file) mkdir -p "$(dirname "$home/data/$rest")" && : > "$home/data/$rest" ;;
+		files) for ((i = 1; i <= pname; i++)); do : > "$home/data/$ptext$i"; done ;;
 		start)
 			launch "/home/ada/data/${rest:-}" || { echo "   the window did not come up"; status=fail; break; }
 			;;
