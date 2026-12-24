@@ -990,6 +990,56 @@ fn cursor_memory_basic_round_trip() {
     assert_eq!(p.cursor(), 2, "restores the cursor remembered for mem:///");
 }
 
+/// Back into a directory that GAINED an entry while you were away: the
+/// cursor comes back to the entry it was on, by its path, not to whatever
+/// now sits at its old row. A home folder changes all the time, and the
+/// index put the cursor one row off.
+#[test]
+fn cursor_memory_follows_the_entry_not_its_row() {
+    let mut p = pane(&["Musica", "Videocapturas", "Zeta"]);
+    p.set_cursor(1);
+    assert_eq!(
+        p.cursor_entry().map(|x| x.path.clone()),
+        Some(vp("mem:///Videocapturas"))
+    );
+    p.remember_cursor();
+    p.set_listing(vp("mem:///Videocapturas"), vec![]);
+    p.remember_cursor();
+    p.set_listing(
+        vp("mem:///"),
+        vec![
+            e("mem:///Descargas", EntryKind::File),
+            e("mem:///Musica", EntryKind::File),
+            e("mem:///Videocapturas", EntryKind::File),
+            e("mem:///Zeta", EntryKind::File),
+        ],
+    );
+    assert_eq!(
+        p.cursor_entry().map(|x| x.path.clone()),
+        Some(vp("mem:///Videocapturas")),
+        "landed on another row"
+    );
+}
+
+/// And the entry it was on is GONE: the old row still beats the top.
+#[test]
+fn cursor_memory_falls_back_to_the_row_when_the_entry_is_gone() {
+    let mut p = pane(&["a", "b", "c", "d"]);
+    p.set_cursor(2);
+    p.remember_cursor();
+    p.set_listing(vp("mem:///otro"), vec![]);
+    p.remember_cursor();
+    p.set_listing(
+        vp("mem:///"),
+        vec![
+            e("mem:///a", EntryKind::File),
+            e("mem:///b", EntryKind::File),
+            e("mem:///d", EntryKind::File),
+        ],
+    );
+    assert_eq!(p.cursor(), 2);
+}
+
 /// If the remembered dir's listing shrank, the restore clamps.
 #[test]
 fn cursor_memory_restores_with_a_clamp_if_it_shrank() {
