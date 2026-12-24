@@ -6,7 +6,7 @@
 
 <br>
 
-[![Release](https://img.shields.io/badge/release-v1.0.0--beta.3-B7FF52?style=flat-square&labelColor=0b0f0c)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v1.0.0--beta.4-B7FF52?style=flat-square&labelColor=0b0f0c)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0%20%2B%20AGPL--3.0-B7FF52?style=flat-square&labelColor=0b0f0c)](#license)
 [![Rust](https://img.shields.io/badge/rust-1.95%2B-B7FF52?style=flat-square&logo=rust&logoColor=white&labelColor=0b0f0c)](rust-toolchain.toml)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%C2%B7%20Windows%20preview-B7FF52?style=flat-square&logo=linux&logoColor=white&labelColor=0b0f0c)](#install)
@@ -183,7 +183,7 @@ clean install has a daemon to talk to.
 ## Install
 
 > [!NOTE]
-> **Beta.** The current release, **v1.0.0-beta.3**, ships **x86_64 Linux**
+> **Beta.** The current release, **v1.0.0-beta.4**, ships **x86_64 Linux**
 > binaries and, as a first preview, an unsigned **x86_64 Windows** installer
 > and portable ZIP. macOS builds from source today. The protocol and the
 > plugin interfaces are 1.0: a newer norte keeps serving older 1.x clients
@@ -194,9 +194,9 @@ Two binaries, each with its own installer — `ntc`, the file manager, and
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/compilando/norte/releases/download/v1.0.0-beta.3/norte-tui-installer.sh | sh
+  https://github.com/compilando/norte/releases/download/v1.0.0-beta.4/norte-tui-installer.sh | sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/compilando/norte/releases/download/v1.0.0-beta.3/norte-cli-installer.sh | sh
+  https://github.com/compilando/norte/releases/download/v1.0.0-beta.4/norte-cli-installer.sh | sh
 ```
 
 The links name the tag on purpose: GitHub's `releases/latest` skips

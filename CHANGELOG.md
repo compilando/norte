@@ -7,6 +7,8 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+## [1.0.0-beta.4] - 2026-12-24
+
 ### Fixed
 
 - **The window no longer stays on "norte" at 200 %.** In 1.0.0-beta.3 the
@@ -8968,7 +8970,8 @@ and some daemon/socket tests are only available in CI environments.
 - Writes inside ZIP archives; list, restore, and purge operations for logical
   trash; and the M5 GUI.
 
-[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.3...HEAD
+[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.4...HEAD
+[1.0.0-beta.4]: https://github.com/compilando/norte/compare/v1.0.0-beta.3...v1.0.0-beta.4
 [1.0.0-beta.3]: https://github.com/compilando/norte/compare/v1.0.0-beta.2...v1.0.0-beta.3
 [1.0.0-beta.2]: https://github.com/compilando/norte/compare/v1.0.0-beta.1...v1.0.0-beta.2
 [1.0.0-beta.1]: https://github.com/compilando/norte/compare/v0.3.0-alpha.16...v1.0.0-beta.1
