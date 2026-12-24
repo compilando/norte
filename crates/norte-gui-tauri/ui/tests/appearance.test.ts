@@ -16,6 +16,19 @@ import type { HostCatalog } from "../src/types";
 
 const CSS = readFileSync(resolve(__dirname, "../src/style.css"), "utf8");
 
+describe("the startup screen", () => {
+  it("is never animated", () => {
+    // An endless animation over the whole window left WebKit's software
+    // renderer at 200 % unable to deliver `catalog`: the window never
+    // got past this screen (matrix-scale-200).
+    const blocks = CSS.match(/#starting\s*\{[^}]*\}/g) ?? [];
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const b of blocks) {
+      expect(b).not.toMatch(/animation/);
+    }
+  });
+});
+
 describe("bundled typography and configuration", () => {
   it("the stylesheet backs the bundled fonts and lets [ui] win", () => {
     // Both stacks name the bundled font BEHIND the variable the

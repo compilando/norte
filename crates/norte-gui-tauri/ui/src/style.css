@@ -3444,8 +3444,11 @@ button.status-item:hover {
   display: flex;
 }
 
-/* While the daemon starts (`#starting` in index.html): the name, breathing.
-   Removed by the renderer, so it needs no closed state. */
+/* While the daemon starts (`#starting` in index.html): the name, still.
+   Removed by the renderer, so it needs no closed state. NEVER animated: an
+   endless animation over the whole window starved WebKit's software
+   renderer at 200 % and the answer to `catalog` was never delivered — the
+   window stayed on this screen for good. */
 #starting {
   position: fixed;
   inset: 0;
@@ -3456,23 +3459,7 @@ button.status-item:hover {
   font-size: 20px;
   letter-spacing: 0.08em;
   color: var(--fg);
-  animation: starting-breath 1.6s ease-in-out infinite alternate;
-}
-
-@keyframes starting-breath {
-  from {
-    opacity: 0.25;
-  }
-  to {
-    opacity: 0.7;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #starting {
-    animation: none;
-    opacity: 0.5;
-  }
+  opacity: 0.5;
 }
 
 .fatal-text {
