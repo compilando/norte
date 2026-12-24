@@ -7,6 +7,8 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+## [1.0.0-beta.2] - 2026-12-24
+
 ### Added
 
 - **The assistant works on any open pane, and you can point at things
@@ -8937,7 +8939,8 @@ and some daemon/socket tests are only available in CI environments.
 - Writes inside ZIP archives; list, restore, and purge operations for logical
   trash; and the M5 GUI.
 
-[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.1...HEAD
+[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.2...HEAD
+[1.0.0-beta.2]: https://github.com/compilando/norte/compare/v1.0.0-beta.1...v1.0.0-beta.2
 [1.0.0-beta.1]: https://github.com/compilando/norte/compare/v0.3.0-alpha.16...v1.0.0-beta.1
 [0.3.0-alpha.16]: https://github.com/compilando/norte/compare/v0.3.0-alpha.15...v0.3.0-alpha.16
 [0.3.0-alpha.15]: https://github.com/compilando/norte/compare/v0.3.0-alpha.14...v0.3.0-alpha.15
