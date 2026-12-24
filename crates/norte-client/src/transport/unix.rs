@@ -155,20 +155,7 @@ mod tests {
         );
     }
 
-    /// A process that starts, does NOT die, and does not listen either
-    /// exhausts the backoff and gives `SpawnTimeout`: that IS "not yet", and
-    /// the advice to retry is the right one. This is the whole distinction
-    /// #300 makes, in one assertion.
-    #[tokio::test]
-    async fn still_alive_and_not_listening_is_still_a_timeout() {
-        let socket = nonexistent_socket();
-        let e = connect_or_spawn(&socket, || {
-            let mut cmd = std::process::Command::new("sh");
-            cmd.args(["-c", "sleep 30"]);
-            cmd
-        })
-        .await
-        .expect_err("nobody is listening");
-        assert!(matches!(e, ClientError::SpawnTimeout), "{e:?}");
-    }
+    // Alive and not listening (`SpawnTimeout`, #300's other half) is pinned
+    // in `transport::spawn`, with a short patience: here it would wait out
+    // the real `SPAWN_PATIENCE`.
 }
