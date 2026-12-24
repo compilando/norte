@@ -7,6 +7,19 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Enter in the window's quick search goes into the folder.** Typing a
+  folder's first letters and Enter only closed the search; it took a
+  second Enter. One is enough now, as in the terminal.
+
+### Changed
+
+- **The assistant opens on what it can reach.** Instead of two sample
+  requests, its empty panel says it works on the open panes, that `@`
+  names a pane or file and `/` a skill, and that nothing is applied
+  without your confirmation.
+
 ## [1.0.0-beta.4] - 2026-12-24
 
 ### Fixed
