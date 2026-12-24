@@ -2185,6 +2185,8 @@ button.status-item:hover {
 .assistant-empty {
   display: flex;
   color: var(--muted, var(--info-fg));
+  /* `assistant-empty` is three lines: what it reaches, its keys, the rule. */
+  white-space: pre-line;
 }
 
 /* An answer on its way: a block cursor that breathes, and the way out. */

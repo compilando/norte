@@ -849,7 +849,7 @@ goto-prefix-places = Go to a place
 goto-title-order = Order
 goto-title-ask = Ask the assistant
 goto-prefix-ask = Ask the assistant in plain words
-goto-hint-ask = copy this month's PDFs to the other pane · what takes the most space here?
+goto-hint-ask = Describe the task · nothing is applied without your confirmation
 assistant-title = Assistant
 assistant-busy = the assistant is still answering — ask again when it is done
 assistant-apply = Apply…
@@ -952,7 +952,10 @@ assistant-table-failed-invalid = the answer did not fit
 assistant-table-failed-unknown = failed
 assistant-cancel = Cancel
 assistant-unparsable = this order does not parse here; type it with : to see why
-assistant-empty = Ask in plain words: "copy this month's PDFs to the other pane", "what takes the most space here?". Every order it proposes waits for you.
+assistant-empty =
+    Works on the open panes.
+    @ mentions a pane or a file · / picks a skill
+    Nothing is applied without your confirmation.
 assistant-apply-hint = Enter with an empty line applies it — the usual confirmation still asks
 assistant-open-terminal = Open in terminal
 assistant-command-for = for { $shell }

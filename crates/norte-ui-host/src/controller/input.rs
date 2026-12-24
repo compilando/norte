@@ -414,7 +414,7 @@ impl State {
             return Some(self.key_in_command_bar(k, backend, mailbox));
         }
         if self.slot().pane.quick().is_some() {
-            return self.key_in_quick(k);
+            return self.key_in_quick(k, backend, mailbox);
         }
         // And, when NOBODY else wanted it, `Escape` abandons a rename plan
         // still thinking. It goes LAST, which is the only position where
