@@ -852,7 +852,7 @@ goto-prefix-places = Ir a un sitio
 goto-title-order = Orden
 goto-title-ask = Preguntar al asistente
 goto-prefix-ask = Pregunta al asistente en palabras
-goto-hint-ask = copia los PDF de este mes al otro panel · ¿qué ocupa más aquí?
+goto-hint-ask = Describe la tarea · nada se aplica sin tu confirmación
 assistant-title = Asistente
 assistant-busy = el asistente aún está respondiendo — vuelve a preguntar cuando termine
 assistant-apply = Aplicar…
@@ -955,7 +955,10 @@ assistant-table-failed-invalid = la respuesta no encajaba
 assistant-table-failed-unknown = falló
 assistant-cancel = Cancelar
 assistant-unparsable = esta orden no se entiende aquí; escríbela con : para ver por qué
-assistant-empty = Pide en palabras: «copia los PDF de este mes al otro panel», «¿qué ocupa más aquí?». Cada orden que proponga te espera.
+assistant-empty =
+    Trabaja sobre los paneles abiertos.
+    @ menciona un panel o un fichero · / elige una skill
+    Nada se aplica sin tu confirmación.
 assistant-apply-hint = Intro con la línea vacía la aplica — la confirmación de siempre sigue preguntando
 assistant-open-terminal = Abrir en terminal
 assistant-command-for = para { $shell }
