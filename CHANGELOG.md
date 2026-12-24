@@ -171,6 +171,12 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **The first window after logging in no longer says "could not connect
+  to the daemon".** A fresh session can take seconds to start the daemon
+  it launches; the window, `ntc --daemon` and the CLI now wait up to 20 s
+  while it is alive, and if it never answers they say so and suggest
+  `norte daemon run` to see why. `ntc --daemon` also shows what a daemon
+  that died on startup said, as the window already did.
 - **In the window, "the other pane" exists while the assistant has the
   keyboard.** Focusing the panel left the other listing out of reach, so
   "copy this to the other pane" had nowhere to go.

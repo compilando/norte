@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use crate::ClientError;
 
-/// STARTS the daemon and retries `try_connect` with backoff for up to ~3s.
+/// STARTS the daemon and retries `try_connect` while it lives, up to
+/// [`crate::SPAWN_PATIENCE`].
 ///
 /// `try_connect` answers `None` while nobody listens yet, and `Some` with
 /// the (authenticated) connection or its error once somebody does.
@@ -20,8 +21,8 @@ use crate::ClientError;
 /// way: the child's `stderr` went to `/dev/null`, so the one sentence that
 /// explained the failure — "the journal predates `undoes_seq`", "the socket
 /// is held by someone else" — was lost, and the caller waited the whole
-/// 3.2s just to get a `SpawnTimeout` inviting a retry of something that will
-/// never change.
+/// whole backoff just to get a `SpawnTimeout` inviting a retry of something
+/// that will never change.
 ///
 /// Now `stderr` is captured and the child is watched with `try_wait` on
 /// every round: if it died, [`ClientError::SpawnFailed`] is returned with
@@ -32,17 +33,42 @@ use crate::ClientError;
 /// BLOCKS on the `write`, meaning the window would hang it for having
 /// started it. That is why success leaves a thread draining it.
 ///
+/// # A daemon that is SLOW
+///
+/// After the backoff, a child that is still alive keeps being polled every
+/// [`POLL`] until [`crate::SPAWN_PATIENCE`]: alive and not listening is
+/// "not yet", and a fixed 3.2 s turned the first launch after logging in
+/// into an error (2026-12-24).
+///
 /// # Errors
 /// I/O; [`ClientError::SpawnFailed`] if the daemon started and died; or
 /// [`ClientError::SpawnTimeout`] if it is still alive and never accepts.
 pub(crate) async fn spawn_then_connect<T, F, Fut>(
     spawn: impl FnOnce() -> std::process::Command,
-    mut try_connect: F,
+    try_connect: F,
 ) -> Result<T, ClientError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Option<Result<T, ClientError>>>,
 {
+    spawn_then_connect_within(spawn, try_connect, crate::SPAWN_PATIENCE).await
+}
+
+/// Polling period once the backoff is spent.
+const POLL: Duration = Duration::from_millis(250);
+
+/// [`spawn_then_connect`] with the patience as an argument, so a test does
+/// not wait the real one out.
+async fn spawn_then_connect_within<T, F, Fut>(
+    spawn: impl FnOnce() -> std::process::Command,
+    mut try_connect: F,
+    patience: Duration,
+) -> Result<T, ClientError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Option<Result<T, ClientError>>>,
+{
+    let started = tokio::time::Instant::now();
     let mut cmd = spawn();
     // The daemon is a process INDEPENDENT from the frontend that spawned it,
     // except for `stderr`: that is where it says why it could not start, and
@@ -51,9 +77,16 @@ where
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
     let mut child = cmd.spawn()?;
-    // Total backoff ≈ 3.2s (documented as "up to ~3s").
-    for backoff_ms in [25u64, 50, 100, 200, 400, 800, 1600] {
-        tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+    // A fast start is caught early by the backoff; a slow one, by the poll.
+    let backoff = [25u64, 50, 100, 200, 400, 800]
+        .into_iter()
+        .map(Duration::from_millis)
+        .chain(std::iter::repeat(POLL));
+    for wait in backoff {
+        if started.elapsed() >= patience {
+            break;
+        }
+        tokio::time::sleep(wait).await;
         if let Some(connected) = try_connect().await {
             drain_stderr(child.stderr.take());
             return connected;
@@ -108,4 +141,51 @@ fn drain_stderr(stderr: Option<std::process::ChildStderr>) {
     std::thread::spawn(move || {
         let _ = std::io::copy(&mut stderr, &mut std::io::sink());
     });
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{ClientError, Duration, spawn_then_connect_within};
+
+    fn alive_for(secs: u32) -> std::process::Command {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", &format!("sleep {secs}")]);
+        cmd
+    }
+
+    /// **A daemon that takes 4 s to bind is waited for**, not reported as
+    /// "could not connect". Measured after a login: the daemon bound 4.5 s
+    /// after the window started, and the old 3.2 s budget had given up.
+    #[tokio::test]
+    async fn a_slow_daemon_that_lives_is_waited_for() {
+        let started = std::time::Instant::now();
+        let r = spawn_then_connect_within(
+            || alive_for(8),
+            || async move {
+                (started.elapsed() >= Duration::from_secs(4)).then_some(Ok::<(), ClientError>(()))
+            },
+            Duration::from_secs(10),
+        )
+        .await;
+        assert!(r.is_ok(), "{r:?}");
+    }
+
+    /// Alive and never listening still ends, at the patience and not long
+    /// after it: "not yet" has a ceiling.
+    #[tokio::test]
+    async fn alive_and_never_listening_ends_at_the_patience() {
+        let before = std::time::Instant::now();
+        let r = spawn_then_connect_within(
+            || alive_for(5),
+            || async { None::<Result<(), ClientError>> },
+            Duration::from_secs(1),
+        )
+        .await;
+        assert!(matches!(r, Err(ClientError::SpawnTimeout)), "{r:?}");
+        let took = before.elapsed();
+        assert!(
+            took >= Duration::from_secs(1) && took < Duration::from_secs(2),
+            "{took:?}"
+        );
+    }
 }

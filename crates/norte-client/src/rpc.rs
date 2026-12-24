@@ -41,7 +41,10 @@ pub enum ClientError {
     ///
     /// This is "still alive and not accepting yet", not "will never accept":
     /// the latter is [`ClientError::SpawnFailed`].
-    #[error("the daemon did not start in time")]
+    #[error(
+        "the daemon started but did not answer within {}s; run `norte daemon run` in a terminal to see what it is waiting for",
+        crate::SPAWN_PATIENCE.as_secs()
+    )]
     SpawnTimeout,
     /// The daemon started and DIED, with what it said on `stderr`.
     ///

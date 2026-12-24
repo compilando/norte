@@ -31,8 +31,8 @@ pub use rpc::{Client, ClientError, is_version_mismatch};
 #[cfg(windows)]
 pub use socket::pipe_name;
 pub use socket::{
-    SPAWNED_DAEMON_IDLE_SECS, daemon_listening, daemon_run_argv, default_socket_path,
-    process_uid_best_effort,
+    SPAWN_PATIENCE, SPAWNED_DAEMON_IDLE_SECS, daemon_listening, daemon_run_argv,
+    default_socket_path, process_uid_best_effort,
 };
 pub use task::{RemoteTask, RemoteTaskCanceller};
 pub use types::{

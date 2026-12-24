@@ -26,6 +26,21 @@ use std::path::PathBuf;
 /// nothing down.
 pub const SPAWNED_DAEMON_IDLE_SECS: u64 = 2;
 
+/// How long a frontend waits for a daemon it STARTED to accept, while that
+/// daemon is still alive.
+///
+/// A daemon that dies is reported at once, whatever this says; this only
+/// bounds one that lives and has not bound yet. Warm, that is ~50 ms. Right
+/// after logging in it measured over 3 s — cold caches, a busy session, and
+/// a system keyring still coming up before the AI secret resolves — and the
+/// old 3.2 s budget turned that into "could not connect" on the first launch
+/// of the day.
+///
+/// ```
+/// assert!(norte_client::SPAWN_PATIENCE >= std::time::Duration::from_secs(10));
+/// ```
+pub const SPAWN_PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The argv a frontend uses to start the daemon it did not find: `norte
 /// daemon run --socket <socket> --idle-timeout 2`.
 ///

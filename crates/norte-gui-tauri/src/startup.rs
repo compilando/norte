@@ -206,6 +206,16 @@ pub enum StartupError {
         #[source]
         source: norte_proto::Error,
     },
+    /// The daemon it started is alive and never answered: the client's own
+    /// sentence, which says how long and what to run. Through the taxonomy
+    /// it read "provider unavailable (retryable: true)".
+    #[error("{socket}: {detail}")]
+    DaemonSilent {
+        /// Where it waited.
+        socket: String,
+        /// [`norte_client::ClientError::SpawnTimeout`]'s text.
+        detail: String,
+    },
     /// A daemon of another protocol major holds the socket: the sentence
     /// says what to do, already translated.
     #[error("{0}")]
@@ -830,6 +840,10 @@ pub async fn boot(cli: &Cli) -> Result<Boot, StartupError> {
         norte_client::ClientError::SpawnFailed { status, stderr } => {
             StartupError::DaemonDead { status, stderr }
         }
+        e @ norte_client::ClientError::SpawnTimeout => StartupError::DaemonSilent {
+            socket: socket.display().to_string(),
+            detail: e.to_string(),
+        },
         // An older daemon left running across an upgrade (ADR 0182).
         other if norte_client::is_version_mismatch(&other) => {
             StartupError::OldDaemon(norte_i18n::ta(
