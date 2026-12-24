@@ -910,20 +910,31 @@ async fn make_backend(
             },
         )
         .await
-        .map_err(|e| {
-            // An older daemon left running across an upgrade (ADR 0182):
-            // the bare refusal names versions, not what to do.
-            if norte_core::daemon::is_version_mismatch(&e) {
-                anyhow::anyhow!(norte_i18n::ta(
-                    "daemon-version-mismatch",
-                    &[("socket", &shown), ("detail", &e.to_string())],
-                ))
-            } else {
-                anyhow::anyhow!("{}", norte_core::backend::remote::calls::to_taxonomy(e))
-            }
-        })
+        .map_err(|e| connect_error(&shown, e))
         .context("could not talk to the daemon")?;
         Ok(Backend::Remote(remote))
+    }
+}
+
+/// What the reader is told when the daemon cannot be reached.
+fn connect_error(shown: &str, e: norte_core::daemon::ClientError) -> anyhow::Error {
+    use norte_core::daemon::ClientError;
+    // An older daemon left running across an upgrade (ADR 0182): the bare
+    // refusal names versions, not what to do.
+    if norte_core::daemon::is_version_mismatch(&e) {
+        anyhow::anyhow!(norte_i18n::ta(
+            "daemon-version-mismatch",
+            &[("socket", shown), ("detail", &e.to_string())],
+        ))
+    } else if matches!(
+        e,
+        ClientError::SpawnFailed { .. } | ClientError::SpawnTimeout
+    ) {
+        // Their own text carries what the daemon said, or how long it
+        // waited; the taxonomy keeps neither.
+        anyhow::anyhow!("{shown}: {e}")
+    } else {
+        anyhow::anyhow!("{}", norte_core::backend::remote::calls::to_taxonomy(e))
     }
 }
 
@@ -936,6 +947,30 @@ fn daemon_sibling(exe: &std::path::Path) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{BOOL_FLAGS, USAGE, VALUE_FLAGS};
+
+    /// A daemon that died keeps the sentence it wrote: through the
+    /// taxonomy the terminal said only "provider unavailable (retryable:
+    /// false)", the window's same bug fixed in #300.
+    #[test]
+    fn a_dead_daemon_keeps_what_it_said() {
+        let e = super::connect_error(
+            "/run/x.sock",
+            norte_core::daemon::ClientError::SpawnFailed {
+                status: Some(1),
+                stderr: "the journal cannot be migrated".into(),
+            },
+        );
+        let text = format!("{e:#}");
+        assert!(text.contains("the journal cannot be migrated"), "{text}");
+        assert!(text.contains("/run/x.sock"), "{text}");
+    }
+
+    /// And a slow one says how long it waited and what to run.
+    #[test]
+    fn a_silent_daemon_says_what_to_run() {
+        let e = super::connect_error("/run/x.sock", norte_core::daemon::ClientError::SpawnTimeout);
+        assert!(format!("{e:#}").contains("norte daemon run"), "{e:#}");
+    }
 
     #[test]
     fn the_daemon_is_the_sibling_with_the_platform_suffix() {
