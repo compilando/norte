@@ -27,7 +27,13 @@ describe("trace probes", () => {
         "div",
         { class: "slot", "data-role": "active" },
         "",
-        el("header", { class: "slot-title" }, "~/data/a"),
+        el(
+          "header",
+          { class: "slot-title" },
+          "",
+          el("span", { class: "slot-number" }, "1"),
+          el("span", {}, " ~/data/a"),
+        ),
         el("div", { class: "row", "aria-selected": "false" }, "x"),
         el("div", { class: "row", "aria-selected": "true" }, "informe.pdf"),
       ),
@@ -35,7 +41,13 @@ describe("trace probes", () => {
         "div",
         { class: "slot", "data-role": "target" },
         "",
-        el("header", { class: "slot-title" }, "~/data"),
+        el(
+          "header",
+          { class: "slot-title" },
+          "",
+          el("span", { class: "slot-number" }, "2"),
+          el("span", {}, " ~/data"),
+        ),
       ),
       el(
         "div",
@@ -66,7 +78,9 @@ describe("trace probes", () => {
     const p = traceProbes(document);
     expect(p["active"]).toBe("~/data/a");
     expect(p["cursor"]).toBe("informe.pdf");
+    // Titles without the `@N` number (ADR 0204); the numbers on their own.
     expect(p["slots"]).toBe("~/data/a | ~/data");
+    expect(p["numbers"]).toBe("1 2");
     expect(p["menu"]).toBe("View Quit");
     expect(p["open"]).toBe("menu");
     // Exact, spaces kept: `expect-shown` checks them.

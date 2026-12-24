@@ -31,6 +31,10 @@ export function traceProbes(doc: Document): Record<string, string> {
     active: title(q('.slot[data-role="active"]')),
     cursor: flat(q('.slot[data-role="active"] .row[aria-selected="true"]')),
     slots,
+    // The `@N` numbers `title` leaves out, in slot order.
+    numbers: [...doc.querySelectorAll<HTMLElement>(".slot-title > .slot-number")]
+      .map((n) => flat(n))
+      .join(" "),
     // The open menu's items: `.menu` is the bar AND the drop-down.
     menu: flat(q(".menu-items")),
     // The bar's titles, and the document's language (ADR 0188): what a live
