@@ -103,7 +103,7 @@ inherits = "release"
 lto = "thin"
 
 [workspace.package]
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 edition = "2024"
 rust-version = "1.95"
 repository = "https://github.com/compilando/norte"
@@ -111,35 +111,35 @@ authors = ["The norte Authors"]
 
 [workspace.dependencies]
 # Crates internos
-norte-proto = { path = "crates/norte-proto", version = "1.0.0-beta.2" }
-norte-vfs = { path = "crates/norte-vfs", version = "1.0.0-beta.2" }
-norte-vfs-local = { path = "crates/norte-vfs-local", version = "1.0.0-beta.2" }
-norte-vfs-sftp = { path = "crates/norte-vfs-sftp", version = "1.0.0-beta.2" }
-norte-vfs-object = { path = "crates/norte-vfs-object", version = "1.0.0-beta.2" }
-norte-vfs-archive = { path = "crates/norte-vfs-archive", version = "1.0.0-beta.2" }
-norte-vfs-rar = { path = "crates/norte-vfs-rar", version = "1.0.0-beta.2" }
-norte-client = { path = "crates/norte-client", version = "1.0.0-beta.2" }
-norte-winpipe = { path = "crates/norte-winpipe", version = "1.0.0-beta.2" }
-norte-connect = { path = "crates/norte-connect", version = "1.0.0-beta.2" }
-norte-testkit = { path = "crates/norte-testkit", version = "1.0.0-beta.2" }
-norte-core = { path = "crates/norte-core", version = "1.0.0-beta.2" }
-norte-index = { path = "crates/norte-index", version = "1.0.0-beta.2" }
-norte-compare = { path = "crates/norte-compare", version = "1.0.0-beta.2" }
-norte-sync = { path = "crates/norte-sync", version = "1.0.0-beta.2" }
-norte-tui = { path = "crates/norte-tui", version = "1.0.0-beta.2" }
-norte-ui-host = { path = "crates/norte-ui-host", version = "1.0.0-beta.2" }
-norte-config = { path = "crates/norte-config", version = "1.0.0-beta.2" }
-norte-frontend = { path = "crates/norte-frontend", version = "1.0.0-beta.2" }
-norte-help = { path = "crates/norte-help", version = "1.0.0-beta.2" }
-norte-encoding = { path = "crates/norte-encoding", version = "1.0.0-beta.2" }
-norte-orders = { path = "crates/norte-orders", version = "1.0.0-beta.2" }
-norte-i18n = { path = "crates/norte-i18n", version = "1.0.0-beta.2" }
-norte-term = { path = "crates/norte-term", version = "1.0.0-beta.2" }
-norte-theme = { path = "crates/norte-theme", version = "1.0.0-beta.2" }
-norte-plugin-host = { path = "crates/norte-plugin-host", version = "1.0.0-beta.2" }
-norte-mcp = { path = "crates/norte-mcp", version = "1.0.0-beta.2" }
-norte-ai = { path = "crates/norte-ai", version = "1.0.0-beta.2" }
-norte-update = { path = "crates/norte-update", version = "1.0.0-beta.2" }
+norte-proto = { path = "crates/norte-proto", version = "1.0.0-beta.3" }
+norte-vfs = { path = "crates/norte-vfs", version = "1.0.0-beta.3" }
+norte-vfs-local = { path = "crates/norte-vfs-local", version = "1.0.0-beta.3" }
+norte-vfs-sftp = { path = "crates/norte-vfs-sftp", version = "1.0.0-beta.3" }
+norte-vfs-object = { path = "crates/norte-vfs-object", version = "1.0.0-beta.3" }
+norte-vfs-archive = { path = "crates/norte-vfs-archive", version = "1.0.0-beta.3" }
+norte-vfs-rar = { path = "crates/norte-vfs-rar", version = "1.0.0-beta.3" }
+norte-client = { path = "crates/norte-client", version = "1.0.0-beta.3" }
+norte-winpipe = { path = "crates/norte-winpipe", version = "1.0.0-beta.3" }
+norte-connect = { path = "crates/norte-connect", version = "1.0.0-beta.3" }
+norte-testkit = { path = "crates/norte-testkit", version = "1.0.0-beta.3" }
+norte-core = { path = "crates/norte-core", version = "1.0.0-beta.3" }
+norte-index = { path = "crates/norte-index", version = "1.0.0-beta.3" }
+norte-compare = { path = "crates/norte-compare", version = "1.0.0-beta.3" }
+norte-sync = { path = "crates/norte-sync", version = "1.0.0-beta.3" }
+norte-tui = { path = "crates/norte-tui", version = "1.0.0-beta.3" }
+norte-ui-host = { path = "crates/norte-ui-host", version = "1.0.0-beta.3" }
+norte-config = { path = "crates/norte-config", version = "1.0.0-beta.3" }
+norte-frontend = { path = "crates/norte-frontend", version = "1.0.0-beta.3" }
+norte-help = { path = "crates/norte-help", version = "1.0.0-beta.3" }
+norte-encoding = { path = "crates/norte-encoding", version = "1.0.0-beta.3" }
+norte-orders = { path = "crates/norte-orders", version = "1.0.0-beta.3" }
+norte-i18n = { path = "crates/norte-i18n", version = "1.0.0-beta.3" }
+norte-term = { path = "crates/norte-term", version = "1.0.0-beta.3" }
+norte-theme = { path = "crates/norte-theme", version = "1.0.0-beta.3" }
+norte-plugin-host = { path = "crates/norte-plugin-host", version = "1.0.0-beta.3" }
+norte-mcp = { path = "crates/norte-mcp", version = "1.0.0-beta.3" }
+norte-ai = { path = "crates/norte-ai", version = "1.0.0-beta.3" }
+norte-update = { path = "crates/norte-update", version = "1.0.0-beta.3" }
 
 # Externos: versiones centralizadas; cada crate opta por las que necesita
 # con justificación en la PR que las introduce (regla 8 de CLAUDE.md).
