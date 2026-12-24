@@ -1,0 +1,19 @@
+# krusader with the quick search as a filter: typing a folder's first
+# letters and Enter goes INTO it, not up through `..`.
+config quick_search = "filter"
+config show_hidden = false
+config parent_entry = true
+config [keymap]
+config preset = "krusader"
+file Descargas/d.txt
+file driveogm/g.txt
+file FLARB LLC/f.txt
+file Imágenes/i.txt
+file a.txt
+start
+expect-dom-has cursor ..
+type FLA
+expect-dom-has cursor FLARB LLC
+key Return
+expect-dom-has active data›FLARB LLC
+shot typed

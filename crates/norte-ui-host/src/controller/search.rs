@@ -622,6 +622,8 @@ impl State {
     pub(super) fn key_in_quick(
         &mut self,
         k: &crate::keys::KeyInput,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
     ) -> Option<(ActionAck, Vec<BridgeEnvelope<UiUpdate>>)> {
         if k.ctrl || k.alt || k.meta {
             return None;
@@ -630,7 +632,16 @@ impl State {
         match k.key.as_str() {
             "Escape" | "esc" => pane.quick_cancel(),
             "Enter" | "enter" => {
-                pane.quick_confirm();
+                // Confirms AND enters, as the terminal does: a folder found by
+                // typing is gone into with one Enter. `false` = the filter
+                // showed nothing; it only closes, never acts on an unseen row.
+                if pane.quick_confirm() {
+                    return Some(self.apply_effect(
+                        crate::commands::Effect::Enter,
+                        backend,
+                        mailbox,
+                    ));
+                }
             }
             "Backspace" | "backspace" => pane.quick_backspace(),
             "ArrowDown" | "down" => pane.quick_down(),

@@ -2441,6 +2441,24 @@ async fn the_quick_search_keeps_the_text_and_filters() {
     assert_eq!(listing(&closed).rows.len(), 3, "the listing is still whole");
 }
 
+/// Enter in the quick search confirms AND enters the folder found, as the
+/// terminal does: it only closed the search, and the folder took a second
+/// Enter (2026-12-24, krusader with `quick_search = "filter"`).
+#[tokio::test]
+async fn enter_in_the_quick_search_goes_into_the_folder() {
+    let (host, _snap) = host_tree(fake_tree()).await;
+    let mut sub = host.subscribe();
+    host.dispatch(press("/")).await.expect("host alive");
+    for c in ["d", "o"] {
+        host.dispatch(press(c)).await.expect("host alive");
+    }
+    host.dispatch(press("Enter")).await.expect("host alive");
+    wait_snapshot(&host, &mut sub, "Enter goes into `docs`", |s| {
+        listing(s).quick.is_none() && listing(s).path_display.ends_with("/casa/docs")
+    })
+    .await;
+}
+
 /// In a preset with `type_to_search` (Krusader), a letter no binding took
 /// opens the search by itself and JUMPS to the name starting with it, the
 /// same as `ntc`: the listing stays whole and the cursor moves.
