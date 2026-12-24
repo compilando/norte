@@ -7,6 +7,17 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The window no longer stays on "norte" at 200 %.** In 1.0.0-beta.3 the
+  startup screen's endless animation kept WebKit's software renderer so
+  busy, at 200 % scaling, that the window never got past it. It is still
+  now.
+- **Going back lands on the folder you left.** Alt+Left put the cursor on
+  the row it used to sit on, so a folder that had gained or lost a file
+  meanwhile (your home, typically) put it one off. It now follows the
+  entry, in the terminal and in the window.
+
 ## [1.0.0-beta.3] - 2026-12-24
 
 ### Fixed

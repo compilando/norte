@@ -309,7 +309,11 @@ pub struct PaneState {
     /// (rule 1): never normalised, so two hostile twins with the same visual
     /// shape but different bytes are DIFFERENT entries. Fed by
     /// [`Self::remember_cursor`] and read from [`Self::set_listing`].
-    cursor_memory: Vec<(VPath, usize)>,
+    ///
+    /// `(dir, row, the entry on that row)`: the entry wins, the row is only
+    /// for when it is gone. A row alone landed one off as soon as the
+    /// directory gained or lost an entry while you were away.
+    cursor_memory: Vec<(VPath, usize, Option<VPath>)>,
     /// Pending focus from a `nav.parent` (spec §S1): the child we came from,
     /// to select it in the parent's listing. Wins over
     /// [`Self::cursor_memory`] and is CONSUMED (once) on the next
@@ -845,8 +849,12 @@ impl PaneState {
                 .or_else(|| {
                     self.cursor_memory
                         .iter()
-                        .find(|(d, _)| *d == self.dir)
-                        .map(|&(_, c)| c)
+                        .find(|(d, _, _)| *d == self.dir)
+                        .map(|(_, row, at)| {
+                            at.as_ref()
+                                .and_then(|at| self.entries.iter().position(|e| e.path == *at))
+                                .unwrap_or(*row)
+                        })
                 })
         };
         if let Some(i) = restored {
@@ -1414,8 +1422,9 @@ impl PaneState {
     /// [`Self::begin_loading`], which calls it first for that reason).
     pub fn remember_cursor(&mut self) {
         let dir = self.dir.clone();
-        self.cursor_memory.retain(|(d, _)| *d != dir);
-        self.cursor_memory.push((dir, self.cursor));
+        let at = self.cursor_entry().map(|e| e.path.clone());
+        self.cursor_memory.retain(|(d, _, _)| *d != dir);
+        self.cursor_memory.push((dir, self.cursor, at));
         if self.cursor_memory.len() > CURSOR_MEMORY_CAP {
             self.cursor_memory.remove(0);
         }

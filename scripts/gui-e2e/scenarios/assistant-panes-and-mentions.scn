@@ -4,8 +4,8 @@ file a/informe.pdf
 file a/notas.txt
 start a
 key alt+shift+y
-# Each listing's header carries its number (no path here has a `2`).
-expect-dom-has slots 2
+# Each listing's header carries its number.
+expect-dom-has numbers 2
 expect-dom-has chat @1
 expect-dom-has chat @2
 type copia @inf

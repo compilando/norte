@@ -70,6 +70,8 @@ mod mirror_fill;
 mod modal;
 #[path = "mouse.rs"]
 mod mouse;
+#[path = "nav_basics.rs"]
+mod nav_basics;
 #[path = "orders.rs"]
 mod orders;
 #[path = "panel_plugin.rs"]

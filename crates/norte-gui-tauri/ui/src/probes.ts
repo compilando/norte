@@ -12,16 +12,29 @@ export function traceProbes(doc: Document): Record<string, string> {
   // are separated by newlines it does not care about.
   const flat = (el: HTMLElement | null): string => text(el).replace(/\s+/g, " ").trim();
   const q = (sel: string): HTMLElement | null => doc.querySelector<HTMLElement>(sel);
+  // A pane's title WITHOUT its `@N` number (ADR 0204): the scenarios name
+  // the folder, and the number in front broke every exact `active` check.
+  const title = (slot: Element | null): string => {
+    const all = flat(slot?.querySelector<HTMLElement>(".slot-title") ?? null);
+    const n = flat(
+      slot?.querySelector<HTMLElement>(".slot-title > .slot-number") ?? null,
+    );
+    return n !== "" && all.startsWith(`${n} `) ? all.slice(n.length + 1) : all;
+  };
   const slots = [...doc.querySelectorAll<HTMLElement>(".slot")]
-    .map((s) => flat(s.querySelector<HTMLElement>(".slot-title")))
+    .map((s) => title(s))
     .filter((t) => t !== "")
     .join(" | ");
   return {
     // Exact, not flattened: its spaces are what `expect-shown` checks.
     goto: text(q(".palette-query")),
-    active: flat(q('.slot[data-role="active"] .slot-title')),
+    active: title(q('.slot[data-role="active"]')),
     cursor: flat(q('.slot[data-role="active"] .row[aria-selected="true"]')),
     slots,
+    // The `@N` numbers `title` leaves out, in slot order.
+    numbers: [...doc.querySelectorAll<HTMLElement>(".slot-title > .slot-number")]
+      .map((n) => flat(n))
+      .join(" "),
     // The open menu's items: `.menu` is the bar AND the drop-down.
     menu: flat(q(".menu-items")),
     // The bar's titles, and the document's language (ADR 0188): what a live

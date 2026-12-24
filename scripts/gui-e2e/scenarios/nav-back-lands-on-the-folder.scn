@@ -1,0 +1,38 @@
+# Going into a folder and coming back, by every route, leaves the cursor ON
+# that folder — not at the top. Rows in ~/data: .., Musica, Videocapturas,
+# Zeta, a.txt.
+file Musica/m.txt
+file Videocapturas/v.txt
+file Zeta/z.txt
+file a.txt
+start
+key Down Down
+expect-dom-has cursor Videocapturas
+# Up with Backspace.
+key Return
+expect-dom active /›home›ada›data›Videocapturas
+key BackSpace
+expect-dom active /›home›ada›data
+expect-dom-has cursor Videocapturas
+# Up through the `..` row.
+key Return
+expect-dom active /›home›ada›data›Videocapturas
+key Home Return
+expect-dom active /›home›ada›data
+expect-dom-has cursor Videocapturas
+# History back.
+key Return
+expect-dom active /›home›ada›data›Videocapturas
+key alt+Left
+expect-dom active /›home›ada›data
+expect-dom-has cursor Videocapturas
+# History back after the folder GAINED an entry above it while we were
+# inside: the cursor follows the folder, not its old row (it used to land
+# on Musica).
+key Return
+expect-dom active /›home›ada›data›Videocapturas
+norte mkdir /home/ada/data/Descargas
+wait 1
+key alt+Left
+expect-dom active /›home›ada›data
+expect-dom-has cursor Videocapturas
