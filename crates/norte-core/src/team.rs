@@ -180,6 +180,19 @@ pub async fn equip_ai(
     layers: norte_config::Layers,
     ia: Ia,
 ) -> Vec<Notice> {
+    equip_ai_unless_reloaded(engine, config_dir, layers, ia, None).await
+}
+
+/// [`equip_ai`], but with `since` = an [`Engine::ai_epoch`] it installs
+/// nothing if an `ai.reload` came after it: the daemon's deferred equip read
+/// the file before that reload did, and installing it would undo it.
+pub(crate) async fn equip_ai_unless_reloaded(
+    engine: &Engine,
+    config_dir: &Path,
+    layers: norte_config::Layers,
+    ia: Ia,
+    since: Option<u64>,
+) -> Vec<Notice> {
     let mut notices = Vec::new();
     engine.set_ai_source(AiSource {
         config_dir: config_dir.to_path_buf(),
@@ -235,6 +248,10 @@ pub async fn equip_ai(
             ));
         }
     }
+    if since.is_some_and(|epoch| epoch != engine.ai_epoch()) {
+        tracing::info!("[ai] reloaded meanwhile: the startup equip steps aside");
+        return notices;
+    }
     engine.replace_ai(chat, rename, embed, config);
     notices
 }
@@ -242,6 +259,10 @@ pub async fn equip_ai(
 /// [`equip_ai`] again, from where the engine was last equipped: what
 /// `ai.reload` runs after Settings → AI writes `norte.toml`.
 pub async fn reload_ai(engine: &Engine) -> Vec<Notice> {
+    // After the daemon's own equip; and if that one outlived the wait, the
+    // epoch tells it to step aside instead of undoing this reload.
+    engine.ai_settled().await;
+    engine.bump_ai_epoch();
     let Some(src) = engine.ai_source() else {
         return vec![Notice::IaInvalid(
             "this engine was started without AI; restart it to load [ai]".to_owned(),
@@ -307,6 +328,36 @@ mod tests {
         let (provider, config) = engine.ai_parts().expect("still installed");
         assert_eq!(provider.id(), "ollama");
         assert!(config.enabled, "the config that worked stays");
+    }
+
+    /// The daemon's deferred equip read the file BEFORE a reload did: when
+    /// it finishes after it, it steps aside instead of undoing the reload.
+    #[tokio::test]
+    async fn the_startup_equip_steps_aside_for_a_later_reload() {
+        norte_connect::disable_keyring();
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("norte.toml"), ONE_OLLAMA).expect("write");
+        let engine = crate::Engine::new();
+        let started = engine.ai_epoch();
+        engine.bump_ai_epoch();
+        super::equip_ai_unless_reloaded(
+            &engine,
+            dir.path(),
+            user_layer(dir.path()),
+            Ia::ALL,
+            Some(started),
+        )
+        .await;
+        assert!(engine.ai_parts().is_none(), "installed over the reload");
+        super::equip_ai_unless_reloaded(
+            &engine,
+            dir.path(),
+            user_layer(dir.path()),
+            Ia::ALL,
+            Some(engine.ai_epoch()),
+        )
+        .await;
+        assert!(engine.ai_parts().is_some(), "with no reload it installs");
     }
 
     /// Removing the last provider in Settings uninstalls it on reload: a

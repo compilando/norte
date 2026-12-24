@@ -140,15 +140,20 @@ pub async fn compose(o: Options, notices: &mut Vec<Notice>) -> Result<Daemon, St
     crate::archive_config::apply(&engine)
         .await
         .map_err(StartupError::Archive)?;
-    // Local provider, connector and AI (ADR 0031: opt-in, never aborts): what
-    // equips the whole engine, same as the embedded ones.
+    // Local provider and connector, same as the embedded ones. The AI comes
+    // after the bind, below.
     notices.extend(
-        crate::team::equipar(&engine, &dir, crate::team::Ia::ALL)
+        crate::team::equipar(&engine, &dir, crate::team::Ia::NOTHING)
             .await
             .notices,
     );
+    let engine = Arc::new(engine);
+    // Taken BEFORE the bind: no request can reach the engine and find the
+    // AI missing instead of waiting for it.
+    let settling = engine.begin_ai_settling();
+    let epoch = engine.ai_epoch();
     let daemon = Daemon::bind_with_policy(
-        Arc::new(engine),
+        Arc::clone(&engine),
         scopes,
         approvals,
         DaemonConfig {
@@ -162,6 +167,22 @@ pub async fn compose(o: Options, notices: &mut Vec<Notice>) -> Result<Daemon, St
     )
     .await
     .map_err(StartupError::Bind)?;
+    // The AI's keys AFTER the bind (ADR 0031: opt-in, never aborts). The
+    // keyring of a session just opened took 4.5 s once, and the window that
+    // spawned this daemon gave up on a socket that did not exist yet; now
+    // listing answers at once and only the AI waits.
+    // Its notices go to the log only: on `norte daemon run` that is stderr
+    // too, so the CLI printing them again said each one twice.
+    crate::blocking::spawn(async move {
+        let _settling = settling;
+        let layers = norte_config::standard_layers_no_project();
+        let ia = crate::team::Ia::ALL;
+        for notice in
+            crate::team::equip_ai_unless_reloaded(&engine, &dir, layers, ia, Some(epoch)).await
+        {
+            tracing::warn!(%notice, "[ai] after the bind");
+        }
+    });
     Ok(daemon)
 }
 
