@@ -3,7 +3,7 @@
 
 use std::process::ExitCode;
 
-use norte_gui_tauri::commands::{AppState, Bridge};
+use norte_gui_tauri::commands::{AppState, Booted, Bridge};
 use norte_gui_tauri::sink::{EVENT_CATALOG, EVENT_LAGGED, EVENT_UPDATE, SinkError, UpdateSink};
 use norte_gui_tauri::startup::{self, USAGE};
 use norte_ui_host::{BridgeEnvelope, UiAction, dto::UiUpdate};
@@ -123,15 +123,13 @@ async fn image_bytes(state: tauri::State<'_, AppState>) -> Result<tauri::ipc::Re
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "`tauri::command` requires `State` by value"
-)]
+/// The renderer's FIRST call, so the one that waits for startup: the window
+/// is already up, and painting starts when this answers.
 #[tauri::command]
-fn catalog(
+async fn catalog(
     state: tauri::State<'_, AppState>,
 ) -> Result<std::sync::Arc<norte_gui_tauri::catalog::HostCatalog>, String> {
-    Ok(state.bridge()?.catalog())
+    Ok(state.booted_bridge().await?.catalog())
 }
 
 /// The window's own title bar (ADR 0136): minimize, maximize, close or drag
@@ -266,105 +264,30 @@ fn main() -> ExitCode {
     // first time someone reads it.
     let _ = *STARTUP;
 
-    // Startup runs over Tauri's runtime: the tasks the host keeps alive
-    // (listing, progress, connection) have to run on the same one.
-    let boot_result = tauri::async_runtime::block_on(startup::boot(&cli));
-    let state = match boot_result {
-        Ok(boot) => {
-            let mut cat =
-                norte_gui_tauri::catalog::catalog(boot.host.instance(), boot.lang, &boot.theme);
-            cat.appearance = boot.appearance;
-            cat.first_run = boot.first_run;
-            cat.no_splash = boot.no_splash;
-            cat.theme_light = boot.theme_light;
-            cat.theme_dark = boot.theme_dark;
-            AppState::Ready(Box::new(Bridge::new(
-                boot.host,
-                boot.snapshot,
-                cat,
-                boot.lang,
-            )))
-        }
-        // Without a daemon there is no screen, but there IS a window: a
-        // binary that dies in the terminal tells whoever opened it from a
-        // launcher nothing at all.
-        Err(e) => {
-            tracing::error!(error = %e, "startup failed");
-            AppState::Failed(e.to_string())
-        }
-    };
-
     let result = tauri::Builder::default()
-        .manage(state)
+        .manage(AppState::starting())
         .invoke_handler(handler())
         .plugin(navigation_guard())
-        .setup(|app| {
+        .setup(move |app| {
             // Which binary this is, in the title: version and tree revision.
             // The webview does not need to know it and the title does not go
             // through it.
             if let Some(v) = app.get_webview_window("main") {
                 let _ = v.set_title(&format!("norte {}", norte_frontend::version::VERSION_LINE));
             }
-            let state: tauri::State<'_, AppState> = app.state();
-            // The window's own title bar (ADR 0136): without the desktop's.
-            // Here, when it is created, and not in `tauri.conf.json`: there
-            // it is fixed, and the stock one has to stay the native one.
-            if state
-                .bridge()
-                .is_ok_and(|b| b.catalog().appearance.custom_titlebar)
-                && let Some(v) = app.get_webview_window("main")
-            {
-                let _ = v.set_decorations(false);
-            }
-            if let Ok(bridge) = state.bridge() {
-                let sub = bridge.host().subscribe();
-                let sink = WindowSink {
-                    app: app.handle().clone(),
-                };
-                tauri::async_runtime::spawn(norte_gui_tauri::sink::pump(sub, sink));
-                // And the NATIVE effects, over their own channel: clipboard,
-                // open with the desktop and terminal. They do not go through
-                // the webview — it neither sees the paths nor has permission
-                // to run anything — but through this process, with one
-                // narrow door per thing (ADR 0066 D11).
-                let native_effects = bridge.host().native_effects();
-                // The THEME is resolved again in THIS process: colors cross
-                // over converted into CSS variables, and that conversion is
-                // not the host's. The catalogue is rebuilt and the renderer
-                // is told to ask for it again; if the name does not resolve,
-                // it is told nothing — repainting for nothing is worse than
-                // not repainting.
-                let handle = app.handle().clone();
-                let apply_theme = move |name: &str| {
-                    let state: tauri::State<'_, AppState> = handle.state();
-                    if state.bridge().is_ok_and(|b| b.change_theme(name)) {
-                        let _ = handle.emit(EVENT_CATALOG, ());
-                    }
-                };
-                // The host travels too, not just the channel: the folder
-                // picker ANSWERS it (#284), and that answer comes in through
-                // `dispatch` like any other action.
-                // And closing: the host asks for it when `[ui] confirm_quit`
-                // has nothing left to ask. `CONFIRMED` lets the next
-                // `CloseRequested` through without asking again — without
-                // that flag the window would never close, which is worse
-                // than not asking.
-                let close_handle = app.handle().clone();
-                let close = move || {
-                    CONFIRMED.store(true, std::sync::atomic::Ordering::SeqCst);
-                    if let Some(v) = close_handle.get_webview_window("main") {
-                        let _ = v.close();
-                    }
-                };
-                tauri::async_runtime::spawn(norte_gui_tauri::native::pump(
-                    native_effects,
-                    bridge.host_shared(),
-                    apply_theme,
-                    language_changer(app.handle().clone()),
-                    close,
-                    drag_out_starter(app.handle().clone()),
-                ));
-            }
+            // Startup runs over Tauri's runtime: the tasks the host keeps
+            // alive (listing, progress, connection) have to run on the same
+            // one. And BEHIND the window, not before it: the renderer's
+            // `catalog` waits for it.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let booted = booted(Box::pin(startup::boot(&cli)).await);
+                if let Booted::Ready(bridge) = &booted {
+                    wire(&handle, bridge);
+                }
+                let state: tauri::State<'_, AppState> = handle.state();
+                state.finish(booted);
+            });
             Ok(())
         })
         .on_window_event(on_window_event)
@@ -377,6 +300,90 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The bridge [`startup::boot`] mounted, or the reason it did not.
+fn booted(boot: Result<startup::Boot, startup::StartupError>) -> Booted {
+    match boot {
+        Ok(boot) => {
+            let mut cat =
+                norte_gui_tauri::catalog::catalog(boot.host.instance(), boot.lang, &boot.theme);
+            cat.appearance = boot.appearance;
+            cat.first_run = boot.first_run;
+            cat.no_splash = boot.no_splash;
+            cat.theme_light = boot.theme_light;
+            cat.theme_dark = boot.theme_dark;
+            Booted::Ready(Box::new(Bridge::new(
+                boot.host,
+                boot.snapshot,
+                cat,
+                boot.lang,
+            )))
+        }
+        // Without a daemon there is no screen, but there IS a window: a
+        // binary that dies in the terminal tells whoever opened it from a
+        // launcher nothing at all.
+        Err(e) => {
+            tracing::error!(error = %e, "startup failed");
+            Booted::Failed(e.to_string())
+        }
+    }
+}
+
+/// Hooks the window up to a mounted bridge: its title bar and the pumps.
+/// BEFORE the state says it is ready, so no update falls between the
+/// renderer's first snapshot and the subscription.
+fn wire(app: &tauri::AppHandle, bridge: &Bridge) {
+    // The window's own title bar (ADR 0136): without the desktop's. Here,
+    // and not in `tauri.conf.json`: there it is fixed, and the stock one has
+    // to stay the native one.
+    if bridge.catalog().appearance.custom_titlebar
+        && let Some(v) = app.get_webview_window("main")
+    {
+        let _ = v.set_decorations(false);
+    }
+    let sub = bridge.host().subscribe();
+    let sink = WindowSink { app: app.clone() };
+    tauri::async_runtime::spawn(norte_gui_tauri::sink::pump(sub, sink));
+    // And the NATIVE effects, over their own channel: clipboard, open with
+    // the desktop and terminal. They do not go through the webview — it
+    // neither sees the paths nor has permission to run anything — but
+    // through this process, with one narrow door per thing (ADR 0066 D11).
+    let native_effects = bridge.host().native_effects();
+    // The THEME is resolved again in THIS process: colors cross over
+    // converted into CSS variables, and that conversion is not the host's.
+    // The catalogue is rebuilt and the renderer is told to ask for it again;
+    // if the name does not resolve, it is told nothing — repainting for
+    // nothing is worse than not repainting.
+    let handle = app.clone();
+    let apply_theme = move |name: &str| {
+        let state: tauri::State<'_, AppState> = handle.state();
+        if state.bridge().is_ok_and(|b| b.change_theme(name)) {
+            let _ = handle.emit(EVENT_CATALOG, ());
+        }
+    };
+    // The host travels too, not just the channel: the folder picker ANSWERS
+    // it (#284), and that answer comes in through `dispatch` like any other
+    // action.
+    // And closing: the host asks for it when `[ui] confirm_quit` has nothing
+    // left to ask. `CONFIRMED` lets the next `CloseRequested` through
+    // without asking again — without that flag the window would never close,
+    // which is worse than not asking.
+    let close_handle = app.clone();
+    let close = move || {
+        CONFIRMED.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(v) = close_handle.get_webview_window("main") {
+            let _ = v.close();
+        }
+    };
+    tauri::async_runtime::spawn(norte_gui_tauri::native::pump(
+        native_effects,
+        bridge.host_shared(),
+        apply_theme,
+        language_changer(app.clone()),
+        close,
+        drag_out_starter(app.clone()),
+    ));
 }
 
 /// The schemes the webview is allowed to load a page from.
