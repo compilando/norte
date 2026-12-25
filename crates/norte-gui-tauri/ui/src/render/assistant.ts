@@ -35,9 +35,22 @@ const wasActive = new WeakMap<SlotDom, boolean>();
 /** The latest view of each panel: the field's handlers outlive the paint
  *  that created them. */
 const views = new WeakMap<SlotDom, AssistantSlotView>();
-/** What the field sent: it is emptied only once the host took it — a
- *  refused send keeps the text. */
-const sent = new WeakMap<SlotDom, string>();
+/** What the field sent, and the number the next turn would get then: it is
+ *  emptied only once the host took it — a refused send keeps the text. */
+const sent = new WeakMap<SlotDom, { text: string; from: number }>();
+
+/** The host took `text`: a turn is in flight, or the reader's line landed
+ *  at `from` or later (the assistant off answers at once, never pending).
+ *  By number, not by count — at the cap the count stays put. */
+function taken(slot: AssistantSlotView, text: string, from: number): boolean {
+  const first = slot.first ?? 0;
+  return (
+    slot.pending ||
+    slot.turns.some(
+      (t, i) => first + i >= from && t.kind === "reader" && t.text.trim() === text.trim(),
+    )
+  );
+}
 /** What the turn list on screen was painted from: an identical view keeps
  *  the list, and with it whatever the reader is selecting. */
 const painted = new WeakMap<SlotDom, string>();
@@ -592,7 +605,7 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
       }
       return;
     }
-    sent.set(dom, field.value);
+    sent.set(dom, { text: field.value, from: (now.first ?? 0) + now.turns.length });
     this.send({ action: "assistant_submit", slot_id: now.slot_id, text: field.value });
   });
   field.addEventListener("input", () => {
@@ -1034,13 +1047,11 @@ export function paintAssistant(
     composers.set(dom, composer);
   }
   const input = composer.input;
-  // The host took what was sent once a paint shows a turn in flight (the
-  // field cannot send while one is): until then the text stays, so a
-  // refused send loses nothing. Not by counting turns — at the cap the
-  // count stays put while the oldest drops.
+  // Until the host took what was sent (`taken`) the text stays, so a
+  // refused send loses nothing.
   const pendingSend = sent.get(dom);
-  if (pendingSend !== undefined && slot.pending) {
-    if (input.value === pendingSend) {
+  if (pendingSend !== undefined && taken(slot, pendingSend.text, pendingSend.from)) {
+    if (input.value === pendingSend.text) {
       input.value = "";
     }
     sent.delete(dom);
