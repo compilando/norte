@@ -363,6 +363,39 @@ async fn opening_the_panel_gives_it_the_keyboard() {
     );
 }
 
+/// Its key with the panel open but the keys on a listing gives the panel
+/// the keys, as in the terminal; only with the keys already there does it
+/// close it. It used to close it either way.
+#[tokio::test]
+async fn its_key_brings_back_the_keys_before_it_closes() {
+    let (h, _snap) = host_tree(with_turn(None)).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "hola").await;
+    let id = assistant_of(&snap).expect("open").slot_id;
+    let listing = snap
+        .layout
+        .placements
+        .iter()
+        .map(|p| p.slot_id)
+        .find(|s| *s != id)
+        .expect("a listing");
+    h.dispatch(UiAction::FocusSlot { slot_id: listing })
+        .await
+        .expect("host alive");
+    wait_snapshot(&h, &mut sub, "the listing has the keys", |s| {
+        active_slot(s) == Some(listing)
+    })
+    .await;
+    super::search::run_by_palette(&h, &mut sub, "layout.assistant").await;
+    let snap = wait_snapshot(&h, &mut sub, "the assistant has the keys", |s| {
+        active_slot(s) == Some(id)
+    })
+    .await;
+    assert!(assistant_of(&snap).is_some(), "still open");
+    super::search::run_by_palette(&h, &mut sub, "layout.assistant").await;
+    wait_snapshot(&h, &mut sub, "now it closes", |s| assistant_of(s).is_none()).await;
+}
+
 /// With no assistant the panel says how to turn it on.
 #[tokio::test]
 async fn no_assistant_shows_how_to_turn_it_on() {
