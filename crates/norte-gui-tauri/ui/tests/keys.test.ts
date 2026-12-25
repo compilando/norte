@@ -10,6 +10,19 @@ import {
   keyInputOf,
 } from "../src/keys";
 
+describe("Shift+Tab", () => {
+  it("is Tab with shift, though WebKitGTK names it Unidentified", () => {
+    const e = new KeyboardEvent("keydown", {
+      key: "Unidentified",
+      code: "Tab",
+      shiftKey: true,
+    });
+    expect(keyInputOf(e)).toMatchObject({ key: "Tab", shift: true });
+    const other = new KeyboardEvent("keydown", { key: "Unidentified", code: "KeyQ" });
+    expect(keyInputOf(other)?.key).toBe("Unidentified");
+  });
+});
+
 describe("copying selected text", () => {
   const k = (
     key: string,
