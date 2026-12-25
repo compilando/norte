@@ -46,6 +46,8 @@ export function traceProbes(doc: Document): Record<string, string> {
     // The assistant's context line and its `/`/`@` picker (ADR 0204).
     chat: flat(q(".assistant-context")),
     chatpick: flat(q(".assistant-skills:not([hidden])")),
+    // What the assistant's line holds: where typed letters landed.
+    chatline: doc.querySelector<HTMLInputElement>("input.assistant-input")?.value ?? "",
     // The overlays that are up (help, settings, theme, menu…), by id.
     open: [...doc.querySelectorAll<HTMLElement>('[id][data-open="true"]')]
       .map((el) => el.id)

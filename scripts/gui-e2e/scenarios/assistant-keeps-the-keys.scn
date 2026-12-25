@@ -1,0 +1,22 @@
+# While the assistant has the keys, a click anywhere on its panel — the
+# turns, the gap under them, the folded guide — leaves typing in its line,
+# never on the listing's bindings. So does typing after selecting a turn's
+# text.
+file docs/a.txt
+files 3 f
+start docs
+key alt+shift+y
+expect-dom-has focus input.assistant-input
+type ab
+shot open
+click 1000 400
+type cd
+expect-dom chatline abcd
+expect-dom-has focus input.assistant-input
+click 900 683
+type ef
+expect-dom chatline abcdef
+drag 840 73 1000 73
+type g
+expect-dom chatline abcdefg
+expect-dom active Assistant

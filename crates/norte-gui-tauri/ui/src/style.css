@@ -885,9 +885,18 @@ body {
   transition: none;
 }
 
+/* Where the keys go, at a glance (2026-12-25): a one-pixel accent outline
+   was all there was, and next to a twin panel it did not say it. Two
+   pixels, and the title bar tinted with the same accent. */
 .slot[data-role="active"] {
   outline-color: var(--border-focus);
+  outline-width: 2px;
+  outline-offset: -2px;
   background-color: var(--panel-focus-bg);
+}
+
+.slot[data-role="active"] > .slot-title {
+  background: color-mix(in srgb, var(--border-focus) 24%, transparent);
 }
 
 /* The status bar and the task strip are chrome ROWS, not panels: no title —
@@ -2431,7 +2440,8 @@ button.status-item:hover {
   font-size: 1.25em;
   line-height: 1;
 }
-.assistant-composer[data-pending="true"] .assistant-line {
+.assistant-composer[data-pending="true"] .assistant-line,
+.slot:not([data-role="active"]) .assistant-line {
   opacity: 0.7;
 }
 .assistant-input {

@@ -151,10 +151,20 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
     frame.render_widget(Paragraph::new(picker), picker_at);
     let input = norte_encoding::mask_terminal_hazards(a.input());
     let tail = tail_cells(&input, width);
-    let caret = if with_keyboard { "_" } else { "" };
+    // The prompt dims without the keys; with them, the terminal's own
+    // cursor blinks at the end of the line, where typing goes.
+    let prompt = if with_keyboard {
+        Role::Title
+    } else {
+        Role::BorderUnfocused
+    };
+    let x = {
+        use unicode_width::UnicodeWidthStr;
+        2 + u16::try_from(tail.width()).unwrap_or(u16::MAX)
+    };
     let line = Line::from(vec![
-        Span::styled("❯ ", theme.role(Role::Title)),
-        Span::styled(format!("{tail}{caret}"), theme.role(Role::Regular)),
+        Span::styled("❯ ", theme.role(prompt)),
+        Span::styled(tail, theme.role(Role::Regular)),
     ]);
     let at = Rect {
         y: inner.y + inner.height - 1,
@@ -162,6 +172,9 @@ pub(crate) fn draw_assistant(frame: &mut Frame<'_>, area: Rect, app: &App, with_
         ..inner
     };
     frame.render_widget(Paragraph::new(line), at);
+    if with_keyboard && x < at.width {
+        frame.set_cursor_position((at.x + x, at.y));
+    }
 }
 
 /// One step as a row; masked where it is painted (`wrapped`), since a name

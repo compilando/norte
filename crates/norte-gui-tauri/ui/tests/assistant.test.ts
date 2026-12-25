@@ -151,6 +151,22 @@ describe("the assistant's field", () => {
     expect(field.value).toBe("");
   });
 
+  it("clears once the text lands as a turn, even with no turn in flight", () => {
+    // The assistant off: the host answers at once, with the reader's line
+    // and why nothing ran — never pending — and the line kept the text.
+    const { dom, screen } = rig();
+    paintAssistant.call(screen, dom, view({ turns: [reader] }));
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    field.value = "copy";
+    key(field, "Enter");
+    // The OLD "copy" turn is not this one.
+    paintAssistant.call(screen, dom, view({ turns: [reader] }));
+    expect(field.value).toBe("copy");
+    const off: AssistantTurnView = { ...reader, kind: "failed", text: "off" };
+    paintAssistant.call(screen, dom, view({ turns: [reader, reader, off] }));
+    expect(field.value).toBe("");
+  });
+
   it("at the cap, Apply names the turn's number and a send still clears", () => {
     const { dom, screen, sent } = rig();
     const turns = Array.from({ length: 200 }, (_, i) => (i === 150 ? order : reader));
