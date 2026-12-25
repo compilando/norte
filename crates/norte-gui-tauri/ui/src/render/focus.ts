@@ -25,13 +25,57 @@ export function topModal(
   return top;
 }
 
+/** The field typing belongs to while its panel has the keys (the
+ *  assistant's line): marked `data-keyboard-home`, in the active slot. */
+export function keyboardHome(doc: Document): HTMLElement | null {
+  return doc.querySelector<HTMLElement>('.slot[data-role="active"] [data-keyboard-home]');
+}
+
+const typesText = (el: Element): boolean =>
+  el instanceof HTMLInputElement ||
+  el instanceof HTMLTextAreaElement ||
+  (el instanceof HTMLElement && el.isContentEditable);
+
+/**
+ * Sends the caret back to the active panel's home field when it is
+ * nowhere that types: on the page, or on a button or a turn inside that
+ * panel. A click there used to leave it on the page, and every key after
+ * it went to the bindings — acting on a listing the reader was not in.
+ *
+ * Not while text is selected, unless `typing`: the reader may be about to
+ * copy it, and focusing the field would drop the selection.
+ */
+export function goHome(doc: Document, typing = false): boolean {
+  const home = keyboardHome(doc);
+  const active = doc.activeElement;
+  if (home === null || active === home) {
+    return false;
+  }
+  const stray =
+    active === null ||
+    active === doc.body ||
+    (home.closest(".slot")?.contains(active) === true && !typesText(active));
+  const selection = doc.getSelection();
+  const selecting = selection !== null && !selection.isCollapsed;
+  if (!stray || (selecting && !typing)) {
+    return false;
+  }
+  home.focus();
+  return true;
+}
+
 /** Takes the focus away from a field a modal surface does not own, and gives
  *  it back when nothing modal is left. */
 export class FocusKeeper {
   private saved: HTMLElement | null = null;
+  /** Something modal was up at the last paint. */
+  modalUp = false;
+  /** A mouse button is down on the page. */
+  pressing = false;
 
   settle(modal: HTMLElement | null, doc: Document): void {
     const active = doc.activeElement;
+    this.modalUp = modal !== null;
     if (modal !== null) {
       if (
         active instanceof HTMLElement &&
@@ -52,6 +96,11 @@ export class FocusKeeper {
       stillHasTheKeys(saved)
     ) {
       saved.focus();
+    }
+    // Not mid-press: a drag selecting a turn's text would lose it. The
+    // release settles it instead (`main.ts`).
+    if (!this.pressing) {
+      goHome(doc);
     }
   }
 }

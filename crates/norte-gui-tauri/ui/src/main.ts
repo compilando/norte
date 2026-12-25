@@ -27,7 +27,7 @@ import {
 } from "./keys";
 import { Screen } from "./render";
 import { installContextMenuGuard } from "./render/contextmenu";
-import { cycleFocus } from "./render/focus";
+import { cycleFocus, goHome } from "./render/focus";
 import { mountTitleBar } from "./render/menus";
 import { traceProbes } from "./probes";
 import { Session } from "./session";
@@ -401,12 +401,38 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
       send({ action: "menu_toggle" });
     }
   });
-  doc.addEventListener("mousedown", () => altSolo.release(), true);
+  const keeper = screen.focusKeeper;
+  doc.addEventListener(
+    "mousedown",
+    () => {
+      altSolo.release();
+      keeper.pressing = true;
+    },
+    true,
+  );
+  // A click that left the caret nowhere that types (a turn, a button, the
+  // gap) gives it back to the panel's field; after the click's own
+  // handlers, and once a drag's selection is final (`render/focus.ts`).
+  doc.addEventListener(
+    "mouseup",
+    () => {
+      keeper.pressing = false;
+      setTimeout(() => {
+        if (!keeper.modalUp) {
+          goHome(doc);
+        }
+      }, 0);
+    },
+    true,
+  );
   doc.addEventListener("wheel", () => altSolo.release(), {
     capture: true,
     passive: true,
   });
-  (doc.defaultView ?? window).addEventListener("blur", () => altSolo.release());
+  (doc.defaultView ?? window).addEventListener("blur", () => {
+    altSolo.release();
+    keeper.pressing = false;
+  });
 
   // The terminal panel holds the keyboard: the host marks the slot it gave
   // the keys to as `active`, and the slot says its kind.
@@ -498,8 +524,28 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
     if (isForTheField(k, e.target instanceof HTMLInputElement)) {
       return;
     }
-    // The open search box's paste chord: its text comes by the `paste` event.
     const barFocused = doc.getElementById("commandbar")?.dataset["focused"] === "true";
+    // The assistant has the keys and the caret is not in its line (text
+    // selected on a turn): what is typed goes to the line, not to the
+    // bindings, which act on a listing the reader is not in. A letter
+    // arrives by itself once the line has the focus; Enter is handed over.
+    const typed = !k.ctrl && !k.alt && !k.meta && [...k.key].length === 1;
+    if (
+      (typed || k.key === "Enter") &&
+      !(e.target instanceof HTMLInputElement) &&
+      !keeper.modalUp &&
+      !barFocused &&
+      goHome(doc, true)
+    ) {
+      if (!typed) {
+        e.preventDefault();
+        doc.activeElement?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: k.key, cancelable: true }),
+        );
+      }
+      return;
+    }
+    // The open search box's paste chord: its text comes by the `paste` event.
     if (isPasteIntoTheBox(k, gotoEl.dataset["open"] === "true" || barFocused)) {
       return;
     }

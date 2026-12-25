@@ -511,6 +511,8 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
   const field = document.createElement("input");
   field.type = "text";
   field.className = "assistant-input";
+  // Where typing goes while the panel has the keys (`render/focus.ts`).
+  field.dataset["keyboardHome"] = "";
   field.spellcheck = false;
   field.autocomplete = "off";
   field.addEventListener("keydown", (e) => {
