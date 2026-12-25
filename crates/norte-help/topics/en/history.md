@@ -198,8 +198,8 @@ nothing — it never falls back to the row under the cursor.
 
 ## The assistant: `@`
 
-{{cmd:layout.assistant}} opens a panel where you ask in plain words — "copy
-this month's PDFs to the other pane", "what takes the most space here?". Typing
+{{cmd:layout.assistant}} opens a panel where you describe the task in plain
+words; it works on the open panes. Typing
 `@` in the box does the same with what follows. Each reply is either an order
 in the grammar above, which you review and apply with Enter on an empty line
 (it opens the same dialog its key would), or an answer. Esc while it is

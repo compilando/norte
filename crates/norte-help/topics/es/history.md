@@ -205,8 +205,8 @@ fila bajo el cursor.
 
 ## El asistente: `@`
 
-{{cmd:layout.assistant}} abre un panel donde pides en palabras — «copia los
-PDF de este mes al otro panel», «¿qué ocupa más aquí?». Escribir `@` en la
+{{cmd:layout.assistant}} abre un panel donde describes la tarea en palabras;
+trabaja sobre los paneles abiertos. Escribir `@` en la
 caja hace lo mismo con lo que sigue. Cada respuesta es o bien una orden de la
 gramática de arriba, que revisas y aplicas con Intro sobre la línea vacía
 (abre el mismo diálogo que su tecla), o bien una respuesta. Esc mientras
