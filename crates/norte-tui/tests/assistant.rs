@@ -414,6 +414,43 @@ async fn at_in_the_box_opens_the_panel_and_asks() {
     assert!(app.assistant_slot().is_none(), "the same key closes it");
 }
 
+/// With the keys in the assistant, the listing does not ALSO look like it
+/// has them: both borders were painted with the focus color, and the reader
+/// could not tell where typing went. The line shows the terminal's cursor.
+#[tokio::test]
+async fn only_the_panel_with_the_keys_looks_focused() {
+    use norte_theme::Role;
+    let (mut app, _backend) = rig(&[ORDER], true);
+    let focus = app.theme.role(Role::BorderFocus).fg;
+    let mut term =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).expect("term");
+    let corner = |term: &ratatui::Terminal<ratatui::backend::TestBackend>| {
+        term.backend()
+            .buffer()
+            .content()
+            .iter()
+            .find(|c| c.symbol() == "┌")
+            .map(|c| c.fg)
+    };
+    term.draw(|f| norte_tui::ui::draw(f, &app)).expect("draw");
+    assert_eq!(corner(&term), focus, "the listing with the keys is lit");
+    app.open_assistant();
+    term.draw(|f| norte_tui::ui::draw(f, &app)).expect("draw");
+    assert_ne!(corner(&term), focus, "the listing without the keys is not");
+    let at = term.get_cursor_position().expect("cursor");
+    let line = painted(&app, 120, 30)
+        .chars()
+        .collect::<Vec<_>>()
+        .chunks(120)
+        .nth(usize::from(at.y))
+        .map(|r| r.iter().collect::<String>())
+        .unwrap_or_default();
+    assert!(
+        line.contains('❯'),
+        "the cursor sits on the assistant's line: {line:?}"
+    );
+}
+
 fn painted(app: &App, w: u16, h: u16) -> String {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).expect("term");
     term.draw(|f| norte_tui::ui::draw(f, app)).expect("draw");

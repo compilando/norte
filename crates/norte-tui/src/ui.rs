@@ -253,7 +253,9 @@ fn draw_body(frame: &mut Frame<'_>, app: &App) {
                 frame,
                 rect,
                 pane,
-                app.focus() == i,
+                // Lit only while it HAS the keys: with them in a side panel,
+                // two lit borders left the reader guessing where typing went.
+                app.focus() == i && app.key_owner() == crate::app::KeyOwner::Panes,
                 &app.theme,
                 now_ms,
                 &app.columns,
@@ -396,7 +398,8 @@ fn draw_side_panels(
             frame,
             rect,
             app,
-            app.key_owner() == crate::app::KeyOwner::Assistant,
+            // Not under a dialog: its cursor would blink behind it.
+            app.key_owner() == crate::app::KeyOwner::Assistant && crate::keys::panel_keys(app),
         );
     }
     if let Some((id, rect)) = placed_of_kind(res, &app.layout, crate::searchpanel::KIND)
