@@ -54,6 +54,8 @@ export function traceProbes(doc: Document): Record<string, string> {
     tone: tone(doc),
     // The scale the webview paints at (GDK_SCALE=2 → "2").
     dpr: String(doc.defaultView?.devicePixelRatio ?? ""),
+    // The window's logical size, `WxH`: what a restored geometry must match.
+    viewport: `${doc.defaultView?.innerWidth ?? ""}x${doc.defaultView?.innerHeight ?? ""}`,
   };
 }
 

@@ -7,6 +7,12 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Added
+
+- **The window opens at the size you left it, maximized if it was.** Kept
+  in `window.json` in the state directory. Not its position: Wayland does
+  not let an application choose where its window goes.
+
 ### Fixed
 
 - **Enter in the window's quick search goes into the folder.** Typing a

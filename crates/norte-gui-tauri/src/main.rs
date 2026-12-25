@@ -4,6 +4,7 @@
 use std::process::ExitCode;
 
 use norte_gui_tauri::commands::{AppState, Booted, Bridge};
+use norte_gui_tauri::geometry;
 use norte_gui_tauri::sink::{EVENT_CATALOG, EVENT_LAGGED, EVENT_UPDATE, SinkError, UpdateSink};
 use norte_gui_tauri::startup::{self, USAGE};
 use norte_ui_host::{BridgeEnvelope, UiAction, dto::UiUpdate};
@@ -274,6 +275,7 @@ fn main() -> ExitCode {
             // through it.
             if let Some(v) = app.get_webview_window("main") {
                 let _ = v.set_title(&format!("norte {}", norte_frontend::version::VERSION_LINE));
+                restore_geometry(&v);
             }
             // Startup runs over Tauri's runtime: the tasks the host keeps
             // alive (listing, progress, connection) have to run on the same
@@ -443,12 +445,75 @@ const DEADLINE_OFF: std::time::Duration = std::time::Duration::from_secs(2);
 /// would never close.
 static CONFIRMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The size to restore to, followed across resizes; saved on close.
+static GEOMETRY: std::sync::Mutex<Option<geometry::Tracker>> = std::sync::Mutex::new(None);
+
+fn tracker() -> std::sync::MutexGuard<'static, Option<geometry::Tracker>> {
+    GEOMETRY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The window's logical size now, and whether it is maximized.
+fn logical_size(window: &tauri::Window) -> Option<((f64, f64), bool)> {
+    let scale = window.scale_factor().ok()?;
+    let s = window.inner_size().ok()?.to_logical::<f64>(scale);
+    Some(((s.width, s.height), window.is_maximized().unwrap_or(false)))
+}
+
+/// Opens the window at the size it closed with, maximized if it was.
+fn restore_geometry(v: &tauri::WebviewWindow) {
+    let saved = geometry::path().and_then(|p| geometry::load(&p));
+    let Some(saved) = saved else {
+        *tracker() = v
+            .inner_size()
+            .ok()
+            .zip(v.scale_factor().ok())
+            .map(|(s, f)| {
+                let s = s.to_logical::<f64>(f);
+                geometry::Tracker::new((s.width, s.height))
+            });
+        return;
+    };
+    let screen = v.current_monitor().ok().flatten().map(|m| {
+        let s = m.size().to_logical::<f64>(m.scale_factor());
+        (s.width, s.height)
+    });
+    let (w, h) = saved.fit(screen);
+    let _ = v.set_size(tauri::LogicalSize::new(w, h));
+    *tracker() = Some(geometry::Tracker::new((w, h)));
+    if saved.maximized {
+        let _ = v.maximize();
+    }
+}
+
+/// Writes the geometry the window is closing with.
+fn save_geometry(window: &tauri::Window) {
+    let Some((now, maximized)) = logical_size(window) else {
+        return;
+    };
+    let Some(g) = tracker().as_ref().and_then(|t| t.closing(now, maximized)) else {
+        return;
+    };
+    if let Some(p) = geometry::path()
+        && let Err(e) = geometry::save(&p, &g)
+    {
+        tracing::warn!(error = %e, "the window's size was not saved");
+    }
+}
+
 /// The WINDOW events the host needs to know about.
 ///
 /// Outside `main` because they are three unrelated things — focus, what gets
 /// dropped and closing — and putting them in the application builder would
 /// make them read as part of startup, which is the last thing they are.
 fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if let tauri::WindowEvent::Resized(_) = event
+        && let Some((size, maximized)) = logical_size(window)
+        && let Some(t) = tracker().as_mut()
+    {
+        t.resized(size, maximized);
+    }
     // Focus, to the host (#285): with the window in front, the desktop does
     // not need to be told, because the bar and the dashboard already show it.
     if let tauri::WindowEvent::Focused(focused) = event {
@@ -522,6 +587,9 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             }
             tracing::warn!("the host did not answer the close question: closing anyway");
         }
+        // Only once the close is decided: a close the reader cancels must
+        // not have saved anything.
+        save_geometry(window);
         if let Ok(bridge) = state.bridge() {
             // Closing flushes the session: it is the only chance to save
             // where each pane was, and doing it on a loose thread would
