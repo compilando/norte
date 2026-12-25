@@ -7,6 +7,8 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+## [1.0.0-beta.6] - 2026-12-25
+
 ### Fixed
 
 - **A dialog or list opened from the assistant gets the keys.** In the
@@ -9006,7 +9008,8 @@ and some daemon/socket tests are only available in CI environments.
 - Writes inside ZIP archives; list, restore, and purge operations for logical
   trash; and the M5 GUI.
 
-[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.5...HEAD
+[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.6...HEAD
+[1.0.0-beta.6]: https://github.com/compilando/norte/compare/v1.0.0-beta.5...v1.0.0-beta.6
 [1.0.0-beta.5]: https://github.com/compilando/norte/compare/v1.0.0-beta.4...v1.0.0-beta.5
 [1.0.0-beta.4]: https://github.com/compilando/norte/compare/v1.0.0-beta.3...v1.0.0-beta.4
 [1.0.0-beta.3]: https://github.com/compilando/norte/compare/v1.0.0-beta.2...v1.0.0-beta.3
