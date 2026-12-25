@@ -3273,9 +3273,24 @@ button.status-item:hover {
   border-color: var(--focus-border, var(--border-focus));
 }
 
+/* The answer Enter gives: a heavier border and weight, so it reads as the
+   default before anyone presses it. */
+.choices button[data-default="true"] {
+  border-color: var(--focus-border, var(--border-focus));
+  border-width: 2px;
+  padding: 4px 13px;
+  font-weight: 600;
+}
+
 .choices button[data-destructive="true"] {
   border-color: var(--error-fg);
   color: var(--error-fg);
+}
+
+/* The box takes the focus when there is nothing to type in; it is not a
+   control, so no ring. */
+.dialog:focus {
+  outline: none;
 }
 
 /* What deletes LIGHTS UP when pointed to: the danger color across the

@@ -1466,6 +1466,82 @@ describe("Screen", () => {
     expect(destructive).not.toBeNull();
   });
 
+  /** A dialog as the host sends one, with `choices` and `input` to vary. */
+  function asking(
+    id: number,
+    choices: { id: string; label_key: string; destructive: boolean }[],
+    input: string | null,
+  ): ViewSnapshot["dialogs"][number] {
+    return {
+      id,
+      title_key: "modal-hotlist-name-title",
+      subject: null,
+      asker: null,
+      deadline: null,
+      destination: null,
+      body: [],
+      overflow_note: "",
+      choices,
+      input,
+      input_hostile: false,
+      input_secret: false,
+    };
+  }
+  const confirmCancel = [
+    { id: "confirm", label_key: "dialog-confirm", destructive: false },
+    { id: "cancel", label_key: "dialog-cancel", destructive: false },
+  ];
+
+  it("marks the answer Enter gives, and only a `confirm` one", () => {
+    const { screen } = mount();
+    const v = view({});
+    v.dialogs = [asking(1, confirmCancel, null)];
+    screen.paint(v);
+    const marked = document.querySelectorAll<HTMLElement>(
+      '.choices [data-default="true"]',
+    );
+    expect(Array.from(marked).map((b) => b.dataset["choice"])).toEqual(["confirm"]);
+    // An approval: Enter answers nothing, so nothing is marked.
+    v.dialogs = [
+      asking(
+        2,
+        [
+          { id: "approve", label_key: "dialog-approve", destructive: false },
+          { id: "deny", label_key: "dialog-deny", destructive: false },
+        ],
+        null,
+      ),
+    ];
+    screen.paint(v);
+    expect(document.querySelector('.choices [data-default="true"]')).toBeNull();
+  });
+
+  it("a dialog with nothing to type in takes the focus from a field underneath", async () => {
+    const { screen } = mount();
+    const chat = document.createElement("input");
+    document.body.append(chat);
+    chat.focus();
+    const v = view({});
+    v.dialogs = [asking(1, confirmCancel, null)];
+    screen.paint(v);
+    await Promise.resolve();
+    expect(document.activeElement?.classList.contains("dialog")).toBe(true);
+    v.dialogs = [];
+    screen.paint({ ...v });
+    expect(document.activeElement).toBe(chat);
+  });
+
+  it("a suggested name is selected, so typing replaces it", async () => {
+    const { screen } = mount();
+    const v = view({});
+    v.dialogs = [asking(1, confirmCancel, "docs")];
+    screen.paint(v);
+    await Promise.resolve();
+    const input = document.querySelector<HTMLInputElement>(".dialog input");
+    expect(document.activeElement).toBe(input);
+    expect([input?.selectionStart, input?.selectionEnd]).toEqual([0, 4]);
+  });
+
   it("a form paints its fields and each one sends ITS id", () => {
     const { screen, sent } = mount();
     const v = view({});

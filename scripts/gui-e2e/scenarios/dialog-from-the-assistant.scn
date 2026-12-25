@@ -1,0 +1,13 @@
+# A selector or dialog opened while typing in the assistant gets the keys,
+# not the chat line, and the line gets them back once it closes.
+file docs/a.txt
+start docs
+key alt+shift+y
+expect-dom-has focus input.assistant-input
+key ctrl+d
+expect-dom-lacks focus assistant
+key a
+expect-dom default confirm
+key Escape
+expect-dom default
+expect-dom-has focus input.assistant-input

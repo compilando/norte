@@ -63,6 +63,7 @@ import * as search from "./render/search";
 import * as menus from "./render/menus";
 import * as contextmenu from "./render/contextmenu";
 import * as places from "./render/places";
+import { FocusKeeper, topModal } from "./render/focus";
 
 /**
  * How far apart two clicks can be and still count as ONE double click, in
@@ -210,6 +211,8 @@ export class Screen {
   lastClick: { slot: number; key: number; at: number } | null = null;
   /** The reservation changed: the host has to hear the new height. */
   viewportDirty = false;
+  /** Keeps a field under a modal surface from eating its keys. */
+  readonly focusKeeper = new FocusKeeper();
 
   constructor(
     readonly root: HTMLElement,
@@ -435,6 +438,35 @@ export class Screen {
     // THE LAST ONE: the splash screen goes in front of everything else, and
     // on this sheet stacking is document order.
     this.paintSplash(view.splash ?? null);
+    // With something modal up, a field outside it lets go of the keys, and
+    // gets them back when it closes (`render/focus.ts`).
+    this.focusKeeper.settle(
+      topModal(
+        [
+          this.menuRoot,
+          this.gotoRoot,
+          this.viewerRoot,
+          this.pluginOutputRoot,
+          this.programOutputRoot,
+          this.settingsRoot,
+          this.agentsRoot,
+          this.extensionsRoot,
+          this.themeRoot,
+          this.pickerRoot,
+          this.profilesRoot,
+          this.layoutsRoot,
+          this.columnsRoot,
+          this.searchRoot,
+          this.compareRoot,
+          this.syncRoot,
+          this.aiRenameRoot,
+          this.organizeRoot,
+          this.helpRoot,
+        ],
+        this.dialogsRoot,
+      ),
+      document,
+    );
   }
 
   /** In `render/menus.ts`. */

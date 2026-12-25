@@ -7,6 +7,21 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A dialog or list opened from the assistant gets the keys.** In the
+  window, a confirmation or a selector opened while the chat line had the
+  focus left the keys there: letters went into the chat and Enter never
+  answered. The line now lets go while something modal is up and gets the
+  focus back when it closes. The same holds for the terminal's input and
+  any other field underneath.
+- **Dialogs in the window work from the keyboard.** The button Enter
+  presses is marked; Tab moves between the fields and buttons (it did
+  nothing, so a form's second field needed the mouse); Enter or Space on a
+  focused button presses that one; and a suggested name — a favorite's,
+  for instance — comes selected, so typing replaces it instead of adding
+  to it.
+
 ## [1.0.0-beta.5] - 2026-12-25
 
 ### Added
