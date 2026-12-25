@@ -324,6 +324,10 @@ pub async fn on_key(
                 refresh_skills(app, backend).await;
             }
         }
+        // Tab completes a `/name` or `@mention` being typed; otherwise it
+        // moves on, as from a listing, and Shift+Tab goes back to the pane.
+        KeyCode::Tab if plain && !app.assistant.completing() => app.switch_focus(),
+        KeyCode::BackTab => app.return_keys_to_panes(),
         KeyCode::Tab if plain => {
             if !app.assistant.complete_skill() {
                 let ctx = panes_ctx_of(&app.panes, app.focus(), app.target_index());

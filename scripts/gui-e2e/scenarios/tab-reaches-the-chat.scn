@@ -1,0 +1,28 @@
+# Tab walks the listings AND the chat: listing, listing, chat, around.
+# In the chat, Tab moves on unless a `/name` or `@mention` is being typed,
+# and Shift+Tab goes back to the pane.
+file docs/a.txt
+start docs
+key alt+shift+y
+expect-dom active Assistant
+key Escape
+expect-dom-lacks active Assistant
+key Tab
+key Tab
+expect-dom active Assistant
+expect-dom-has focus input.assistant-input
+type hola
+key Tab
+expect-dom-lacks active Assistant
+key Tab
+key Tab
+expect-dom active Assistant
+expect-dom chatline hola
+key shift+Tab
+expect-dom-lacks active Assistant
+key alt+shift+y
+expect-dom active Assistant
+key space
+type @
+key Tab
+expect-dom active Assistant

@@ -396,6 +396,29 @@ async fn its_key_brings_back_the_keys_before_it_closes() {
     wait_snapshot(&h, &mut sub, "now it closes", |s| assistant_of(s).is_none()).await;
 }
 
+/// `pane.switch` (Tab) stops at the chat too: from it, on to a listing,
+/// and around back to it.
+#[tokio::test]
+async fn tab_reaches_the_chat_and_leaves_it() {
+    let (h, _snap) = host_tree(with_turn(None)).await;
+    let mut sub = h.subscribe();
+    let snap = ask(&h, &mut sub, "hola").await;
+    let id = assistant_of(&snap).expect("open").slot_id;
+    super::search::run_by_palette(&h, &mut sub, "pane.switch").await;
+    wait_snapshot(&h, &mut sub, "a listing has the keys", |s| {
+        active_slot(s).is_some_and(|a| a != id)
+    })
+    .await;
+    for _ in 0..4 {
+        super::search::run_by_palette(&h, &mut sub, "pane.switch").await;
+        let snap = wait_snapshot(&h, &mut sub, "a frame", |_| true).await;
+        if active_slot(&snap) == Some(id) {
+            return;
+        }
+    }
+    panic!("Tab never reached the chat");
+}
+
 /// With no assistant the panel says how to turn it on.
 #[tokio::test]
 async fn no_assistant_shows_how_to_turn_it_on() {

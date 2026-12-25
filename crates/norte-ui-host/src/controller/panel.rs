@@ -260,7 +260,11 @@ impl State {
             }
             let qualifies = kind_de(&self.tree, next).is_some_and(|k| {
                 if solo_listings {
+                    // The chat is the one side panel `Tab` reaches: it is
+                    // where one types, next to the listings (the TUI's
+                    // `switch_focus`).
                     k == norte_frontend::layout::KindId::browser()
+                        || k.as_str() == super::assistant::KIND
                 } else {
                     self.kinds.get(&k).is_some_and(|d| d.takes_keys)
                 }

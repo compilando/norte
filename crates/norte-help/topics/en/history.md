@@ -205,6 +205,12 @@ in the grammar above, which you review and apply with Enter on an empty line
 (it opens the same dialog its key would), or an answer. Esc while it is
 thinking cancels the question; Esc again gives the keys back.
 
+With the panel open, {{cmd:pane.switch}} reaches it too: the listings, then
+the assistant. Inside it, Tab completes an `@` or a `/` being typed and,
+with nothing to complete, moves on to the next pane; Shift+Tab goes back to
+the listing. Its own key gives it the keys when another panel has them, and
+closes it once it has them.
+
 For what changes the system rather than your files — restart a service, kill
 a process, install a package — it replies with a **command**: one line, the
 shell it is for, and why. Enter on an empty line opens it in a new tab of the
