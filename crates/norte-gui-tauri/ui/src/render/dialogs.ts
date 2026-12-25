@@ -73,6 +73,14 @@ export function paintDialogs(this: Screen, dialogs: DialogView[]): void {
     focusedField = active.dataset["campo"];
     caret = active.selectionStart ?? active.value.length;
   }
+  // Likewise an answer reached with Tab, or the box itself.
+  const sameDialog = this.dialogPainted === top.id;
+  const focusedChoice =
+    sameDialog && active instanceof HTMLButtonElement
+      ? (active.dataset["choice"] ?? null)
+      : null;
+  const boxFocused =
+    sameDialog && active instanceof HTMLElement && active.classList.contains("dialog");
   const box = document.createElement("div");
   box.className = "dialog";
   box.setAttribute("role", "dialog");
@@ -294,6 +302,10 @@ export function paintDialogs(this: Screen, dialogs: DialogView[]): void {
       }
       queueMicrotask(() => {
         live.focus();
+        // A suggestion (a favorite's name, the name being renamed) is
+        // SELECTED: typing replaces it, an arrow keeps it to edit. Left
+        // unselected, what was typed went after it — `docsmio`.
+        live.select();
       });
     }
     input.setAttribute("aria-labelledby", h.id);
@@ -422,6 +434,11 @@ export function paintDialogs(this: Screen, dialogs: DialogView[]): void {
     b.type = "button";
     b.textContent = this.t(c.label_key);
     b.dataset["destructive"] = String(c.destructive);
+    // The answer Enter gives: the host maps Enter to `dialog.confirm`, which
+    // picks the choice named `confirm` and nothing else (`controller/input.rs`).
+    // A dialog without one (an approval) has no default, on purpose.
+    b.dataset["default"] = String(c.id === "confirm");
+    b.dataset["choice"] = c.id;
     b.addEventListener("click", () => {
       // The password travels WITH the affirmative answer, and only with it
       // (#327): canceling delivers nothing. It is read from the live field
@@ -441,8 +458,29 @@ export function paintDialogs(this: Screen, dialogs: DialogView[]): void {
     choices.append(b);
   }
   box.append(choices);
+  // The box itself can hold the focus: a dialog with nothing to type in takes
+  // it on opening, so Tab starts inside it and no field underneath keeps the
+  // keys. Its keys still go to the host, which answers.
+  box.tabIndex = -1;
+  const opening = this.dialogPainted !== top.id;
   this.dialogsRoot.replaceChildren(box);
   this.dialogPainted = top.id;
+  if (boxFocused) {
+    box.focus();
+  } else if (opening && top.input === null && fields.length === 0) {
+    // After the paint, as the field does: the focus keeper must first see
+    // (and remember) the field underneath that held the keys.
+    queueMicrotask(() => {
+      if (box.isConnected) {
+        box.focus();
+      }
+    });
+  }
+  if (focusedChoice !== null) {
+    Array.from(choices.querySelectorAll("button"))
+      .find((b) => b.dataset["choice"] === focusedChoice)
+      ?.focus();
+  }
   if (refocus !== null) {
     refocus.focus();
   }

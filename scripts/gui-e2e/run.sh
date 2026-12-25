@@ -42,7 +42,7 @@
 #   expect-dom-has <probe> <text>   a probe contains <text>
 #   expect-dom-lacks <probe> <text> a probe does not contain <text>
 #                          probes: goto active cursor slots menu menubar lang context
-#                          dialog open focus tone dpr viewport chat chatpick
+#                          dialog default open focus tone dpr viewport chat chatpick
 #                          (`ui/src/probes.ts`)
 #   expect-clip <text>     the CLIPBOARD contains <text>
 #   expect-jq <filter>     `jq -s -e <filter>` over the trace holds

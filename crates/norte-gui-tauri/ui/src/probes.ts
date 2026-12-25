@@ -54,6 +54,11 @@ export function traceProbes(doc: Document): Record<string, string> {
     tone: tone(doc),
     // The scale the webview paints at (GDK_SCALE=2 → "2").
     dpr: String(doc.defaultView?.devicePixelRatio ?? ""),
+    // The dialog answer Enter gives, by its choice id ("" when none).
+    default:
+      doc.querySelector<HTMLElement>('.choices button[data-default="true"]')?.dataset[
+        "choice"
+      ] ?? "",
     // The window's logical size, `WxH`: what a restored geometry must match.
     viewport: `${doc.defaultView?.innerWidth ?? ""}x${doc.defaultView?.innerHeight ?? ""}`,
   };
@@ -70,7 +75,9 @@ function describeFocus(doc: Document): string {
     typeof el.className === "string" && el.className !== ""
       ? `.${el.className.split(/\s+/).join(".")}`
       : "";
-  const label = el.getAttribute("aria-label");
+  // A dialog's answer is named by its choice id, which no translation moves.
+  const label =
+    el.getAttribute("aria-label") ?? (el as HTMLElement).dataset["choice"] ?? null;
   return `${el.tagName.toLowerCase()}${cls}${label === null ? "" : `[${label}]`}`;
 }
 

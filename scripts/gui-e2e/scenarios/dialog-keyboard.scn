@@ -1,0 +1,18 @@
+# A dialog from the keyboard alone (the favorite's name): the suggestion is
+# selected so typing replaces it, the answer Enter gives is marked, Tab walks
+# to Cancel and Enter there presses CANCEL, not the default.
+config [keymap]
+config preset = "krusader"
+file docs/a.txt
+start docs
+key ctrl+d
+key a
+expect-dom default confirm
+expect-dom focus input
+type mio
+expect-jq any(.[]; .kind == "action" and .value.action == "dialog_input" and .value.text == "mio")
+key Tab Tab
+expect-dom focus button[cancel]
+key Return
+expect-jq any(.[]; .kind == "action" and .value.action == "dialog" and .value.choice == "cancel")
+expect-dom default

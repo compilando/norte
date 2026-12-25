@@ -27,6 +27,7 @@ import {
 } from "./keys";
 import { Screen } from "./render";
 import { installContextMenuGuard } from "./render/contextmenu";
+import { cycleFocus } from "./render/focus";
 import { mountTitleBar } from "./render/menus";
 import { traceProbes } from "./probes";
 import { Session } from "./session";
@@ -470,6 +471,27 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
     const k = keyInputOf(e);
     if (k === null) {
       return;
+    }
+    // Inside a dialog, Tab walks its fields and answers, and Enter or Space
+    // on a focused answer presses THAT one — not `dialog.confirm`, which is
+    // what the host would make of it (`render/focus.ts`).
+    const dialogBox = dialogsEl.querySelector<HTMLElement>(".dialog");
+    if (dialogBox !== null && helpEl.dataset["open"] !== "true") {
+      const plain = !k.ctrl && !k.alt && !k.meta;
+      if (plain && k.key === "Tab") {
+        e.preventDefault();
+        cycleFocus(dialogBox, k.shift, doc);
+        return;
+      }
+      if (
+        plain &&
+        !k.shift &&
+        (k.key === "Enter" || k.key === " ") &&
+        e.target instanceof HTMLButtonElement &&
+        dialogBox.contains(e.target)
+      ) {
+        return;
+      }
     }
     // An open text field owns its keys: the ones that type and the ones
     // that EDIT. The rule lives in `keys.ts`, where it can be tested.
