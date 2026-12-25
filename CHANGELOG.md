@@ -7,6 +7,24 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The assistant keeps the keys after a click on its panel.** In the
+  window, clicking a turn, a button (Apply, Copy, an answer) or the space
+  between them took the caret out of the chat line and nothing brought it
+  back: what was typed next went to the key bindings, acting on a listing
+  you were not looking at. The line takes the caret back after any click
+  on the panel, and typing after selecting a turn's text goes to the line.
+- **The chat line clears once a message is taken** even when the assistant
+  is off and answers at once; the text used to stay behind.
+- **Only the panel with the keys looks focused in the terminal.** With the
+  assistant (or any side panel) holding the keys, the listing kept its
+  focused border too, so two panels looked active. The chat line now shows
+  the terminal's own cursor.
+- **The window marks the active panel more clearly**: a thicker accent
+  border and a tinted title bar, and the chat line dims when the assistant
+  does not have the keys.
+
 ## [1.0.0-beta.6] - 2026-12-25
 
 ### Fixed
