@@ -23,6 +23,7 @@
 pub mod appimage;
 pub mod catalog;
 pub mod commands;
+pub mod geometry;
 pub mod links;
 pub mod native;
 pub mod relaunch;

@@ -25,6 +25,7 @@
 #   norte <args…>          runs the CLI in the same sandbox (`daemon stop
 #                          --handover`); fails the scenario if it fails
 #   key <keys…>            xdotool key names: ctrl+g Escape Return space
+#   resize <w> <h>         resizes the window, in device pixels
 #   click <x> <y> [mod]    a left click, in window pixels, holding <mod>
 #   rclick <x> <y>         a right click
 #   drag <x1> <y1> <x2> <y2>  left button down, move, up
@@ -41,7 +42,7 @@
 #   expect-dom-has <probe> <text>   a probe contains <text>
 #   expect-dom-lacks <probe> <text> a probe does not contain <text>
 #                          probes: goto active cursor slots menu menubar lang context
-#                          dialog open focus tone dpr chat chatpick
+#                          dialog open focus tone dpr viewport chat chatpick
 #                          (`ui/src/probes.ts`)
 #   expect-clip <text>     the CLIPBOARD contains <text>
 #   expect-jq <filter>     `jq -s -e <filter>` over the trace holds
@@ -251,6 +252,12 @@ for scn in "${scenarios[@]}"; do
 			fi
 			;;
 		key) for k in $rest; do xdotool key --clearmodifiers "$k"; sleep 0.15; done ;;
+		resize)
+			# Device pixels: at GDK_SCALE=2 the logical size is half.
+			read -r rw rh <<< "$rest"
+			xdotool windowsize --sync "$win" "$rw" "$rh" 2> /dev/null || xdotool windowsize "$win" "$rw" "$rh"
+			sleep 0.5
+			;;
 		click | rclick)
 			# Window-relative pixels, at the window's own size; a third word
 			# is a modifier held through the click (`shift`, `ctrl`).

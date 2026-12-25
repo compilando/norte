@@ -1,0 +1,12 @@
+# The window comes back at the size it was closed with (`window.json` in
+# the state dir). Not its position: Wayland does not let a client keep one.
+# Maximized is not covered here: with no window manager there is nobody to
+# maximize; `geometry.rs`'s tests pin which size a maximized close keeps.
+start
+expect-dom viewport 1200x800
+resize 900 650
+expect-dom viewport 900x650
+key q
+wait 2
+restart
+expect-dom viewport 900x650
