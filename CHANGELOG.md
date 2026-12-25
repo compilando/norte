@@ -7,7 +7,23 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Tab reaches the assistant.** With the chat open, Tab goes through the
+  listings and then the chat, in the window and in the terminal, in every
+  preset. In the chat, Tab still completes an `@` or a `/` being typed;
+  with nothing to complete it moves on, and Shift+Tab goes back to the
+  listing.
+
 ### Fixed
+
+- **The assistant's key no longer closes a chat you were reaching for.** In
+  the window, pressing it with the chat open but the keys on a listing
+  closed the chat; now it gives the chat the keys, as the terminal does,
+  and closes it only when it already has them.
+- **Shift+Tab works in the window's dialogs.** WebKitGTK reports it as an
+  unidentified key, so it did nothing; it now walks back through a
+  dialog's fields and buttons.
 
 - **The assistant keeps the keys after a click on its panel.** In the
   window, clicking a turn, a button (Apply, Copy, an answer) or the space

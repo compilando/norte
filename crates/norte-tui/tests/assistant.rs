@@ -451,6 +451,48 @@ async fn only_the_panel_with_the_keys_looks_focused() {
     );
 }
 
+/// `Tab` reaches the chat: the listings, then the assistant, then around.
+/// In the chat, `Tab` completes what is being typed and otherwise moves on;
+/// `Shift+Tab` goes back to the pane.
+#[tokio::test]
+async fn tab_walks_the_listings_and_the_chat() {
+    use crossterm::event::KeyCode;
+    let (mut app, backend) = rig(&[ORDER], true);
+    let mut work = InFlight::default();
+    app.open_assistant();
+    app.return_keys_to_panes();
+    let start = app.focus();
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        if app.key_owner() == KeyOwner::Assistant {
+            seen.push("chat".to_owned());
+            press(&mut app, &backend, &mut work, KeyCode::Tab).await;
+        } else {
+            seen.push(format!("pane{}", app.focus()));
+            app.switch_focus();
+        }
+    }
+    let n = app.panes.len();
+    assert!(seen.contains(&"chat".to_owned()), "{seen:?}");
+    assert_eq!(seen.iter().filter(|s| *s == "chat").count(), 1, "{seen:?}");
+    assert_eq!(seen.len(), 4);
+    assert_eq!(n + 1, 3, "two listings and the chat: {seen:?}");
+    assert_eq!(seen[0], format!("pane{start}"));
+    // Typing a mention, Tab stays and completes.
+    app.open_assistant();
+    for c in "unzip @".chars() {
+        press(&mut app, &backend, &mut work, KeyCode::Char(c)).await;
+    }
+    press(&mut app, &backend, &mut work, KeyCode::Tab).await;
+    assert_eq!(
+        app.key_owner(),
+        KeyOwner::Assistant,
+        "Tab completed instead"
+    );
+    press(&mut app, &backend, &mut work, KeyCode::BackTab).await;
+    assert_eq!(app.key_owner(), KeyOwner::Panes);
+}
+
 fn painted(app: &App, w: u16, h: u16) -> String {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).expect("term");
     term.draw(|f| norte_tui::ui::draw(f, app)).expect("draw");

@@ -76,8 +76,27 @@ impl App {
     /// to the listing next door while the arrows kept moving the viewer.
     /// `Tab` gets you out of a side panel — that's what guarantees no
     /// combination leaves the reader stuck inside one.
+    ///
+    /// The assistant is the one side panel in this ring (2026-12-25): it is
+    /// where one TYPES, next to the listings, and reaching it only through
+    /// `alt+o` or its own key left `Tab` — the key everyone tries first —
+    /// unable to get there. Listings first, then the chat, then around.
     pub fn switch_focus(&mut self) {
         let n = self.panes.len();
+        let chat = self
+            .assistant_slot()
+            .is_some_and(|id| self.layout.visible_slot_ids().contains(&id));
+        if chat {
+            let stop = if self.key_owner == KeyOwner::Assistant {
+                FocusStop::Pane(0)
+            } else if self.key_owner == KeyOwner::Panes && self.focus + 1 >= n {
+                FocusStop::Side(KeyOwner::Assistant)
+            } else {
+                FocusStop::Pane((self.focus + 1) % n.max(1))
+            };
+            self.land(stop);
+            return;
+        }
         if n < 2 {
             // With a single listing there's no "the other one", and the
             // keyboard gets handed back anyway: pressing `Tab` inside a side

@@ -7,6 +7,7 @@
 // answers indented under them, an order as a command block with its own
 // Apply, and the composer docked at the foot like a shell's prompt line.
 
+import { keyAction, keyName } from "../keys";
 import type { Screen } from "../render";
 import type {
   AssistantAskView,
@@ -121,6 +122,11 @@ export function lastActionable(slot: AssistantSlotView): number {
   }
   return -1;
 }
+
+/** A `/name` or an `@mention` is being typed at the end of the line: Tab
+ *  completes it (`norte_frontend::assistant::Assistant::completing`). */
+export const completing = (typed: string): boolean =>
+  (typed.startsWith("/") && !/\s/.test(typed)) || mentionQuery(typed) !== null;
 
 /** The skills `/` could be while a name is typed — every one, for Tab to
  *  know whether a single one matches. None once a space follows it. */
@@ -573,16 +579,36 @@ function buildComposer(this: Screen, dom: SlotDom): Composer {
       this.send({ action: "assistant_cancel", slot_id: now.slot_id });
       return;
     }
+    // Tab completes a `/name` or an `@mention` being typed; otherwise it
+    // goes on to the host, where it moves to the next pane as from a
+    // listing (`pane.switch`), and Shift+Tab goes back to the pane, as Esc.
+    const name = keyName(e);
+    if (name === "Tab" && (e.shiftKey || !completing(field.value))) {
+      if (e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.send(
+          keyAction({
+            key: "Escape",
+            ctrl: false,
+            alt: false,
+            shift: false,
+            meta: false,
+          }),
+        );
+      }
+      return;
+    }
     // Enter, the arrows and Tab belong to the field: let through, an
     // empty Enter would open the entry under the LISTING's cursor.
-    if (!["Enter", "ArrowUp", "ArrowDown", "Tab"].includes(e.key)) {
+    if (!["Enter", "ArrowUp", "ArrowDown", "Tab"].includes(name)) {
       return;
     }
     e.preventDefault();
     e.stopPropagation();
     // Tab completes the skill name when only one matches, and a mention as
     // far as its matches agree.
-    if (e.key === "Tab") {
+    if (name === "Tab") {
       const only = skillMatches(now, field.value).filter(usable);
       const mention = completeMention(now, field.value);
       if (only.length === 1 && only[0] !== undefined) {

@@ -212,6 +212,12 @@ gramática de arriba, que revisas y aplicas con Intro sobre la línea vacía
 (abre el mismo diálogo que su tecla), o bien una respuesta. Esc mientras
 piensa cancela la pregunta; otro Esc devuelve las teclas.
 
+Con el panel abierto, {{cmd:pane.switch}} también llega a él: los listados y
+luego el asistente. Dentro, Tab completa un `@` o un `/` a medio escribir y,
+si no hay nada que completar, pasa al siguiente panel; Shift+Tab vuelve al
+listado. Su propia tecla le da las teclas si las tiene otro panel, y lo
+cierra si ya las tenía.
+
 Para lo que cambia el sistema y no tus ficheros — reiniciar un servicio,
 matar un proceso, instalar un paquete — responde con un **comando**: una
 línea, la shell para la que es y por qué. Intro sobre la línea vacía lo abre

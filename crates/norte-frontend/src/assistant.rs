@@ -603,6 +603,16 @@ impl Assistant {
             .collect()
     }
 
+    /// A `/name` or an `@mention` is being typed at the end of the input:
+    /// Tab completes it. Otherwise Tab leaves the panel, as it leaves a
+    /// listing.
+    #[must_use]
+    pub fn completing(&self) -> bool {
+        let skill = self.input.starts_with('/') && !self.input.contains(char::is_whitespace);
+        let last = self.input.rsplit(char::is_whitespace).next().unwrap_or("");
+        skill || last.starts_with('@')
+    }
+
     /// Tab: the input becomes `/<name> ` when exactly one usable skill
     /// matches; a broken one is shown, never completed.
     pub fn complete_skill(&mut self) -> bool {
@@ -1730,6 +1740,24 @@ mod tests {
 
     fn typed(a: &mut Assistant, s: &str) {
         a.push_str(s);
+    }
+
+    #[test]
+    fn tab_completes_only_what_is_being_typed() {
+        let cases = [
+            ("", false),
+            ("copy the pdfs", false),
+            ("/cou", true),
+            ("/count ", false),
+            ("unzip @pho", true),
+            ("unzip @photos.zip ", false),
+            ("@", true),
+        ];
+        for (input, completing) in cases {
+            let mut a = Assistant::default();
+            typed(&mut a, input);
+            assert_eq!(a.completing(), completing, "{input:?}");
+        }
     }
 
     #[test]

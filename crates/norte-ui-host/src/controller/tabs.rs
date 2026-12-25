@@ -377,6 +377,13 @@ impl State {
             if behind {
                 return self.choose_tab(id.0, backend, mailbox);
             }
+            // The assistant on screen but the keys elsewhere: its key gives
+            // it the keys, and closes it only once it has them — the
+            // terminal's `toggle_assistant`. Closing it was losing the chat
+            // the reader was reaching for.
+            if kind == super::assistant::KIND && self.roles.get(RoleId::Active) != Some(id) {
+                return self.show_assistant(backend, mailbox);
+            }
             return self.close_slot_of_kind(kind, backend, mailbox);
         }
         // The assistant opens to be typed into, with the keyboard.

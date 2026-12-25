@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Screen } from "../src/render";
-import { lastActionable, paintAssistant } from "../src/render/assistant";
+import { completing, lastActionable, paintAssistant } from "../src/render/assistant";
 import type { SlotDom } from "../src/render/dom";
 import type {
   AssistantPaneView,
@@ -149,6 +149,46 @@ describe("the assistant's field", () => {
     expect(field.value).toBe("copy");
     paintAssistant.call(screen, dom, view({ turns: [reader], pending: true }));
     expect(field.value).toBe("");
+  });
+
+  it("Tab completes what is being typed, and otherwise leaves for the host", () => {
+    expect(completing("")).toBe(false);
+    expect(completing("copy the pdfs")).toBe(false);
+    expect(completing("/cou")).toBe(true);
+    expect(completing("/count ")).toBe(false);
+    expect(completing("unzip @pho")).toBe(true);
+    expect(completing("unzip @photos.zip ")).toBe(false);
+
+    const { dom, screen, sent } = rig();
+    paintAssistant.call(screen, dom, view({}));
+    const field = dom.scroller.querySelector("input") as HTMLInputElement;
+    field.value = "hola";
+    const tab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+    });
+    field.dispatchEvent(tab);
+    // Not taken: the document sends it to the host as `pane.switch`.
+    expect(tab.defaultPrevented).toBe(false);
+    expect(sent).toEqual([]);
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true }),
+    );
+    expect(sent).toEqual([
+      {
+        action: "key",
+        key: "Escape",
+        ctrl: false,
+        alt: false,
+        shift: false,
+        meta: false,
+      },
+    ]);
+    field.value = "unzip @pho";
+    const completes = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+    field.dispatchEvent(completes);
+    expect(completes.defaultPrevented).toBe(true);
   });
 
   it("clears once the text lands as a turn, even with no turn in flight", () => {

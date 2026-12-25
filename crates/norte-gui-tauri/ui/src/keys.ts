@@ -10,6 +10,17 @@ import type { KeyInput, UiAction } from "./types";
 /** Keys that are not a key on their own: they only modify the next one. */
 const MODIFIER_ONLY = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "Dead"]);
 
+/** The event's key name. WebKitGTK names Shift+Tab (X's `ISO_Left_Tab`)
+ *  "Unidentified", and Shift+Tab then reached nothing; its code is still
+ *  the Tab key's. */
+export function keyName(e: KeyboardEvent): string {
+  // `keyCode` is deprecated and still the one field WebKitGTK fills for it.
+  if (e.key === "Unidentified" && (e.code === "Tab" || e.keyCode === 9)) {
+    return "Tab";
+  }
+  return e.key;
+}
+
 /** `null` if the event is not a key the host should see. */
 export function keyInputOf(e: KeyboardEvent): KeyInput | null {
   if (e.isComposing) {
@@ -20,7 +31,7 @@ export function keyInputOf(e: KeyboardEvent): KeyInput | null {
     return null;
   }
   return {
-    key: e.key,
+    key: keyName(e),
     ctrl: e.ctrlKey,
     alt: e.altKey,
     shift: e.shiftKey,
