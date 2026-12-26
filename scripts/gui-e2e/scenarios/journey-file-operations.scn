@@ -1,0 +1,57 @@
+# The daily work, by keyboard only: one pane in `src`, the other in `dst`;
+# copy, move, make a folder, rename, mark two and copy them, delete.
+file dst/k
+file src/dos.txt
+file src/uno.txt
+file src/zeta.txt
+start
+# Rows in data: .., dst, src. The right pane into dst, the left into src.
+key Tab Down Return
+expect-dom active /›home›ada›data›dst
+key Tab Down Down Return
+expect-dom active /›home›ada›data›src
+# Copy dos.txt.
+key Down
+expect-dom-has cursor dos.txt
+key F5
+expect-dom-has dialog Copy
+key Return
+expect-file dst/dos.txt
+expect-file src/dos.txt
+# Move uno.txt.
+key Down
+expect-dom-has cursor uno.txt
+key F6
+expect-dom-has dialog Move
+key Return
+expect-file dst/uno.txt
+expect-no-file src/uno.txt
+# A new folder.
+key F7
+expect-dom-has dialog New directory
+type nueva
+key Return
+expect-file src/nueva
+# Rename dos.txt, from the start of the list.
+key Home Down Down
+expect-dom-has cursor dos.txt
+key shift+F6
+type tres.txt
+key Return
+expect-file src/tres.txt
+expect-no-file src/dos.txt
+# Mark two and copy them at once.
+key Home Down Down Insert Insert
+key F5
+key Return
+expect-file dst/tres.txt
+expect-file dst/zeta.txt
+# Delete one.
+key Home Down Down Down
+expect-dom-has cursor zeta.txt
+key F8
+key Return
+expect-no-file src/zeta.txt
+# The listing still answers.
+key Home Down
+expect-dom-has cursor nueva

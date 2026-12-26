@@ -1051,6 +1051,13 @@ gui-smoke imagen="debian:trixie":
 gui-e2e *scenarios:
     ./scripts/gui-e2e/run.sh {{scenarios}}
 
+# The TUI end to end, its twin: the real `ntc` (the last `just link`) in a
+# tmux pane with a throwaway home, keys sent one by one, the screen read
+# back (cursor row, lit border). Scenarios in `scripts/tui-e2e/scenarios/`.
+# Needs tmux and python3. Seconds per scenario.
+tui-e2e *scenarios:
+    ./scripts/tui-e2e/run.sh {{scenarios}}
+
 # Cuts the release of a PUSHED tag and leaves it as a draft
 # (`scripts/release/release.sh`): notes from the CHANGELOG, the Windows
 # runner, `baseline` + `baseline-publish`, the Windows artefacts, and the

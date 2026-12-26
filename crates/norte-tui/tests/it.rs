@@ -46,6 +46,8 @@ mod help_freeze;
 mod help_gate;
 #[path = "help_overlay.rs"]
 mod help_overlay;
+#[path = "journeys.rs"]
+mod journeys;
 #[path = "keymap.rs"]
 mod keymap;
 #[path = "keymap_prop.rs"]

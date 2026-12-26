@@ -1,0 +1,22 @@
+# The terminal keeps every key for the shell; Alt+O still leaves it, and
+# the listing answers the arrows. Its own chord hides it, the same.
+file p01/x
+file p02/x
+file p03/x
+start
+key ctrl+alt+s
+wait 2
+expect-dom-has active Terminal
+type ls
+key Down
+expect-dom-has active Terminal
+key alt+o
+expect-dom-lacks active Terminal
+key Down
+expect-dom-has cursor p01
+key ctrl+alt+s
+expect-dom-has active Terminal
+key ctrl+alt+s
+expect-dom-lacks active Terminal
+key Down
+expect-dom-has cursor p02
