@@ -34,6 +34,26 @@ pub enum RunOutcome {
     Failure,
 }
 
+/// The path the `drag` crate will turn into a `file://` URI, percent-encoded
+/// beforehand: its GTK side writes `file://{path.display()}` as is, so a `#`
+/// cut the name there, a `%` or `?` misread it, and a non-UTF-8 byte became
+/// U+FFFD. Each byte outside RFC 3986's unreserved set and `/` is `%XX`.
+#[cfg(unix)]
+#[must_use]
+pub fn uri_ready(path: &std::path::Path) -> std::path::PathBuf {
+    use std::fmt::Write as _;
+    use std::os::unix::ffi::OsStrExt;
+    let mut out = String::new();
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    std::path::PathBuf::from(out)
+}
+
 /// Consumes the host's native effects until the channel closes.
 ///
 /// Each one runs on a blocking thread: starting a process and writing to its
@@ -598,6 +618,30 @@ fn launch(
 mod tests {
     use super::{RunOutcome, execute};
     use norte_ui_host::dto::NativeEffect;
+
+    /// A `#` started the URI's fragment: the desktop got the name cut at it
+    /// and refused the drop (a Paddle receipt, `Order #70037220…pdf`).
+    #[cfg(unix)]
+    #[test]
+    fn a_dragged_path_is_percent_encoded_for_the_uri() {
+        use std::os::unix::ffi::OsStrExt;
+        let p = std::path::Path::new("/home/a/Descargas/Your Paddle.com Order #7-1.pdf");
+        assert_eq!(
+            super::uri_ready(p),
+            std::path::PathBuf::from("/home/a/Descargas/Your%20Paddle.com%20Order%20%237-1.pdf")
+        );
+        // Bytes, not text: a Latin-1 `ñ` travels as itself, `%F1`.
+        let raw = std::ffi::OsStr::from_bytes(b"/t/a\xf1o%?.txt");
+        assert_eq!(
+            super::uri_ready(std::path::Path::new(raw)),
+            std::path::PathBuf::from("/t/a%F1o%25%3F.txt")
+        );
+        // UTF-8 goes byte by byte too, as `g_filename_to_uri` does.
+        assert_eq!(
+            super::uri_ready(std::path::Path::new("/t/año~_.x")),
+            std::path::PathBuf::from("/t/a%C3%B1o~_.x")
+        );
+    }
 
     #[cfg(unix)]
     #[tokio::test]

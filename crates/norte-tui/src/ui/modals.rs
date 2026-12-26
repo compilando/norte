@@ -2133,6 +2133,7 @@ mod transfer_name_modal_text_tests {
                         name: "a.txt".to_owned(),
                         original: b"a.txt".to_vec(),
                         touched: false,
+                        selected: true,
                         from_marks: false,
                         enc: None,
                         error: error.clone(),

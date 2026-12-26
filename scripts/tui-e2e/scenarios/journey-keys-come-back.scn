@@ -1,0 +1,80 @@
+# What a person does: open something, use it, leave it — and the listing
+# answers the arrows again. The cursor walks p01..p12, so each step proves
+# the key reached the LISTING. Twin of the window's scenario of this name.
+file p01/x
+file p02/x
+file p03/x
+file p04/x
+file p05/x
+file p06/x
+file p07/x
+file p08/x
+file p09/x
+file p10/x
+file p11/x
+file p12/x
+start
+key Down
+expect-cursor p01
+expect-lit @1
+# Help, settings, the theme picker.
+key F1
+expect-screen Help
+key Escape
+key Down
+expect-cursor p02
+key F11
+key Escape
+key Down
+expect-cursor p03
+key M-9
+key Escape
+key Down
+expect-cursor p04
+# The box, typed into and dropped.
+key C-g
+type zz
+key Escape
+key Down
+expect-cursor p05
+# A dialog, typed into and cancelled.
+key F7
+type zz
+key Escape
+key Down
+expect-cursor p06
+expect-no-file zz
+# The menu.
+key F9
+key Escape
+key Down
+expect-cursor p07
+# The chat: typed into, left by Esc.
+key M-Y
+expect-lit Assistant
+type hola
+key Escape
+expect-unlit Assistant
+key Down
+expect-cursor p08
+# …by Tab: the chat is the last stop, then the first listing.
+key M-Y
+expect-lit Assistant
+key Tab
+expect-lit @1
+key Down
+expect-cursor p09
+# …and by the Alt+O lap.
+key M-Y
+expect-lit Assistant
+key M-o
+expect-unlit Assistant
+key Down
+expect-cursor p10
+# The search panel: typed into, left by Esc.
+key M-F
+type zz
+key Escape
+expect-lit @1
+key Down
+expect-cursor p11

@@ -870,7 +870,26 @@ gui-deps:
     cd {{gui_dir}}/ui && npm ci
 
 # The webview bundle: typecheck + Vite. Local assets, nothing remote.
+#
+# Also brings the sidecars (`binaries/{ntc,norte}-<triple>`) up to the
+# debug build: Tauri's build script COPIES them over `target/debug/ntc` and
+# `target/debug/norte` whenever it reruns — the files `just link` points
+# `~/.local/bin` at. Only `link-gui` refreshed them, so `gui-ci` (and the
+# pre-push hook running it) silently put back the `ntc` of the last
+# `link-gui`: a fix linked and then "still failing". Copied only when they
+# differ, so an unchanged tree does not rerun the build script.
 gui-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    triple=$(rustc -vV | sed -n 's/^host: //p')
+    mkdir -p {{gui_dir}}/binaries
+    for b in norte ntc; do
+        side="{{gui_dir}}/binaries/$b-$triple"
+        if [ -f "target/debug/$b" ] && ! cmp -s "target/debug/$b" "$side"; then
+            rm -f "$side"
+            cp "target/debug/$b" "$side"
+        fi
+    done
     cd {{gui_dir}}/ui && npm run build
 
 # The renderer's tests (vitest, jsdom): no window, no WebKitGTK.
@@ -1050,6 +1069,13 @@ gui-smoke imagen="debian:trixie":
 # scenario. #261's matrix: `docs/gui-matrix-261.md`.
 gui-e2e *scenarios:
     ./scripts/gui-e2e/run.sh {{scenarios}}
+
+# The TUI end to end, its twin: the real `ntc` (the last `just link`) in a
+# tmux pane with a throwaway home, keys sent one by one, the screen read
+# back (cursor row, lit border). Scenarios in `scripts/tui-e2e/scenarios/`.
+# Needs tmux and python3. Seconds per scenario.
+tui-e2e *scenarios:
+    ./scripts/tui-e2e/run.sh {{scenarios}}
 
 # Cuts the release of a PUSHED tag and leaves it as a draft
 # (`scripts/release/release.sh`): notes from the CHANGELOG, the Windows

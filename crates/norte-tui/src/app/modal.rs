@@ -418,6 +418,11 @@ pub enum Modal {
         /// Was it ever edited? The first push/pop sets it: from then on the
         /// name is the text (#103 doctrine: you edit what you SEE).
         touched: bool,
+        /// The prefilled name is SELECTED, as the window and mc have it:
+        /// the first character typed replaces it and Backspace clears it; a
+        /// cursor key keeps it, to type after it. Typing used to APPEND —
+        /// `dos.txt` renamed by typing `tres.txt` became `dos.txttres.txt`.
+        selected: bool,
         /// The source was the MARK (not the cursor): the submit that queues
         /// it CONSUMES it (#105 review MAJOR-1 — mc/TC: the selection gets
         /// consumed on submit, even with a single item). A rename (cursor)
@@ -816,6 +821,7 @@ pub struct TextPrompt<'a> {
     text: &'a mut String,
     error: &'a mut Option<String>,
     touched: Option<&'a mut bool>,
+    selected: Option<&'a mut bool>,
     limit: usize,
     over_limit: OverLimit,
     pop: PopMode,
@@ -837,6 +843,11 @@ impl TextPrompt<'_> {
     /// Adds a character. At the cap, it stops — and says so or not depending
     /// on the prompt.
     pub fn push(self, c: char) {
+        if let Some(selected) = self.selected
+            && std::mem::take(selected)
+        {
+            self.text.clear();
+        }
         if self.text.chars().count() >= self.limit {
             if self.over_limit == OverLimit::Say {
                 *self.error = Some(ta(
@@ -862,6 +873,17 @@ impl TextPrompt<'_> {
     /// review MINOR-5, an empty pop must not narrow the original bytes'
     /// path).
     pub fn pop(self) {
+        if let Some(selected) = self.selected
+            && std::mem::take(selected)
+        {
+            let erased = !self.text.is_empty();
+            self.text.clear();
+            if erased && let Some(touched) = self.touched {
+                *touched = true;
+            }
+            *self.error = None;
+            return;
+        }
         let erased = match self.pop {
             PopMode::Char => self.text.pop().is_some(),
             PopMode::WireChar => {
@@ -874,6 +896,14 @@ impl TextPrompt<'_> {
             *touched = true;
         }
         *self.error = None;
+    }
+
+    /// A cursor key: the selected prefill stays, and what is typed next
+    /// goes after it. Not an edit — `touched` stays as it was.
+    pub fn keep(self) {
+        if let Some(selected) = self.selected {
+            *selected = false;
+        }
     }
 
     /// Leaves the diagnostic and KEEPS what's typed: a submit that fails
@@ -915,7 +945,7 @@ impl Modal {
     /// field is called, how much it accepts, whether the cap gets stated,
     /// what backspace erases and whether there's a `touched` to set.
     pub fn text_prompt(&mut self) -> Option<TextPrompt<'_>> {
-        let (text, error, touched, limit, over_limit, pop) = match self {
+        let (text, error, flags, limit, over_limit, pop) = match self {
             // The batch template shares its mold with the mark pattern:
             // free text, same cap and same erasing.
             Self::MarkPattern { pattern, error, .. }
@@ -930,12 +960,13 @@ impl Modal {
             Self::TransferName {
                 name,
                 touched,
+                selected,
                 error,
                 ..
             } => (
                 name,
                 error,
-                Some(touched),
+                Some((touched, selected)),
                 TEXT_FIELD_MAX_CHARS,
                 OverLimit::Silent,
                 PopMode::Char,
@@ -996,10 +1027,12 @@ impl Modal {
             ),
             _ => return None,
         };
+        let (touched, selected) = flags.map_or((None, None), |(t, s)| (Some(t), Some(s)));
         Some(TextPrompt {
             text,
             error,
             touched,
+            selected,
             limit,
             over_limit,
             pop,
@@ -1035,6 +1068,7 @@ mod tests {
             name: String::from("ab"),
             original: b"ab".to_vec(),
             touched: false,
+            selected: false,
             from_marks: false,
             enc: None,
             error: None,
@@ -1181,6 +1215,41 @@ mod tests {
             matches!(empty, Modal::TransferName { touched: false, .. }),
             "an empty pop doesn't narrow the original bytes' path"
         );
+    }
+
+    /// A selected prefill: the first key typed replaces it, Backspace clears
+    /// it, a cursor key keeps it to type after it.
+    #[test]
+    fn a_selected_name_is_replaced_by_typing() {
+        let selected = || {
+            let mut m = transfer_name();
+            if let Modal::TransferName { selected, .. } = &mut m {
+                *selected = true;
+            }
+            m
+        };
+        let name = |m: &mut Modal| m.text_prompt().expect("field").text().to_owned();
+
+        let mut m = selected();
+        m.text_prompt().expect("field").push('x');
+        m.text_prompt().expect("field").push('y');
+        assert_eq!(name(&mut m), "xy");
+        assert!(matches!(m, Modal::TransferName { touched: true, .. }));
+
+        let mut m = selected();
+        m.text_prompt().expect("field").pop();
+        assert_eq!(name(&mut m), "");
+        assert!(matches!(m, Modal::TransferName { touched: true, .. }));
+
+        let mut m = selected();
+        m.text_prompt().expect("field").keep();
+        m.text_prompt().expect("field").push('c');
+        assert_eq!(name(&mut m), "abc");
+
+        // Untouched by a cursor key: the original bytes still win.
+        let mut m = selected();
+        m.text_prompt().expect("field").keep();
+        assert!(matches!(m, Modal::TransferName { touched: false, .. }));
     }
 
     /// Backspace clears the diagnostic even if it erases nothing.

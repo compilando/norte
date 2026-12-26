@@ -40,6 +40,15 @@ independently through `PROTOCOL_VERSION`.
 - **The window marks the active panel more clearly**: a thicker accent
   border and a tinted title bar, and the chat line dims when the assistant
   does not have the keys.
+- **The arrows work in the listing Tab lands on.** In the window, Tab out
+  of the chat or the search panel left the caret in that panel's field, so
+  the arrows moved nothing in the listing that had the keys.
+- **A file whose name has a `#` drags out of the window.** Dropping it on
+  another program did nothing (`Order #123.pdf`); a `%` or `?` in the name
+  failed the same way.
+- **Typing replaces a suggested name in the terminal**, as in the window:
+  renaming `notes.txt` by typing `plan.txt` gave `notes.txtplan.txt`.
+  Left, Right, Home or End keep the name to type after it.
 
 ## [1.0.0-beta.6] - 2026-12-25
 

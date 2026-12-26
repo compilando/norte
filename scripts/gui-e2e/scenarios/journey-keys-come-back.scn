@@ -1,0 +1,87 @@
+# What a person does: open something, use it, leave it — and the listing
+# answers the arrows again. One check per surface, the cursor walking down
+# p01..p12 so each step proves the key reached the LISTING.
+file p01/x
+file p02/x
+file p03/x
+file p04/x
+file p05/x
+file p06/x
+file p07/x
+file p08/x
+file p09/x
+file p10/x
+file p11/x
+file p12/x
+start
+key Down
+expect-dom-has cursor p01
+# Help, settings, the theme picker.
+key F1
+expect-dom-has open help
+key Escape
+key Down
+expect-dom-has cursor p02
+key F11
+expect-dom-has open settings
+key Escape
+key Down
+expect-dom-has cursor p03
+key alt+9
+expect-dom-has open theme
+key Escape
+key Down
+expect-dom-has cursor p04
+# The box, typed into and dropped.
+key ctrl+g
+type zz
+key Escape
+key Down
+expect-dom-has cursor p05
+# A dialog, typed into and cancelled.
+key F7
+expect-dom-has dialog New directory
+type zz
+key Escape
+expect-dom dialog
+key Down
+expect-dom-has cursor p06
+# The menu.
+key F9
+key Escape
+expect-dom menu
+key Down
+expect-dom-has cursor p07
+# The chat: typed into, left by Esc.
+key alt+shift+y
+expect-dom active Assistant
+type hola
+key Escape
+expect-dom-lacks active Assistant
+expect-dom-lacks focus input.assistant-input
+key Down
+expect-dom-has cursor p08
+# …and by the Alt+O lap: chat, then the listings.
+key alt+shift+y
+expect-dom active Assistant
+key alt+o
+expect-dom-lacks focus input.assistant-input
+key Down
+expect-dom-has cursor p09
+# A click on the chat line, then a click on the listing's empty space.
+click 1000 683
+expect-dom active Assistant
+type x
+click 200 600
+expect-dom-lacks active Assistant
+expect-dom-lacks focus input.assistant-input
+key Down
+expect-dom-has cursor p10
+# The search panel: typed into, left by Esc.
+key alt+shift+f
+expect-dom-has focus input.searchpanel-input
+type zz
+key Escape
+expect-dom-lacks focus input.searchpanel-input
+key Down
+expect-dom-has cursor p11

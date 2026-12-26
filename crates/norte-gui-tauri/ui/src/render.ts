@@ -1152,7 +1152,9 @@ export class Screen {
       slot.kind !== "processes" &&
       slot.kind !== "unsupported"
     ) {
-      const size = `${String(window.innerWidth)}x${String(window.innerHeight)}|${String(cell.w)}x${String(cell.h)}`;
+      // The ROLE too: the painters move the caret in or out with it, and a
+      // Tab changes only the layout — the slot arrives as the same object.
+      const size = `${dom.root.dataset["role"] ?? ""}|${String(window.innerWidth)}x${String(window.innerHeight)}|${String(cell.w)}x${String(cell.h)}`;
       if (dom.painted?.slot === slot && dom.painted.size === size) {
         return;
       }

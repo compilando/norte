@@ -26,6 +26,14 @@ impl App {
         }
     }
 
+    /// A cursor key in prompt `kind`: a selected prefill is kept, to type
+    /// after it.
+    pub(crate) fn prompt_keep(&mut self, kind: PromptKind) {
+        if let Some(prompt) = self.open_prompt(kind) {
+            prompt.keep();
+        }
+    }
+
     /// Leaves a failed submit's diagnostic and KEEPS what's typed: the user
     /// corrects it and retries.
     fn prompt_set_error(&mut self, kind: PromptKind, msg: String) {
@@ -188,6 +196,7 @@ impl App {
             name,
             original,
             touched: false,
+            selected: true,
             from_marks,
             enc,
             error: None,
@@ -1301,11 +1310,14 @@ mod tests {
             &app.modal,
             Some(Modal::TransferName { error: Some(_), .. })
         ));
-        app.transfer_name_push('2'); // "a.txt2"
+        // The prefill is selected: what is typed replaces it.
+        for c in "b.txt".chars() {
+            app.transfer_name_push(c);
+        }
         let (kind, from, dest) = app.transfer_name_confirm().expect("new name");
         assert_eq!(kind, TransferKind::Move);
         assert_eq!(from, VPath::parse("mem:///a.txt").unwrap());
-        assert_eq!(dest, VPath::parse("mem:///a.txt2").unwrap());
+        assert_eq!(dest, VPath::parse("mem:///b.txt").unwrap());
     }
 
     /// #105 (rule 1, canonical corpus): renaming a hostile name to a clean
