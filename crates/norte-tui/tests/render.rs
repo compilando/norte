@@ -1128,6 +1128,7 @@ fn the_name_in_destination_modal_elides_the_paths() {
         name: "grande.log".to_owned(),
         original: b"grande.log".to_vec(),
         touched: false,
+        selected: true,
         from_marks: false,
         enc: None,
         error: None,

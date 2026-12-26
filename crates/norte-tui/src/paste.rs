@@ -413,9 +413,11 @@ mod paste_tests {
             kind: TransferKind::Move,
             from: VPath::parse("file:///a").expect("wire"),
             to_dir: VPath::parse("file:///b").expect("wire"),
-            name: String::new(),
-            original: Vec::new(),
+            // A selected prefill: the paste replaces it, as typing does.
+            name: String::from("old"),
+            original: b"old".to_vec(),
             touched: false,
+            selected: true,
             from_marks: false,
             enc: None,
             error: None,

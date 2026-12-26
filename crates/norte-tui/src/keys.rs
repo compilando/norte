@@ -894,6 +894,9 @@ pub async fn on_key(
             match key.code {
                 KeyCode::Char(c) if plain => app.prompt_push(kind, c),
                 KeyCode::Backspace if plain => app.prompt_pop(kind),
+                KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End if plain => {
+                    app.prompt_keep(kind);
+                }
                 KeyCode::Esc if plain => app.cancel_prompt(kind),
                 KeyCode::Enter if plain => match kind {
                     PromptKind::MarkPattern => {

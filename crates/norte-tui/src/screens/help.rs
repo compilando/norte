@@ -852,6 +852,7 @@ mod help_key_tests {
                 name: "a".into(),
                 original: b"a".to_vec(),
                 touched: false,
+                selected: true,
                 from_marks: false,
                 enc: None,
                 error: None,
