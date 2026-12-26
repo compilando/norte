@@ -33,6 +33,11 @@ ntc="$root/target/debug/ntc"
     echo "no target/debug/ntc: run 'just link' first" >&2
     exit 2
 }
+head="$(git -C "$root" rev-parse --short HEAD 2> /dev/null || true)"
+version="$("$ntc" --version)"
+if [ -n "$head" ] && [[ $version != *"g$head"* ]]; then
+    echo "warning: $version is not HEAD ($head): run 'just link'" >&2
+fi
 probe="$here/probe.py"
 wait_for="${EXPECT_SECS:-5}"
 
