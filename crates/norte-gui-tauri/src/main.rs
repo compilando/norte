@@ -225,6 +225,12 @@ fn drag_out_starter(handle: tauri::AppHandle) -> impl Fn(Vec<std::path::PathBuf>
             };
             #[cfg(target_os = "linux")]
             let target = &target;
+            // GTK only: the crate writes these into URIs unencoded.
+            #[cfg(target_os = "linux")]
+            let paths: Vec<std::path::PathBuf> = paths
+                .iter()
+                .map(|p| norte_gui_tauri::native::uri_ready(p))
+                .collect();
             #[cfg(not(target_os = "linux"))]
             let target = &window;
             if let Err(e) = drag::start_drag(
