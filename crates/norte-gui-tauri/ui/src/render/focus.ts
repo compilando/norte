@@ -105,6 +105,18 @@ export class FocusKeeper {
   }
 }
 
+/**
+ * A field still holding the caret in a panel that no longer has the keys,
+ * or null. Its keys belong to the host: kept by the field, the panel that
+ * HAS the keys heard none of them (the arrows after a Tab out of the chat).
+ */
+export function strayField(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof HTMLElement) || !typesText(target)) {
+    return null;
+  }
+  return target.closest(".slot") !== null && !stillHasTheKeys(target) ? target : null;
+}
+
 /** A field inside a pane gets the keys back only if its pane is still the
  *  active one: the answer may have moved them to another pane. */
 function stillHasTheKeys(el: HTMLElement): boolean {

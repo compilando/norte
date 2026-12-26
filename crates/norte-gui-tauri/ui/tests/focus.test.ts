@@ -2,7 +2,13 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { FocusKeeper, cycleFocus, goHome, topModal } from "../src/render/focus";
+import {
+  FocusKeeper,
+  cycleFocus,
+  goHome,
+  strayField,
+  topModal,
+} from "../src/render/focus";
 
 function layer(open: boolean): HTMLElement {
   const el = document.createElement("div");
@@ -165,5 +171,22 @@ describe("goHome", () => {
     keeper.settle(layer(true), document);
     expect(keeper.modalUp).toBe(true);
     expect(document.activeElement).not.toBe(line);
+  });
+});
+
+describe("strayField", () => {
+  it("is a field whose panel lost the keys, and nothing else", () => {
+    const left = paneField(false);
+    expect(strayField(left)).toBe(left);
+    expect(strayField(paneField(true))).toBeNull();
+    // Outside any panel (a dialog, the settings): never stray.
+    const loose = document.createElement("input");
+    document.body.append(loose);
+    expect(strayField(loose)).toBeNull();
+    // A button in a panel without the keys types nothing.
+    const button = document.createElement("button");
+    left.parentElement?.append(button);
+    expect(strayField(button)).toBeNull();
+    expect(strayField(null)).toBeNull();
   });
 });

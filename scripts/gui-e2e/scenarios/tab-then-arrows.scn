@@ -1,0 +1,23 @@
+# After Tab leaves the chat, the listing it lands on answers the arrows.
+file a/x.txt
+file b/y.txt
+file c/z.txt
+start
+key alt+shift+y
+expect-dom active Assistant
+type hola
+key Tab
+expect-dom-lacks active Assistant
+expect-dom-lacks focus input.assistant-input
+key Down
+expect-dom-has cursor a
+key Down
+expect-dom-has cursor b
+key Tab
+key Down
+expect-dom-has cursor a
+key Tab
+expect-dom active Assistant
+key Tab
+key Up
+expect-dom-has cursor a

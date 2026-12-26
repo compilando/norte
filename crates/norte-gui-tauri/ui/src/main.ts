@@ -27,7 +27,7 @@ import {
 } from "./keys";
 import { Screen } from "./render";
 import { installContextMenuGuard } from "./render/contextmenu";
-import { cycleFocus, goHome } from "./render/focus";
+import { cycleFocus, goHome, strayField } from "./render/focus";
 import { mountTitleBar } from "./render/menus";
 import { traceProbes } from "./probes";
 import { Session } from "./session";
@@ -488,6 +488,36 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
       if (terminalHasKeys()) {
         e.preventDefault();
       }
+    },
+    true,
+  );
+
+  // A field left with the caret in a panel that lost the keys gives the key
+  // back before its own handlers see it (they would send the chat line).
+  // Re-sent from the page, it takes the normal route below.
+  doc.addEventListener(
+    "keydown",
+    (e) => {
+      const stray = keeper.pressing ? null : strayField(e.target);
+      if (stray === null) {
+        return;
+      }
+      e.stopPropagation();
+      e.preventDefault();
+      stray.blur();
+      doc.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: e.key,
+          code: e.code,
+          ctrlKey: e.ctrlKey,
+          shiftKey: e.shiftKey,
+          altKey: e.altKey,
+          metaKey: e.metaKey,
+          repeat: e.repeat,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
     },
     true,
   );

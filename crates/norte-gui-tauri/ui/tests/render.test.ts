@@ -6,7 +6,16 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { Screen } from "../src/render";
 import { installContextMenuGuard } from "../src/render/contextmenu";
@@ -16,6 +25,7 @@ import { revealTarget } from "../src/render/settings";
 import { realCatalog } from "./fixtures";
 import { BRIDGE_VERSION } from "../src/types";
 import type {
+  AssistantSlotView,
   BrowserSlotView,
   ContextMenuView,
   GotoView,
@@ -7906,6 +7916,60 @@ describe("the search panel", () => {
     expect(document.activeElement).toBe(name);
     screen.paint(withPanel(panelSlot()));
     expect(document.activeElement).not.toBe(name);
+  });
+
+  it("follows the keys when only the layout changed, the slot the same object", () => {
+    // The session patches `layout` alone on Tab: the slot arrives as the
+    // SAME object, and the #400 cache skipped its painter — the caret stayed
+    // in the panel and the listing that had the keys heard no arrows.
+    const { screen } = mount();
+    const slot = panelSlot();
+    screen.paint(withPanel(slot, "active"));
+    const name = document.querySelector<HTMLInputElement>(
+      ".searchpanel-input[data-field='name']",
+    )!;
+    expect(document.activeElement).toBe(name);
+    screen.paint(withPanel(slot));
+    expect(document.activeElement).not.toBe(name);
+    screen.paint(withPanel(slot, "active"));
+    expect(document.activeElement).toBe(name);
+  });
+
+  it("the assistant's line lets go of the caret when Tab moves the keys on", () => {
+    // jsdom has no `scrollIntoView`.
+    const saved = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    Element.prototype.scrollIntoView = (): void => {};
+    onTestFinished(() => {
+      if (saved === undefined) {
+        delete (Element.prototype as Partial<Element>).scrollIntoView;
+      } else {
+        Object.defineProperty(Element.prototype, "scrollIntoView", saved);
+      }
+    });
+    const { screen } = mount();
+    const chat: AssistantSlotView = {
+      kind: "assistant",
+      slot_id: 9,
+      turns: [],
+      pending: false,
+      empty: "",
+    };
+    const at = (role: "active" | null): ViewSnapshot => {
+      const v = view({});
+      v.slots = [...v.slots, chat];
+      v.layout.placements = [
+        ...v.layout.placements.map((p) => (role === "active" ? { ...p, role: null } : p)),
+        { slot_id: 9, x: 0, y: 0, width: 40, height: 20, role, focus_index: 2 },
+      ];
+      return v;
+    };
+    screen.paint(at("active"));
+    const line = document.querySelector<HTMLInputElement>("input.assistant-input")!;
+    expect(document.activeElement).toBe(line);
+    screen.paint(at(null));
+    expect(document.activeElement).not.toBe(line);
+    screen.paint(at("active"));
+    expect(document.activeElement).toBe(line);
   });
 
   it("a cursor that moved says the visible range again, even unscrolled", () => {
