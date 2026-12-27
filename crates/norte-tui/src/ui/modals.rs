@@ -204,6 +204,10 @@ pub(crate) fn is_warning_modal(modal: &crate::app::Modal) -> bool {
             // sure?".
             | Modal::ConfirmUndoAfter { .. }
             | Modal::ApproveAgentOp { .. }
+            | Modal::OrganizePlan {
+                answer: crate::app::OrganizeAnswer::Decide { .. },
+                ..
+            }
             | Modal::TrustHostKey { .. }
             | Modal::TrustLuaInit { .. }
     )
@@ -475,10 +479,13 @@ fn modal_title_body_raw(
     // another line of the list — and that is why it comes in through this
     // door and not through the text table.
     if let Modal::OrganizePlan {
-        dir, lines, offset, ..
+        answer,
+        lines,
+        offset,
+        ..
     } = modal
     {
-        return organize_plan_modal(dir, lines, *offset, hints);
+        return organize_plan_modal(answer, lines, *offset, hints);
     }
     let (title, dialog_body) = modal_title_text(modal, reinterpret, hints);
     (title, plain_body(&dialog_body))
@@ -1532,7 +1539,7 @@ const ORGANIZE_FILE: &str = "→ ";
 /// proposed by a producer (a model or a plugin) and the engine validates
 /// them, but an N+1 or compromised daemon can send anything.
 pub(crate) fn organize_plan_modal(
-    dir: &norte_proto::VPath,
+    answer: &crate::app::OrganizeAnswer,
     text_lines: &[norte_frontend::organize::TreeLine],
     offset: usize,
     dialog_hints: &crate::hints::DialogHints,
@@ -1543,8 +1550,37 @@ pub(crate) fn organize_plan_modal(
     // paint an empty window.
     let offset = offset.min(text_lines.len().saturating_sub(ORGANIZE_LINE_LIMIT));
     let last = (offset + ORGANIZE_LINE_LIMIT).min(text_lines.len());
-    let (dir_txt, dir_hostile) = norte_frontend::path_display(dir);
+    let (dir_txt, dir_hostile) = answer.dir_display();
     let (dirs, files) = norte_frontend::organize::summary(text_lines);
+    let summary = match answer {
+        crate::app::OrganizeAnswer::Apply { .. } => ta(
+            "modal-organize-summary",
+            &[("dirs", &dirs.to_string()), ("files", &files.to_string())],
+        ),
+        // #432: an agent's plan says WHO asks, how many moves the daemon
+        // did not send, and until when — the facts the plain approval
+        // dialog carries, which this tree replaces.
+        crate::app::OrganizeAnswer::Decide { req } => {
+            let shown = req.detail.organize.as_ref().map_or(0, |o| o.moves.len());
+            let total = req.detail.organize.as_ref().map_or(0, |o| o.moves_total);
+            let agent = clamp_chars(&display_name(session_bytes(req)).0, 40);
+            let ttl = if req.ttl_ms > 0 {
+                req.ttl_ms.div_ceil(1000).to_string()
+            } else {
+                "?".to_owned()
+            };
+            ta(
+                "modal-organize-approval-summary",
+                &[
+                    ("agent", &agent),
+                    ("dirs", &dirs.to_string()),
+                    ("files", &files.to_string()),
+                    ("hidden", &total.saturating_sub(shown as u64).to_string()),
+                    ("s", &ttl),
+                ],
+            )
+        }
+    };
     let mut body: ModalBody = vec![
         ModalLine::new(
             ta(
@@ -1554,13 +1590,7 @@ pub(crate) fn organize_plan_modal(
             LineKind::Dim,
         )
         .hostile(dir_hostile),
-        ModalLine::new(
-            ta(
-                "modal-organize-summary",
-                &[("dirs", &dirs.to_string()), ("files", &files.to_string())],
-            ),
-            LineKind::Strong,
-        ),
+        ModalLine::new(summary, LineKind::Strong),
     ];
     for l in text_lines.iter().take(last).skip(offset) {
         let (text, hostile) = display_name(l.text.as_bytes());
@@ -1614,7 +1644,11 @@ pub(crate) fn organize_plan_modal(
         },
         LineKind::Dim,
     ));
-    (t("modal-organize-plan"), body)
+    let title = match answer {
+        crate::app::OrganizeAnswer::Apply { .. } => t("modal-organize-plan"),
+        crate::app::OrganizeAnswer::Decide { .. } => t("modal-organize-approval-title"),
+    };
+    (title, body)
 }
 
 /// Title+body of `Modal::SemanticHits` (M4-IA-2, encoding-auditor doctrine,
@@ -3272,10 +3306,12 @@ mod approval_modal_tests {
         ];
         let lines = norte_frontend::organize::tree_lines(&moves, &["facturas".to_owned()]);
         let modal = Modal::OrganizePlan {
-            dir,
-            moves,
+            answer: crate::app::OrganizeAnswer::Apply {
+                dir,
+                moves,
+                plan_hash: PlanHash::parse(&"ab".repeat(32)).expect("hex"),
+            },
             lines,
-            plan_hash: PlanHash::parse(&"ab".repeat(32)).expect("hex"),
             offset: 0,
             seen: 0,
         };
@@ -3311,6 +3347,52 @@ mod approval_modal_tests {
         assert!(
             file.text.starts_with(&format!("  {ORGANIZE_FILE}")),
             "{file:?}"
+        );
+    }
+
+    /// #432: an agent's tree says WHO asks and how many moves the daemon
+    /// did not send, and its directory — agent-controlled text — is masked
+    /// and flagged.
+    #[test]
+    fn an_agents_organize_says_who_and_how_many_are_hidden() {
+        use crate::app::Modal;
+        use norte_proto::methods::{ApprovalDetail, ApprovalOrganize, OrganizeMove};
+        let moves = vec![OrganizeMove {
+            current: "a.pdf".to_owned(),
+            proposed_rel: "facturas/a.pdf".to_owned(),
+        }];
+        let lines = norte_frontend::organize::tree_lines(&moves, &[]);
+        let req = norte_proto::methods::PolicyApprovalRequired {
+            approval_id: 3,
+            session: Some("agente-1".to_owned()),
+            op: "move".to_owned(),
+            paths: vec![],
+            paths_total: 0,
+            ttl_ms: 30_000,
+            detail: ApprovalDetail {
+                organize: Some(ApprovalOrganize {
+                    dir: "mem:///casa\u{202E}x".to_owned(),
+                    moves,
+                    moves_total: 9,
+                    existing: vec![],
+                }),
+                ..Default::default()
+            },
+        };
+        let modal = Modal::OrganizePlan {
+            answer: crate::app::OrganizeAnswer::Decide { req: Box::new(req) },
+            lines,
+            offset: 0,
+            seen: 0,
+        };
+        let (_, body) =
+            super::modal_title_body(&modal, None, &crate::hints::DialogHints::default());
+        assert!(!body[0].text.contains('\u{202E}'), "masked: {:?}", body[0]);
+        assert!(body[0].hostile, "and flagged: {:?}", body[0]);
+        assert!(
+            body[1].text.contains("agente-1") && body[1].text.contains('8'),
+            "who asks, and the eight moves not sent: {:?}",
+            body[1]
         );
     }
 }

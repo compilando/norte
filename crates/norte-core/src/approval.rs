@@ -23,6 +23,9 @@ pub struct ApprovalRequest {
     /// flood the notification, and this number is what stops the trimmed
     /// list from being shown to the human as if it were the whole thing.
     pub paths_total: u64,
+    /// The plan, when the op is an organize (#432): what the human reads
+    /// instead of a flat list of paths.
+    pub organize: Option<norte_proto::methods::ApprovalOrganize>,
 }
 
 /// Outcome of the approval.

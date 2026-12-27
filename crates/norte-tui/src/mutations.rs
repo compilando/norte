@@ -86,6 +86,13 @@ pub async fn on_dialog_key(
                 Modal::ApproveAgentOp { req } => {
                     decide_approval(app, backend, req.approval_id, false).await;
                 }
+                // And so is closing an agent's organize tree (#432).
+                Modal::OrganizePlan {
+                    answer: crate::app::OrganizeAnswer::Decide { req },
+                    ..
+                } => {
+                    decide_approval(app, backend, req.approval_id, false).await;
+                }
                 // DENYING the host key abandons the navigation TOFU
                 // suspended: there is no retry to finish it, so the trail
                 // step `walk_trail` had taken comes back here. This is the
@@ -187,14 +194,19 @@ pub async fn confirm_modal(
         // A human read the WHOLE tree and said yes (phase 8). It is applied
         // with the token from the plan they read: if the directory drifted,
         // the core answers `PlanStale` and nothing is touched.
-        Modal::OrganizePlan {
-            dir,
-            moves,
-            plan_hash,
-            ..
-        } => match backend.organize(&dir, &moves, &plan_hash).await {
-            Ok(_task) => app.message = Some(t("msg-organize-running")),
-            Err(e) => app.message = Some(error_message(&e)),
+        Modal::OrganizePlan { answer, .. } => match answer {
+            crate::app::OrganizeAnswer::Apply {
+                dir,
+                moves,
+                plan_hash,
+            } => match backend.organize(&dir, &moves, &plan_hash).await {
+                Ok(_task) => app.message = Some(t("msg-organize-running")),
+                Err(e) => app.message = Some(error_message(&e)),
+            },
+            // An agent's plan (#432): the core applies it once told yes.
+            crate::app::OrganizeAnswer::Decide { req } => {
+                decide_approval(app, backend, req.approval_id, true).await;
+            }
         },
         Modal::ConfirmTransfer {
             kind, items, to, ..

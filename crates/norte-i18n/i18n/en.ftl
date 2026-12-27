@@ -127,7 +127,12 @@ msg-rename-batch-no-changes = the template leaves every name unchanged
 # Organize a directory (phase 8). The summary goes BEFORE the tree: it is what
 # you need to decide without counting lines.
 modal-organize-plan = Organize — review the tree
+modal-organize-approval-title = Agent approval — organize
 modal-organize-summary = creates { $dirs } folders and moves { $files } files
+modal-organize-approval-summary = agent { $agent } asks to organize: creates { $dirs } folders and moves { $files } files{ $hidden ->
+    [0] {""}
+   *[other] , plus { $hidden } moves not shown
+} · expires in { $s } s
 msg-organize-running = asking for a plan to organize…
 msg-organize-empty = the plan moves nothing
 msg-organize-failed = could not ask for the plan: { $error }

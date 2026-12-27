@@ -325,11 +325,40 @@ impl PolicyChecker {
         op: crate::policy::PolicyOp,
         paths: &[&VPath],
     ) -> Result<(), Error> {
+        self.check_showing(actor, op, paths, &[], std::future::ready(None))
+            .await
+    }
+
+    /// [`Self::check`], with the organize plan a human approving it reads
+    /// (#432). Built only if a human is asked: it costs a `stat` per folder.
+    ///
+    /// `also` are more (op, paths) the same call needs: the verdict is the
+    /// strictest of all, and an `ask` among them is the ONE question.
+    async fn check_showing(
+        &self,
+        actor: &crate::journal::Actor,
+        op: crate::policy::PolicyOp,
+        paths: &[&VPath],
+        also: &[(crate::policy::PolicyOp, &[&VPath])],
+        organize: impl std::future::Future<Output = Option<norte_proto::methods::ApprovalOrganize>>
+        + Send,
+    ) -> Result<(), Error> {
         use crate::policy::{Decision, DenyReason};
         let denied = |reason: DenyReason| Error::PolicyDenied {
             rule: reason.rule_id().to_owned(),
         };
-        match self.policy.evaluate(actor, op, paths) {
+        let strictest = |a: Decision, b: Decision| match (a, b) {
+            (d @ Decision::Deny(_), _) | (_, d @ Decision::Deny(_)) => d,
+            (Decision::Ask, _) | (_, Decision::Ask) => Decision::Ask,
+            _ => Decision::Allow,
+        };
+        let decision = also
+            .iter()
+            .filter(|(_, p)| !p.is_empty())
+            .fold(self.policy.evaluate(actor, op, paths), |acc, (o, p)| {
+                strictest(acc, self.policy.evaluate(actor, *o, p))
+            });
+        match decision {
             Decision::Allow => Ok(()),
             Decision::Deny(reason) => {
                 tracing::info!(?reason, op = op.kind(), "policy denied the operation");
@@ -372,6 +401,7 @@ impl PolicyChecker {
                     // paths without knowing the decision covered eight
                     // thousand.
                     paths_total: paths.len() as u64,
+                    organize: organize.await,
                 };
                 match self.approvals.request(req).await {
                     crate::approval::ApprovalOutcome::Approved => Ok(()),
@@ -4402,6 +4432,9 @@ impl Engine {
         plan_hash: &PlanHash,
         actor: crate::journal::Actor,
     ) -> Result<TaskHandle, Error> {
+        if matches!(actor, crate::journal::Actor::Agent { .. }) {
+            agent_organize_rules(moves)?;
+        }
         let plan = crate::organize::OrganizePlan::bind(dir, moves)?;
         // DRIFT first, same as in the rename batch and for the same reason:
         // what gets applied has to be what a human read.
@@ -4416,19 +4449,8 @@ impl Engine {
             .map(|p| (dir.clone().join(p.current.clone()), p.dest(dir)))
             .collect();
 
-        // ONE gate for everything it touches — the folders it is going to
-        // create and both sides of every move —, before reserving the
-        // batch. Policy resolves the slice to the most restrictive verdict,
-        // so a plan that so much as touches a denied name is denied whole.
-        let mut gate: Vec<&VPath> = Vec::with_capacity(folders.len() + steps.len() * 2);
-        gate.extend(folders.iter());
-        for (from, to) in &steps {
-            gate.push(from);
-            gate.push(to);
-        }
-        self.gate(&actor, crate::policy::PolicyOp::Move, &gate)
+        self.organize_gate(&actor, provider.as_ref(), dir, moves, &folders, &steps)
             .await?;
-        drop(gate);
 
         let journal = self.journal().await;
         let batch_id = match &journal {
@@ -4506,6 +4528,46 @@ impl Engine {
             }),
         );
         Ok(handle)
+    }
+
+    /// [`Self::organize`]'s gate: policy and the journal, before anything is
+    /// reserved.
+    async fn organize_gate(
+        &self,
+        actor: &crate::journal::Actor,
+        provider: &dyn Provider,
+        dir: &VPath,
+        moves: &[norte_proto::methods::OrganizeMove],
+        folders: &[VPath],
+        steps: &[(VPath, VPath)],
+    ) -> Result<(), Error> {
+        // ONE gate for everything it touches — the folders it is going to
+        // create and both sides of every move —, before reserving the
+        // batch. Policy resolves the slice to the most restrictive verdict,
+        // so a plan that so much as touches a denied name is denied whole.
+        let mut gate: Vec<&VPath> = Vec::with_capacity(folders.len() + steps.len() * 2);
+        gate.extend(folders.iter());
+        for (from, to) in steps {
+            gate.push(from);
+            gate.push(to);
+        }
+        // The folders are ALSO a `mkdir`: a scope that grants `move` and
+        // not `mkdir` does not let an agent build a tree (#432). Lexical,
+        // like all policy: a folder that already exists is gated the same.
+        let folders_gate: Vec<&VPath> = folders.iter().collect();
+        // A human asked to approve it reads the PLAN, not this flat list
+        // (#432, ADR 0206).
+        let shown = approval_plan(provider, dir, moves);
+        self.policy_checker()
+            .check_showing(
+                actor,
+                crate::policy::PolicyOp::Move,
+                &gate,
+                &[(crate::policy::PolicyOp::Mkdir, &folders_gate)],
+                shown,
+            )
+            .await?;
+        self.journal_gate().await
     }
 
     /// Report of an already-launched batch, by `task_id`, plus the ACTOR
@@ -5388,6 +5450,77 @@ impl Engine {
             })
     }
 }
+
+/// The organize plan as a human approving it reads it (#432): the first
+/// [`norte_proto::methods::APPROVAL_ORGANIZE_SHOWN`] moves within
+/// [`APPROVAL_ORGANIZE_BYTES`], the total, and which top-level folders
+/// already exist.
+async fn approval_plan(
+    provider: &dyn Provider,
+    dir: &VPath,
+    moves: &[norte_proto::methods::OrganizeMove],
+) -> Option<norte_proto::methods::ApprovalOrganize> {
+    let tops: std::collections::BTreeSet<&str> = moves
+        .iter()
+        .filter_map(|m| m.proposed_rel.split_once('/').map(|(top, _)| top))
+        .collect();
+    let mut existing = Vec::new();
+    for top in tops {
+        let Ok(seg) = norte_proto::Segment::new(top.as_bytes()) else {
+            continue;
+        };
+        // A FILE with the folder's name is not a folder the plan reuses.
+        // Bounded: this runs before the approval's TTL starts, and a hung
+        // remote must not wedge the request. Unknown reads as new.
+        let stat = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            provider.stat(&dir.clone().join(seg)),
+        )
+        .await;
+        if matches!(stat, Ok(Ok(e)) if e.kind == norte_proto::EntryKind::Dir) {
+            existing.push(top.to_owned());
+        }
+    }
+    // Capped by bytes too: names have no length limit, and this goes to
+    // every human connection and stays for the TTL. `moves_total` says it.
+    let mut budget = APPROVAL_ORGANIZE_BYTES;
+    let shown = moves
+        .iter()
+        .take(norte_proto::methods::APPROVAL_ORGANIZE_SHOWN)
+        .take_while(|m| {
+            let size = m.current.len() + m.proposed_rel.len();
+            budget = budget.saturating_sub(size);
+            budget > 0
+        })
+        .cloned()
+        .collect();
+    Some(norte_proto::methods::ApprovalOrganize {
+        dir: span_path(dir),
+        moves: shown,
+        moves_total: moves.len() as u64,
+        existing,
+    })
+}
+
+/// What an AGENT's organize may not do (#432, ADR 0206): more moves than a
+/// human is shown, or a move that also renames — the review paints the
+/// destination tree, not the source name, so a rename would be approved
+/// unseen. An agent renames with `rename`.
+fn agent_organize_rules(moves: &[norte_proto::methods::OrganizeMove]) -> Result<(), Error> {
+    if moves.len() > norte_proto::methods::APPROVAL_ORGANIZE_SHOWN {
+        return Err(Error::InvalidPath);
+    }
+    let renames = moves
+        .iter()
+        .any(|m| m.proposed_rel.rsplit('/').next() != Some(m.current.as_str()));
+    if renames {
+        return Err(Error::InvalidPath);
+    }
+    Ok(())
+}
+
+/// How many bytes of names an organize approval shows, at most (#432).
+const APPROVAL_ORGANIZE_BYTES: usize = 128 * 1024;
 
 /// Shape of a `VPath` for tracing SPANS: `display_lossy`, unless the
 /// authority's userinfo contains a `:` — an inline password in the URL

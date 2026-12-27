@@ -14,6 +14,45 @@ use norte_proto::VPath;
 /// this frontend's thirty call sites don't need to change.
 pub use norte_frontend::secret::TypedSecret;
 
+/// What saying yes to a [`Modal::OrganizePlan`] does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OrganizeAnswer {
+    /// Apply the plan this terminal asked for.
+    Apply {
+        /// Directory it applies to.
+        dir: VPath,
+        /// The moves, exactly as the producer proposed them.
+        moves: Vec<norte_proto::methods::OrganizeMove>,
+        /// The token of the reviewed plan: the only thing `fs.organize`
+        /// accepts.
+        plan_hash: norte_proto::methods::PlanHash,
+    },
+    /// Answer an agent's approval (#432, ADR 0206): the core already holds
+    /// the plan; yes and no go back as `policy.decide`.
+    Decide {
+        /// The pending approval exactly as it arrived from the daemon.
+        req: Box<norte_proto::methods::PolicyApprovalRequired>,
+    },
+}
+
+impl OrganizeAnswer {
+    /// The directory as it is painted, and whether that differs from what
+    /// it is. An agent's arrives redacted from the daemon, as text.
+    #[must_use]
+    pub fn dir_display(&self) -> (String, bool) {
+        match self {
+            Self::Apply { dir, .. } => norte_frontend::path_display(dir),
+            Self::Decide { req } => {
+                let dir = req.detail.organize.as_ref().map_or("", |o| o.dir.as_str());
+                (
+                    norte_encoding::mask_terminal_hazards(dir),
+                    norte_frontend::redacted_hostile(dir),
+                )
+            }
+        }
+    }
+}
+
 /// What a [`Modal::Report`] reports on. Its title and help page come from
 /// here, via an exhaustive `match`: a third report is a compile error at
 /// every spot that has to decide something, not a string falling through to
@@ -176,15 +215,10 @@ pub enum Modal {
     /// reader has reached the end, confirming stays mute. A two-hundred-move
     /// plan approved after seeing ten isn't a reviewed plan.
     OrganizePlan {
-        /// Directory it applies to.
-        dir: VPath,
-        /// The moves, exactly as the producer proposed them.
-        moves: Vec<norte_proto::methods::OrganizeMove>,
+        /// What saying yes does, and the directory it is about.
+        answer: OrganizeAnswer,
         /// The already-computed tree, which is what gets painted.
         lines: Vec<norte_frontend::organize::TreeLine>,
-        /// The token of the reviewed plan: the only thing `fs.organize`
-        /// accepts.
-        plan_hash: norte_proto::methods::PlanHash,
         /// First visible line of the window.
         offset: usize,
         /// How far the reader has ever gotten. A HIGH watermark, not the

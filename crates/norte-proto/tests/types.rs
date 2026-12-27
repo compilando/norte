@@ -1151,8 +1151,7 @@ fn policy_types_roundtrip() {
         ttl_ms: 30_000,
         detail: norte_proto::methods::ApprovalDetail {
             mode: Some(0o755),
-            recursive: false,
-            dir_mode: None,
+            ..Default::default()
         },
     };
     let back: PolicyApprovalRequired =
@@ -1446,8 +1445,11 @@ fn current_version_window() {
     // 1.2.0: `ai.run { panes, mentions }`. A 1.1 client never sends them;
     // a 1.1 daemon would ignore them, but does not negotiate with a 1.2
     // client.
-    assert!(version_compatible(PROTOCOL_VERSION, "1.2.4"), "N");
-    assert!(version_compatible(PROTOCOL_VERSION, "1.1.0"), "N-1");
+    // 1.3.0: `ApprovalDetail::organize` (#432). A 1.2 client ignores it and
+    // shows the flat path list; a 1.2 daemon does not negotiate with a 1.3
+    // client.
+    assert!(version_compatible(PROTOCOL_VERSION, "1.3.4"), "N");
+    assert!(version_compatible(PROTOCOL_VERSION, "1.2.0"), "N-1");
     assert!(
         version_compatible(PROTOCOL_VERSION, "1.0.0"),
         "the whole major (ADR 0182)"
@@ -1457,7 +1459,7 @@ fn current_version_window() {
         "the last alpha does not negotiate across the major"
     );
     assert!(
-        !version_compatible(PROTOCOL_VERSION, "1.3.0"),
+        !version_compatible(PROTOCOL_VERSION, "1.4.0"),
         "a client from the future"
     );
 }

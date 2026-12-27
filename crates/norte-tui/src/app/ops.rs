@@ -55,7 +55,17 @@ impl App {
         if self.modal.is_none()
             && let Some(req) = self.pending_approvals.pop_front()
         {
-            self.modal = Some(Modal::ApproveAgentOp { req });
+            // #432: an agent's organize is reviewed as the tree it is, with
+            // the same walk-to-the-end gate as a plan this terminal asked for.
+            self.modal = Some(match req.detail.organize.as_ref() {
+                Some(plan) if !plan.moves.is_empty() => Modal::OrganizePlan {
+                    lines: norte_frontend::organize::tree_lines(&plan.moves, &plan.existing),
+                    answer: super::OrganizeAnswer::Decide { req: Box::new(req) },
+                    offset: 0,
+                    seen: norte_frontend::organize::ORGANIZE_LINE_LIMIT,
+                },
+                _ => Modal::ApproveAgentOp { req },
+            });
             self.abandon_shortcut_capture();
             return;
         }
@@ -784,5 +794,87 @@ mod tests {
             Some(approval),
             "an approval modal must not be closeable without a decision"
         );
+    }
+
+    /// #432 (ADR 0206): an agent's organize opens as the TREE, with the
+    /// folder that already existed told apart, and yes stays mute until the
+    /// reader has walked it to the end — the same gate as a plan this
+    /// terminal asked for. A plain approval still opens the plain dialog.
+    #[test]
+    fn an_agents_organize_opens_as_the_tree_and_waits_to_be_read() {
+        use crate::app::DialogOutcome;
+        use norte_proto::methods::{ApprovalDetail, ApprovalOrganize, OrganizeMove};
+        let mut app = app_with_entries(&["a.rs"]);
+        let moves = (0..12)
+            .map(|i| OrganizeMove {
+                current: format!("a{i:02}.pdf"),
+                proposed_rel: format!("docs/a{i:02}.pdf"),
+            })
+            .collect();
+        app.pending_approvals
+            .push_back(norte_proto::methods::PolicyApprovalRequired {
+                approval_id: 9,
+                session: Some("agente-1".into()),
+                op: "move".into(),
+                paths: vec!["mem:///proj/docs".into()],
+                paths_total: 40,
+                ttl_ms: 30_000,
+                detail: ApprovalDetail {
+                    organize: Some(ApprovalOrganize {
+                        dir: "mem:///proj".into(),
+                        moves,
+                        moves_total: 20,
+                        existing: vec!["docs".into()],
+                    }),
+                    ..Default::default()
+                },
+            });
+        app.open_next_pending();
+        let Some(Modal::OrganizePlan { lines, answer, .. }) = &app.modal else {
+            panic!("the tree, not the flat dialog: {:?}", app.modal);
+        };
+        assert_eq!(lines.len(), 13);
+        assert_eq!(
+            lines[0].kind,
+            norte_frontend::organize::TreeKind::ExistingDir
+        );
+        assert!(
+            matches!(answer, crate::app::OrganizeAnswer::Decide { req } if req.approval_id == 9)
+        );
+
+        let modal = app.modal.clone().expect("open");
+        assert_eq!(dialog_action(&modal, "dialog.approve"), None, "unread");
+        for _ in 0..13 {
+            app.organize_plan_scroll(true);
+        }
+        let modal = app.modal.clone().expect("open");
+        assert_eq!(
+            dialog_action(&modal, "dialog.approve"),
+            Some(DialogOutcome::Confirmed)
+        );
+        assert_eq!(
+            dialog_action(&modal, "dialog.deny"),
+            Some(DialogOutcome::Cancelled),
+            "and no is a no"
+        );
+        assert_eq!(
+            dialog_action(&modal, "dialog.confirm"),
+            None,
+            "Enter does not approve an agent"
+        );
+
+        app.modal = None;
+        app.pending_approvals
+            .push_back(norte_proto::methods::PolicyApprovalRequired {
+                approval_id: 10,
+                session: None,
+                op: "copy".into(),
+                paths: vec!["mem:///proj/a".into()],
+                paths_total: 1,
+                ttl_ms: 0,
+                detail: ApprovalDetail::default(),
+            });
+        app.open_next_pending();
+        assert!(matches!(app.modal, Some(Modal::ApproveAgentOp { .. })));
     }
 }

@@ -459,6 +459,61 @@ async fn move_renames_within_scope() {
     ));
 }
 
+/// The `organize` tool (#432): several moves into subfolders in ONE call,
+/// and a name given as `list_dir` gives it — a space is `%20` on the wire —
+/// is the file on disk, not a literal `%20` that names nothing.
+#[tokio::test]
+async fn organize_moves_a_batch_into_subfolders() {
+    let d = spawn_daemon_allow().await;
+    d.mem.mkdir(&vp("mem:///proj")).await.expect("mkdir");
+    let spaced = "mem:///proj/march%20invoice.pdf";
+    write_file(&d.mem, spaced, b"x").await;
+    write_file(&d.mem, "mem:///proj/notes.txt", b"y").await;
+    grant_proj(&d, "claude");
+    let b = Bridge::connect(&d.socket, "claude").await.expect("connect");
+    assert_eq!(
+        vp(spaced).file_name().expect("a name").as_bytes(),
+        b"march invoice.pdf",
+        "the case this test is for: the name on disk has a space"
+    );
+
+    let (out, err) = call_tool(
+        &b,
+        "organize",
+        serde_json::json!({
+            "dir": "mem:///proj",
+            "moves": [
+                {"from": spaced, "to": "invoices/2026/march invoice.pdf"},
+                {"from": "mem:///proj/notes.txt", "to": "notes/notes.txt"}
+            ]
+        }),
+    )
+    .await;
+    assert!(!err, "{out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("payload");
+    assert_eq!(v["state"], "completed");
+    assert!(
+        d.mem
+            .stat(&vp("mem:///proj/invoices/2026/march%20invoice.pdf"))
+            .await
+            .is_ok()
+    );
+    assert!(d.mem.stat(&vp("mem:///proj/notes/notes.txt")).await.is_ok());
+
+    // A move from somewhere else is refused before anything moves.
+    let (out, err) = call_tool(
+        &b,
+        "organize",
+        serde_json::json!({
+            "dir": "mem:///proj",
+            "moves": [{"from": "mem:///other/a.txt", "to": "a.txt"}]
+        }),
+    )
+    .await;
+    assert!(err, "{out}");
+    assert!(out.contains("not directly inside dir"), "{out}");
+}
+
 /// Rule 1 on the NEW surface (encoding H1): a hostile name that IS BORN as
 /// bytes in the provider travels to the agent as wire form (%XX, never
 /// lossy); the agent ECHOES it in copy and the destination has THE SAME

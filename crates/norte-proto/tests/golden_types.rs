@@ -1323,10 +1323,11 @@ fn golden_methods() {
     // 311 → 319: scripts and `$OUT` — a script card, a card showing the
     // file a line runs, each script language and writes mode, the import.
     // 319 → 322: panes and mentions (ADR 0204) — each mention kind and a
-    // run carrying both.
+    // run carrying both. 322 → 323: an approval showing an organize plan
+    // (#432).
     assert_eq!(
         fixtures.len(),
-        322,
+        323,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -4326,9 +4327,8 @@ fn check_methods_session(fixtures: &BTreeMap<String, Value>) {
 /// policy.* family (0.11.0, M3-3b): scopes + approvals + `agent_session`.
 fn check_methods_policy(fixtures: &BTreeMap<String, Value>) {
     use norte_proto::methods::{
-        ClientInfo, GrantScopeParams, GrantScopeResult, InitializeParams, PendingApproval,
-        PolicyApprovalRequired, PolicyDecideParams, PolicyDecideResult, PolicyPendingResult,
-        RequestScopeParams, RequestScopeResult,
+        ClientInfo, GrantScopeParams, GrantScopeResult, InitializeParams, PolicyApprovalRequired,
+        PolicyDecideParams, PolicyDecideResult, RequestScopeParams, RequestScopeResult,
     };
     check_one(
         fixtures,
@@ -4385,11 +4385,11 @@ fn check_methods_policy(fixtures: &BTreeMap<String, Value>) {
             // `pending_approval` fixtures, where the field is omitted entirely.
             detail: norte_proto::methods::ApprovalDetail {
                 mode: Some(0o755),
-                recursive: false,
-                dir_mode: None,
+                ..Default::default()
             },
         },
     );
+    check_methods_policy_organize(fixtures);
     check_one(
         fixtures,
         "policy_decide_params",
@@ -4399,6 +4399,42 @@ fn check_methods_policy(fixtures: &BTreeMap<String, Value>) {
         },
     );
     check_one(fixtures, "policy_decide_result", &PolicyDecideResult {});
+    check_methods_policy_pending(fixtures);
+}
+
+/// 1.3.0 (#432): an agent's organize plan, TRIMMED — one move shown of
+/// three, the case where a frontend has to say so.
+fn check_methods_policy_organize(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::PolicyApprovalRequired;
+    check_one(
+        fixtures,
+        "policy_approval_required_organize",
+        &PolicyApprovalRequired {
+            approval_id: 8,
+            session: Some("s1".into()),
+            op: "move".into(),
+            paths: vec!["file:///work/inbox/invoices".into()],
+            paths_total: 7,
+            ttl_ms: 30_000,
+            detail: norte_proto::methods::ApprovalDetail {
+                organize: Some(norte_proto::methods::ApprovalOrganize {
+                    dir: "file:///work/inbox".into(),
+                    moves: vec![norte_proto::methods::OrganizeMove {
+                        current: "march.pdf".into(),
+                        proposed_rel: "invoices/march.pdf".into(),
+                    }],
+                    moves_total: 3,
+                    existing: vec!["invoices".into()],
+                }),
+                ..Default::default()
+            },
+        },
+    );
+}
+
+/// The `policy.pending` side of the policy methods.
+fn check_methods_policy_pending(fixtures: &BTreeMap<String, Value>) {
+    use norte_proto::methods::{PendingApproval, PolicyPendingResult};
     check_one(
         fixtures,
         "pending_approval",
@@ -6013,7 +6049,8 @@ fn method_names_frozen() {
     assert_eq!(methods::AI_RELOAD, "ai.reload");
     // 1.2.0: no new method. `ai.run` carries the open panes and the
     // reader's mentions (ADR 0204).
-    assert_eq!(norte_proto::PROTOCOL_VERSION, "1.2.0");
+    // 1.3.0: no new method. An approval carries an organize plan (#432).
+    assert_eq!(norte_proto::PROTOCOL_VERSION, "1.3.0");
 }
 
 /// An [`Entry`] for a comparison row: the four fields the panel paints,

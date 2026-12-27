@@ -1515,7 +1515,20 @@ use crate::{
 /// both — the run would see only `here`/`other`, mentions would grant
 /// nothing and a mentioned file would still ask — but a **1.2 client
 /// against a 1.1 daemon** does not negotiate ([`version_compatible`]).
-pub const PROTOCOL_VERSION: &str = "1.2.0";
+///
+/// # 1.3.0 — an agent's organize plan is approved as a plan (#432, ADR 0206)
+///
+/// [`ApprovalDetail::organize`] in [`PolicyApprovalRequired`] and in
+/// `policy.pending`: the moves of an [`FS_ORGANIZE`] the human is asked to
+/// approve, with [`ApprovalOrganize`] and [`APPROVAL_ORGANIZE_SHOWN`]. No
+/// new method.
+///
+/// A **1.2 client against a 1.3 daemon** ignores the field and asks as it
+/// did before: one `move` over a flat, trimmed list of paths, with
+/// `paths_total` saying how many. The decision is the same; only the human's
+/// view of it is poorer. A **1.3 client against a 1.2 daemon** does not
+/// negotiate ([`version_compatible`]).
+pub const PROTOCOL_VERSION: &str = "1.3.0";
 
 /// `initialize` — MANDATORY handshake before any other method
 /// (ADR 0011). Rejects incompatible versions (see
@@ -10258,14 +10271,70 @@ pub struct ApprovalDetail {
     /// at `0777` is approving half the question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir_mode: Option<u32>,
+    /// The plan an [`FS_ORGANIZE`] asks to apply (1.3.0, #432, ADR 0206).
+    ///
+    /// Its paths alone are folders, origins and destinations in one flat
+    /// list: with a few hundred moves the human cannot see which file goes
+    /// where, so approving the batch is not consenting to it. Absent in
+    /// every other approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organize: Option<ApprovalOrganize>,
 }
 
 impl ApprovalDetail {
     /// If it says nothing: a frontend does not paint an empty line for it.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.mode.is_none() && !self.recursive && self.dir_mode.is_none()
+        self.mode.is_none() && !self.recursive && self.dir_mode.is_none() && self.organize.is_none()
     }
+}
+
+/// How many moves an approval carries in [`ApprovalOrganize::moves`] (1.3.0).
+///
+/// The notification goes to every human connection and is kept for its TTL,
+/// so it has a ceiling (the daemon may also trim earlier, by bytes). The MCP
+/// `organize` tool refuses a batch above it, but another caller of
+/// `fs.organize` can send more: then [`ApprovalOrganize::moves_total`] says
+/// how many the human does not see.
+///
+/// ```
+/// assert_eq!(norte_proto::methods::APPROVAL_ORGANIZE_SHOWN, 512);
+/// ```
+pub const APPROVAL_ORGANIZE_SHOWN: usize = 512;
+
+/// An organize plan as an approval shows it (1.3.0, #432). DISPLAY only,
+/// like the rest of [`ApprovalDetail`]: what runs is the plan the core
+/// bound to `approval_id`, never this copy.
+///
+/// ```
+/// use norte_proto::methods::{ApprovalOrganize, OrganizeMove};
+/// let a = ApprovalOrganize {
+///     dir: "file:///home/me/Downloads".into(),
+///     moves: vec![OrganizeMove {
+///         current: "march.pdf".into(),
+///         proposed_rel: "invoices/march.pdf".into(),
+///     }],
+///     moves_total: 1,
+///     existing: vec![],
+/// };
+/// assert_eq!(a.moves.len() as u64, a.moves_total);
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalOrganize {
+    /// The directory every move hangs off, redacted like the paths.
+    pub dir: String,
+    /// The moves, the first [`APPROVAL_ORGANIZE_SHOWN`] at most.
+    pub moves: Vec<OrganizeMove>,
+    /// How many moves the decision covers. Greater than `moves.len()` means
+    /// the list was trimmed, and the human must be told — the same rule as
+    /// [`PolicyApprovalRequired::paths_total`].
+    pub moves_total: u64,
+    /// The plan's top-level folders that already exist in `dir`. Without
+    /// it every folder would read as new, and the human would not see that
+    /// files are landing in a folder they already had.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub existing: Vec<String>,
 }
 
 /// Params of [`POLICY_DECIDE`] (a human approves/denies).

@@ -2016,6 +2016,31 @@
     "session": "s1",
     "ttl_ms": 30000
   },
+  "policy_approval_required_organize": {
+    "approval_id": 8,
+    "detail": {
+      "organize": {
+        "dir": "file:///work/inbox",
+        "existing": [
+          "invoices"
+        ],
+        "moves": [
+          {
+            "current": "march.pdf",
+            "proposed_rel": "invoices/march.pdf"
+          }
+        ],
+        "moves_total": 3
+      }
+    },
+    "op": "move",
+    "paths": [
+      "file:///work/inbox/invoices"
+    ],
+    "paths_total": 7,
+    "session": "s1",
+    "ttl_ms": 30000
+  },
   "policy_decide_params": {
     "approval_id": 7,
     "approve": true

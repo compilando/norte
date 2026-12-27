@@ -2665,6 +2665,10 @@ fn is_cancelable(method: &str) -> bool {
             // leave half-done: it stores nothing.
             | methods::AI_PROVIDER_TEST
             | methods::INDEX_SEARCH_SEMANTIC
+            // 1.3.0 (#432): an agent's organize waits on a human for its
+            // TTL. Same safety as `fs.rename_batch` below: one gate, before
+            // anything is reserved.
+            | methods::FS_ORGANIZE
             // 0.36.0: `fs.rename_batch` gates the WHOLE batch before reserving
             // anything, so it can be left suspended in an Ask exactly like an
             // fs.move; and `fs.rename_batch_plan` lists and plans a directory

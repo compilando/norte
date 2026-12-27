@@ -922,6 +922,12 @@ async fn every_mutation_passes_through_the_journals_gate() {
         .rename_batch_plan(&vp("mem:///d"), &pairs)
         .await
         .expect("planning is READING: it does not pass through the journal's gate");
+    let organize_moves = vec![norte_proto::methods::OrganizeMove {
+        current: "a.txt".into(),
+        proposed_rel: "sub/a.txt".into(),
+    }];
+    let organize_hash =
+        norte_core::organize::plan_hash(&vp("mem:///d"), &organize_moves).expect("a valid plan");
     let refused: Vec<(&str, Result<(), norte_proto::Error>)> = vec![
         ("copy", engine.copy(&from, &to).await.map(|_| ())),
         ("move", engine.move_(&from, &to).await.map(|_| ())),
@@ -952,6 +958,20 @@ async fn every_mutation_passes_through_the_journals_gate() {
                     recursive: false,
                     dir_mode: None,
                 })
+                .await
+                .map(|_| ()),
+        ),
+        // #432 took `organize` off the shared `gate` to show its plan; the
+        // journal's half must have come along.
+        (
+            "organize",
+            engine
+                .organize(
+                    &vp("mem:///d"),
+                    &organize_moves,
+                    &organize_hash,
+                    Actor::User,
+                )
                 .await
                 .map(|_| ()),
         ),

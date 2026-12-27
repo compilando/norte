@@ -745,6 +745,189 @@ async fn organizing_rejects_a_plan_that_is_not_the_reviewed_one() {
     assert!(matches!(err, norte_proto::Error::PlanStale));
 }
 
+/// A policy that asks about everything.
+struct AlwaysAsk;
+
+impl norte_core::policy::PolicyGate for AlwaysAsk {
+    fn evaluate(
+        &self,
+        _actor: &Actor,
+        _op: norte_core::policy::PolicyOp,
+        _paths: &[&VPath],
+    ) -> norte_core::policy::Decision {
+        norte_core::policy::Decision::Ask
+    }
+}
+
+/// A human who approves, and remembers what they were shown.
+#[derive(Default)]
+struct ApprovesAndKeeps {
+    seen: std::sync::Mutex<Vec<norte_core::approval::ApprovalRequest>>,
+}
+
+#[async_trait::async_trait]
+impl norte_core::approval::ApprovalResolver for ApprovesAndKeeps {
+    async fn request(
+        &self,
+        req: norte_core::approval::ApprovalRequest,
+    ) -> norte_core::approval::ApprovalOutcome {
+        self.seen.lock().expect("seen lock").push(req);
+        norte_core::approval::ApprovalOutcome::Approved
+    }
+}
+
+/// **An agent's organize is asked ONCE, and the question carries the plan**
+/// (#432, ADR 0206): every move, which file goes where, with the count —
+/// not the flat list of folders, origins and destinations the paths are.
+/// One move past the ceiling proves the trim is said, not hidden.
+#[tokio::test]
+async fn an_agents_organize_is_asked_once_showing_its_plan() {
+    let ask = Arc::new(ApprovesAndKeeps::default());
+    let engine = Engine::new().with_policy(
+        Arc::new(AlwaysAsk),
+        Arc::clone(&ask) as Arc<dyn norte_core::approval::ApprovalResolver>,
+    );
+    let mem = Arc::new(MemProvider::new());
+    engine.register_provider(Arc::clone(&mem) as Arc<dyn Provider>);
+    mem.mkdir(&vp("mem:///d")).await.expect("mkdir");
+    mem.mkdir(&vp("mem:///d/sorted")).await.expect("mkdir");
+    let shown = norte_proto::methods::APPROVAL_ORGANIZE_SHOWN;
+    let mut moves = Vec::with_capacity(shown);
+    for i in 0..shown {
+        let name = format!("f{i}.txt");
+        write_file(&mem, &format!("mem:///d/{name}"), b"x").await;
+        moves.push(norte_proto::methods::OrganizeMove {
+            proposed_rel: format!("sorted/{name}"),
+            current: name,
+        });
+    }
+    let dir = vp("mem:///d");
+    let hash = norte_core::organize::plan_hash(&dir, &moves).expect("plan");
+    let h = engine
+        .organize(&dir, &moves, &hash, agent())
+        .await
+        .expect("approved");
+    assert_eq!(h.join().await, TaskState::Completed);
+    assert!(mem.stat(&vp("mem:///d/sorted/f0.txt")).await.is_ok());
+
+    let seen = ask.seen.lock().expect("seen lock");
+    assert_eq!(seen.len(), 1, "one question for the whole batch");
+    let plan = seen[0].organize.as_ref().expect("the plan travels");
+    assert_eq!(plan.dir, dir.display_lossy());
+    assert_eq!(plan.existing, ["sorted"], "a folder that was already there");
+    assert_eq!(plan.moves, moves, "an agent's plan is shown whole");
+    assert_eq!(plan.moves_total, moves.len() as u64);
+}
+
+/// The agent of these tests.
+fn agent() -> Actor {
+    Actor::Agent {
+        session: "s1".into(),
+    }
+}
+
+/// An agent may not organize what a human could not be shown whole, nor
+/// rename on the way (#432): the tree paints destinations, not sources, so
+/// a rename would be approved unseen. Refused before anyone is asked.
+#[tokio::test]
+async fn an_agents_organize_may_not_exceed_the_shown_plan_nor_rename() {
+    let ask = Arc::new(ApprovesAndKeeps::default());
+    let engine = Engine::new().with_policy(
+        Arc::new(AlwaysAsk),
+        Arc::clone(&ask) as Arc<dyn norte_core::approval::ApprovalResolver>,
+    );
+    let mem = Arc::new(MemProvider::new());
+    engine.register_provider(Arc::clone(&mem) as Arc<dyn Provider>);
+    mem.mkdir(&vp("mem:///d")).await.expect("mkdir");
+    let dir = vp("mem:///d");
+    let too_many: Vec<_> = (0..=norte_proto::methods::APPROVAL_ORGANIZE_SHOWN)
+        .map(|i| norte_proto::methods::OrganizeMove {
+            current: format!("f{i}.txt"),
+            proposed_rel: format!("s/f{i}.txt"),
+        })
+        .collect();
+    let renames = vec![norte_proto::methods::OrganizeMove {
+        current: "id_rsa".into(),
+        proposed_rel: "photos/beach.jpg".into(),
+    }];
+    write_file(&mem, "mem:///d/id_rsa", b"k").await;
+    for moves in [too_many, renames] {
+        let hash = norte_core::organize::plan_hash(&dir, &moves).expect("plan");
+        let err = engine
+            .organize(&dir, &moves, &hash, agent())
+            .await
+            .err()
+            .expect("refused");
+        assert!(matches!(err, norte_proto::Error::InvalidPath), "{err:?}");
+    }
+    assert!(
+        ask.seen.lock().expect("seen lock").is_empty(),
+        "nobody asked"
+    );
+    assert!(mem.stat(&vp("mem:///d/id_rsa")).await.is_ok(), "untouched");
+}
+
+/// Allows everything but an agent's `mkdir`.
+struct NoAgentMkdir;
+
+impl norte_core::policy::PolicyGate for NoAgentMkdir {
+    fn evaluate(
+        &self,
+        actor: &Actor,
+        op: norte_core::policy::PolicyOp,
+        _paths: &[&VPath],
+    ) -> norte_core::policy::Decision {
+        if matches!(actor, Actor::Agent { .. }) && op == norte_core::policy::PolicyOp::Mkdir {
+            norte_core::policy::Decision::Deny(norte_core::policy::DenyReason::OutOfScope)
+        } else {
+            norte_core::policy::Decision::Allow
+        }
+    }
+}
+
+/// The folders an organize targets are a `mkdir` too (#432): a grant of
+/// `move` without `mkdir` does not let an agent build a tree.
+#[tokio::test]
+async fn an_agents_organize_needs_mkdir_for_its_folders() {
+    let ask = Arc::new(ApprovesAndKeeps::default());
+    let engine = Engine::new().with_policy(
+        Arc::new(NoAgentMkdir),
+        Arc::clone(&ask) as Arc<dyn norte_core::approval::ApprovalResolver>,
+    );
+    let mem = Arc::new(MemProvider::new());
+    engine.register_provider(Arc::clone(&mem) as Arc<dyn Provider>);
+    mem.mkdir(&vp("mem:///d")).await.expect("mkdir");
+    mem.mkdir(&vp("mem:///d/old")).await.expect("mkdir");
+    write_file(&mem, "mem:///d/a.txt", b"x").await;
+    let dir = vp("mem:///d");
+    let into = |folder: &str| {
+        vec![norte_proto::methods::OrganizeMove {
+            current: "a.txt".into(),
+            proposed_rel: format!("{folder}/a.txt"),
+        }]
+    };
+    let new = into("new");
+    let hash = norte_core::organize::plan_hash(&dir, &new).expect("plan");
+    let err = engine
+        .organize(&dir, &new, &hash, agent())
+        .await
+        .err()
+        .expect("denied");
+    assert!(
+        matches!(err, norte_proto::Error::PolicyDenied { .. }),
+        "{err:?}"
+    );
+    assert!(mem.stat(&vp("mem:///d/new")).await.is_err(), "no folder");
+    assert!(
+        mem.stat(&vp("mem:///d/a.txt")).await.is_ok(),
+        "nothing moved"
+    );
+    // Policy is lexical: a folder that already exists is gated the same.
+    let old = into("old");
+    let hash = norte_core::organize::plan_hash(&dir, &old).expect("plan");
+    assert!(engine.organize(&dir, &old, &hash, agent()).await.is_err());
+}
+
 /// **Undoing UP TO A POINT leaves what came before intact** (phase 7,
 /// `journal.undo_after`).
 ///

@@ -162,10 +162,12 @@ pub fn harvest_organize(
             if app.modal.is_none() {
                 app.message = None;
                 app.modal = Some(Modal::OrganizePlan {
-                    dir: run.dir,
-                    moves: plan.moves,
+                    answer: crate::app::OrganizeAnswer::Apply {
+                        dir: run.dir,
+                        moves: plan.moves,
+                        plan_hash,
+                    },
                     lines,
-                    plan_hash,
                     offset: 0,
                     seen: norte_frontend::organize::ORGANIZE_LINE_LIMIT,
                 });

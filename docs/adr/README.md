@@ -206,3 +206,4 @@ edits.
 | [0203](0203-the-assistant-runs-scripts-and-writes-to-out.md) | The assistant runs scripts and writes to `$OUT`, undoably | accepted |
 | [0204](0204-the-assistant-works-on-any-open-pane.md) | The assistant works on any open pane, and the reader names things with `@` | accepted |
 | [0205](0205-the-os-keyring-through-keyring-core-and-a-store-per-os.md) | The OS keyring through `keyring-core` and a store per OS | accepted |
+| [0206](0206-an-agents-organize-is-approved-as-a-plan.md) | An agent's organize is approved as a plan | accepted |

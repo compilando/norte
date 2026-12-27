@@ -2117,11 +2117,57 @@
             "null"
           ]
         },
+        "organize": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalOrganize"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The plan an [`FS_ORGANIZE`] asks to apply (1.3.0, #432, ADR 0206).\n\nIts paths alone are folders, origins and destinations in one flat\nlist: with a few hundred moves the human cannot see which file goes\nwhere, so approving the batch is not consenting to it. Absent in\nevery other approval."
+        },
         "recursive": {
           "description": "The change descends the TREE (0.62.0, #315). Only in a `set-mode`.\n\nWithout this, `paths_total` lies by omission: a recursive over one\nroot was asked as \"set-mode over 1 path\", and what was approved was\na hundred thousand nodes. Same hole [`Self::mode`] came to close in\n0.61 — a human who approves without seeing the scope is not\nconsenting to what they think.",
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "ApprovalOrganize": {
+      "description": "An organize plan as an approval shows it (1.3.0, #432). DISPLAY only,\nlike the rest of [`ApprovalDetail`]: what runs is the plan the core\nbound to `approval_id`, never this copy.\n\n```\nuse norte_proto::methods::{ApprovalOrganize, OrganizeMove};\nlet a = ApprovalOrganize {\n    dir: \"file:///home/me/Downloads\".into(),\n    moves: vec![OrganizeMove {\n        current: \"march.pdf\".into(),\n        proposed_rel: \"invoices/march.pdf\".into(),\n    }],\n    moves_total: 1,\n    existing: vec![],\n};\nassert_eq!(a.moves.len() as u64, a.moves_total);\n```",
+      "properties": {
+        "dir": {
+          "description": "The directory every move hangs off, redacted like the paths.",
+          "type": "string"
+        },
+        "existing": {
+          "description": "The plan's top-level folders that already exist in `dir`. Without\nit every folder would read as new, and the human would not see that\nfiles are landing in a folder they already had.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "moves": {
+          "description": "The moves, the first [`APPROVAL_ORGANIZE_SHOWN`] at most.",
+          "items": {
+            "$ref": "#/$defs/OrganizeMove"
+          },
+          "type": "array"
+        },
+        "moves_total": {
+          "description": "How many moves the decision covers. Greater than `moves.len()` means\nthe list was trimmed, and the human must be told — the same rule as\n[`PolicyApprovalRequired::paths_total`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dir",
+        "moves",
+        "moves_total"
+      ],
       "type": "object"
     },
     "ArchiveFormat": {

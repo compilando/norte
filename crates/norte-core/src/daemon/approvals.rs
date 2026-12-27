@@ -300,8 +300,14 @@ impl ApprovalResolver for DaemonApprovalResolver {
                 mode: Some(*mode),
                 recursive: *recursive,
                 dir_mode: *dir_mode,
+                organize: None,
             },
-            _ => norte_proto::methods::ApprovalDetail::default(),
+            // #432: an organize's paths do not say which file goes where;
+            // its plan does.
+            _ => norte_proto::methods::ApprovalDetail {
+                organize: req.organize.clone(),
+                ..Default::default()
+            },
         };
         let (tx, rx) = oneshot::channel();
         let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
@@ -378,6 +384,7 @@ mod tests {
                 op: PolicyOp::Copy,
                 paths: vec!["mem:///a".into()],
                 paths_total: 1,
+                organize: None,
             })
             .await
         })
