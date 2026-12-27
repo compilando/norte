@@ -190,6 +190,7 @@ fn action_tag(a: &UiAction) -> &'static str {
         UiAction::ProgramFinished { .. } => "program_finished",
         UiAction::UserCommandFinished { .. } => "user_command_finished",
         UiAction::PreviewScroll { .. } => "preview_scroll",
+        UiAction::ViewerPaste { .. } => "viewer_paste",
         UiAction::ViewerScroll { .. } => "viewer_scroll",
         UiAction::LogFollow => "log_follow",
         UiAction::LogCycleSource => "log_cycle_source",
@@ -984,6 +985,12 @@ fn screen_actions() -> Vec<(&'static str, UiAction)> {
                 generation: 4,
             },
         ),
+        (
+            "viewer_paste",
+            UiAction::ViewerPaste {
+                text: "needle".to_owned(),
+            },
+        ),
         ("set_viewer_rows", UiAction::SetViewerRows { rows: 40 }),
         // The wheel over the viewer, with both axes: one single gesture
         // produces them (`shift` goes sideways).
@@ -1451,6 +1458,8 @@ fn reference_viewer() -> norte_ui_host::dto::ViewerView {
         // golden would not distinguish "it is set" from "the field does not
         // exist".
         image_zoom: 150,
+        reading: "Find  text".to_owned(),
+        editing: true,
         encoding: "UTF-8".to_owned(),
         eol: "lf".to_owned(),
         hex: false,
@@ -1504,6 +1513,7 @@ fn reference_viewer() -> norte_ui_host::dto::ViewerView {
         // set" from "the field does not exist".
         highlight: Some(norte_ui_host::dto::HighlightView {
             row: 4,
+            continuations: vec![3],
             ranges: vec![(0, 6)],
         }),
         lines_from: 3001,
@@ -3646,7 +3656,8 @@ fn the_corpus_shape_does_not_change_without_bumping_the_bridge() {
     // 122: `PickerView.hint`, the list's keys.
     // 123 (ADR 0194): Settings → AI, its rows and the provider dialog.
     // 129: `View.copy_on_select`.
-    const SHAPE: u64 = 4_138_197_875_763_580_837;
+    // 134: the viewer reading status and input state.
+    const SHAPE: u64 = 4_698_584_549_634_005_237;
 
     let mut paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for file in ["changes.json", "updates.json", "variants.json", "acks.json"] {

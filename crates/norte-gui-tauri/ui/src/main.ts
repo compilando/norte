@@ -436,7 +436,16 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
 
   // The terminal panel holds the keyboard: the host marks the slot it gave
   // the keys to as `active`, and the slot says its kind.
+  const viewerEditing = (): boolean =>
+    helpEl.dataset["open"] !== "true" &&
+    dialogsEl.querySelector(".dialog") === null &&
+    (viewerEl.dataset["open"] === "true"
+      ? viewerEl.querySelector('.viewer-reading[data-editing="true"]') !== null
+      : doc.querySelector(
+          '.slot[data-role="active"] .viewer-reading[data-editing="true"]',
+        ) !== null);
   const terminalHasKeys = (): boolean =>
+    viewerEl.dataset["open"] !== "true" &&
     doc.querySelector('[data-role="active"][data-kind="terminal"]') !== null;
   // The reader's paste into the shell: the whole text, the host brackets it.
   // A field, the search box and the command bar keep their own pastes.
@@ -449,14 +458,16 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
         e.target instanceof HTMLTextAreaElement ||
         gotoEl.dataset["open"] === "true" ||
         barFocused ||
-        !terminalHasKeys()
+        (!viewerEditing() && !terminalHasKeys())
       ) {
         return;
       }
       e.preventDefault();
       send({
-        action: "terminal_paste",
-        text: e.clipboardData?.getData("text/plain") ?? "",
+        action: viewerEditing() ? "viewer_paste" : "terminal_paste",
+        text: viewerEditing()
+          ? (e.clipboardData?.getData("text/plain") ?? "").slice(0, 512)
+          : (e.clipboardData?.getData("text/plain") ?? ""),
       });
     },
     true,
@@ -485,7 +496,7 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
   doc.addEventListener(
     "beforepaste",
     (e) => {
-      if (terminalHasKeys()) {
+      if (terminalHasKeys() || viewerEditing()) {
         e.preventDefault();
       }
     },
@@ -576,7 +587,12 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
       return;
     }
     // The open search box's paste chord: its text comes by the `paste` event.
-    if (isPasteIntoTheBox(k, gotoEl.dataset["open"] === "true" || barFocused)) {
+    if (
+      isPasteIntoTheBox(
+        k,
+        gotoEl.dataset["open"] === "true" || barFocused || viewerEditing(),
+      )
+    ) {
       return;
     }
     // The terminal's paste chords: its text comes by the `paste` event below.

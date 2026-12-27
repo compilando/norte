@@ -7,6 +7,13 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Added
+
+- **Search and navigate in the built-in viewer.** In both the terminal and
+  the window, press Ctrl+F or `/` to find text, `n` or `N` to move between
+  matches, Ctrl+G to jump to a line, and `w` to wrap long lines. Search
+  covers the loaded portion of the file.
+
 ### Changed
 
 - **Tab reaches the assistant.** With the chat open, Tab goes through the
@@ -17,6 +24,9 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **The viewer shows the original file bytes in hex mode** even when an
+  image or a plugin preview was on screen. Page Up and Page Down now use
+  the visible height of the terminal viewer.
 - **The assistant's key no longer closes a chat you were reaching for.** In
   the window, pressing it with the chat open but the keys on a listing
   closed the chat; now it gives the chat the keys, as the terminal does,

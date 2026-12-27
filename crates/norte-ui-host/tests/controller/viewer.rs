@@ -725,3 +725,53 @@ async fn the_viewer_shows_a_plugins_thumbnail_and_says_whose_it_is() {
     h.dispatch(press("Escape")).await.expect("host alive");
     assert!(h.image_bytes().await.expect("host alive").is_none());
 }
+
+#[tokio::test]
+async fn viewer_find_and_goto_own_the_keyboard_until_submit_or_cancel() {
+    let mut f = Fake::default();
+    f.put("mem:///casa", vec![(b"notes.txt".to_vec(), false)]);
+    f.content.insert(
+        "mem:///casa/notes.txt".to_owned(),
+        b"one\nquick quick\nlast".to_vec(),
+    );
+    let (h, _snap) = host_tree(Arc::new(f)).await;
+    let mut sub = h.subscribe();
+    h.dispatch(press("F3")).await.unwrap();
+    next_visor(&mut sub).await.unwrap();
+    h.dispatch(key_mod("f", true, false)).await.unwrap();
+    assert!(next_visor(&mut sub).await.unwrap().editing);
+    h.dispatch(press("q")).await.unwrap();
+    assert!(next_visor(&mut sub).await.unwrap().reading.contains('q'));
+    h.dispatch(UiAction::ViewerPaste {
+        text: "uick\nignored".into(),
+    })
+    .await
+    .unwrap();
+    assert!(next_visor(&mut sub).await.unwrap().editing);
+    h.dispatch(press("Enter")).await.unwrap();
+    let v = next_visor(&mut sub).await.unwrap();
+    assert_eq!(v.first_line, 1);
+    assert_eq!(v.highlight.unwrap().ranges, [(0, 5)]);
+    h.dispatch(press("n")).await.unwrap();
+    assert_eq!(
+        next_visor(&mut sub)
+            .await
+            .unwrap()
+            .highlight
+            .unwrap()
+            .ranges,
+        [(6, 11)]
+    );
+    h.dispatch(key_mod("g", true, false)).await.unwrap();
+    assert!(next_visor(&mut sub).await.unwrap().editing);
+    h.dispatch(press("3")).await.unwrap();
+    next_visor(&mut sub).await.unwrap();
+    h.dispatch(press("Enter")).await.unwrap();
+    assert_eq!(next_visor(&mut sub).await.unwrap().first_line, 2);
+    h.dispatch(press("/")).await.unwrap();
+    assert!(next_visor(&mut sub).await.unwrap().editing);
+    h.dispatch(press("Escape")).await.unwrap();
+    assert!(!next_visor(&mut sub).await.unwrap().editing);
+    h.dispatch(press("Escape")).await.unwrap();
+    assert!(next_visor(&mut sub).await.is_none());
+}

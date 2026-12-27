@@ -2789,6 +2789,20 @@ button.status-item:hover {
   flex: 0 0 auto;
 }
 
+.viewer-reading {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: ltr;
+  unicode-bidi: bidi-override;
+}
+
+.viewer-head:has(.viewer-reading[data-editing="true"]) .viewer-path {
+  display: none;
+}
+
 .viewer-meta {
   opacity: 0.8;
 }
@@ -2817,6 +2831,7 @@ button.status-item:hover {
    surfaces use `isolate`, which is correct for a NAME inside a row; this
    is not a name, it is a dump. */
 .viewer-body {
+  user-select: text;
   flex: 1 1 auto;
   margin: 0;
   padding: 0 6px;
@@ -7678,6 +7693,10 @@ kbd.help-action-chord {
 /* The box for an ENLARGED image (bridge 80). It only exists with zoom above
    100%: it is the one that overflows and lets you scroll through what no
    longer fits. */
+.viewer-image-box .viewer-image {
+  flex: none;
+}
+
 .viewer-image-box {
   flex: 1 1 auto;
   min-width: 0;

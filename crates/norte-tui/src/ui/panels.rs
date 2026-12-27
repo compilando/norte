@@ -214,21 +214,7 @@ pub(crate) fn draw_viewer(frame: &mut Frame<'_>, viewer: &crate::viewer::Viewer,
     let lines: Vec<Line<'_>> = if has_image {
         Vec::new()
     } else {
-        match viewer.plugin_styled_rows(inner_h) {
-            Some(styled) => styled
-                .into_iter()
-                .map(|line| {
-                    Line::from(
-                        line.iter()
-                            .map(|span| {
-                                Span::raw(span.text.clone()).style(span_style(span, &app.theme))
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                })
-                .collect(),
-            None => text_lines(viewer, inner_h, &app.theme),
-        }
+        viewer_lines(viewer, inner_h, &app.theme)
     };
     frame.render_widget(Paragraph::new(lines).block(block), content_area);
     viewer_scrollbars(frame, content_area, viewer, &app.theme, true);
@@ -238,6 +224,10 @@ pub(crate) fn draw_viewer(frame: &mut Frame<'_>, viewer: &crate::viewer::Viewer,
         viewer.total_rows().max(1)
     );
     let text: Line<'_> = match &app.message {
+        _ if viewer.reading_active() => Line::styled(
+            format!(" {}  {pos}", crate::viewer::status(viewer)),
+            app.theme.role(Role::StatusBar),
+        ),
         Some(msg) => Line::styled(format!(" {msg}"), app.theme.role(Role::StatusBar)),
         None => match image_warning {
             // Fix round 1, IMPORTANT 2: with no previewer approved is the
@@ -323,24 +313,51 @@ pub(crate) fn draw_preview(
         block = block.title(from.right_aligned());
     }
     let inner_h = area.height.saturating_sub(2) as usize;
-    let lines: Vec<Line<'_>> = match viewer.plugin_styled_rows(inner_h) {
-        Some(styled) => styled
-            .into_iter()
-            .map(|line| {
-                Line::from(
-                    line.iter()
-                        .map(|span| {
-                            Span::raw(span.text.clone()).style(span_style(span, &app.theme))
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect(),
-        None => text_lines(viewer, inner_h, &app.theme),
-    };
+    let lines = viewer_lines(viewer, inner_h, &app.theme);
     frame.render_widget(Paragraph::new(lines).block(block), area);
     // Vertical only: the bottom border belongs to the status line.
     viewer_scrollbars(frame, area, viewer, &app.theme, false);
+}
+
+/// Keep the previewer's colors on either side of the current match.
+fn viewer_lines<'a>(
+    viewer: &crate::viewer::Viewer,
+    height: usize,
+    theme: &TuiTheme,
+) -> Vec<Line<'a>> {
+    let Some(styled) = viewer.plugin_styled_rows(height) else {
+        return text_lines(viewer, height, theme);
+    };
+    styled
+        .into_iter()
+        .enumerate()
+        .map(|(i, line)| {
+            let ranges = viewer.highlight_chars(viewer.scroll + i);
+            let mut offset = 0;
+            let mut result = Vec::new();
+            for span in line {
+                let style = span_style(&span, theme);
+                if ranges.is_empty() {
+                    result.push(Span::styled(span.text, style));
+                    continue;
+                }
+                let end = offset + span.text.chars().count();
+                let positions: Vec<_> = ranges
+                    .iter()
+                    .flat_map(|&(a, b)| a.max(offset)..b.min(end))
+                    .filter_map(|c| u32::try_from(c - offset).ok())
+                    .collect();
+                result.extend(super::overlays::marked_spans(
+                    &span.text,
+                    &positions,
+                    style,
+                    theme.role(Role::Match),
+                ));
+                offset = end;
+            }
+            Line::from(result)
+        })
+        .collect()
 }
 
 /// The viewer's rows as lines: the row with the lit match paints its span

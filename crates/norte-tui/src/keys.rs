@@ -1175,6 +1175,14 @@ pub async fn on_key(
             outcome,
         );
     } else {
+        if let Some(v) = crate::viewer_open::keyboard_viewer(app)
+            && v.editing()
+        {
+            if let Some(chord) = chord_from_crossterm(key.modifiers, key.code) {
+                v.reading_key(chord);
+            }
+            return;
+        }
         // Esc with a Lua command in flight (BROWSE: no modal
         // or overlay, and NOT in the viewer): requests
         // cancellation (rule 3) and CONSUMES the key — it does

@@ -115,13 +115,24 @@ export function viewerBar(
 export function viewerBody(viewer: ViewerView): HTMLElement {
   const body = document.createElement("pre");
   body.className = viewer.hex ? "viewer-body hexview" : "viewer-body";
+  const rangesAt = (index: number): [number, number][] => {
+    const hit = viewer.highlight;
+    if (hit === undefined) return [];
+    const delta = viewer.first_line + index - hit.row;
+    if (delta === 0) return hit.ranges;
+    const end = hit.continuations?.[delta - 1];
+    return end === undefined ? [] : [[0, end]];
+  };
   if (viewer.styled.length === 0) {
-    const lit =
-      viewer.highlight === undefined ? -1 : viewer.highlight.row - viewer.first_line;
-    if (viewer.highlight === undefined || lit < 0 || lit >= viewer.lines.length) {
+    if (viewer.highlight === undefined) {
       body.textContent = viewer.lines.join("\n");
     } else {
-      body.append(...litBody(viewer.lines, lit, viewer.highlight.ranges));
+      for (const [index, line] of viewer.lines.entries()) {
+        if (index > 0) body.append("\n");
+        const ranges = rangesAt(index);
+        if (ranges.length > 0) body.append(...litText(line, ranges));
+        else body.append(line);
+      }
     }
     return body;
   }
@@ -133,13 +144,21 @@ export function viewerBody(viewer: ViewerView): HTMLElement {
   if (cells) {
     body.classList.add("viewer-cells");
   }
-  for (const line of viewer.styled) {
+  for (const [index, line] of viewer.styled.entries()) {
+    const ranges = rangesAt(index);
+    let offset = 0;
     const row = document.createElement("div");
     row.className = "viewer-line";
     for (const s of line) {
       const el = document.createElement("span");
       el.className = "viewer-span";
-      el.textContent = s.text;
+      if (ranges.length > 0) {
+        const local = ranges.map(([a, b]): [number, number] => [a - offset, b - offset]);
+        el.append(...litText(s.text, local));
+        offset += Array.from(s.text).length;
+      } else {
+        el.textContent = s.text;
+      }
       if (s.role !== null) {
         el.dataset["role"] = s.role;
       } else if (s.fg !== null) {
@@ -156,19 +175,16 @@ export function viewerBody(viewer: ViewerView): HTMLElement {
 }
 
 /**
- * The raw body with line `lit` carrying `<mark>` over its ranges.
+ * A line or span with `<mark>` over its ranges.
  *
  * Built node by node, never as HTML: the text is the file's. The ranges are
  * CODE POINTS (Rust chars), not UTF-16 units, so the line is split with
  * `Array.from` — slicing the string would shift every range after an astral
  * character.
  */
-function litBody(lines: string[], lit: number, ranges: [number, number][]): Node[] {
-  const chars = Array.from(lines[lit] ?? "");
+function litText(text: string, ranges: [number, number][]): Node[] {
+  const chars = Array.from(text);
   const nodes: Node[] = [];
-  if (lit > 0) {
-    nodes.push(document.createTextNode(`${lines.slice(0, lit).join("\n")}\n`));
-  }
   let at = 0;
   for (const [from, to] of ranges) {
     const start = Math.max(from, at);
@@ -184,9 +200,7 @@ function litBody(lines: string[], lit: number, ranges: [number, number][]): Node
     nodes.push(mark);
     at = end;
   }
-  const after = lines.slice(lit + 1);
-  const tail =
-    chars.slice(at).join("") + (after.length > 0 ? `\n${after.join("\n")}` : "");
+  const tail = chars.slice(at).join("");
   if (tail !== "") {
     nodes.push(document.createTextNode(tail));
   }

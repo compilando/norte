@@ -280,6 +280,11 @@ pub enum UiAction {
         /// Lines, negative is upward.
         delta: i64,
     },
+    /// Insert clipboard text in the viewer's find or line prompt.
+    ViewerPaste {
+        /// Only the first line is used.
+        text: String,
+    },
     /// Scrolls the full-screen viewer: the WHEEL over it (bridge 59).
     ///
     /// Keys do not go through here — they go through the viewer's keymap —

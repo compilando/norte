@@ -222,6 +222,9 @@ pub fn route_paste(app: &mut App, text: &str) {
         } else {
             PasteOutcome::Ignored
         }
+    } else if crate::viewer_open::keyboard_viewer(app).is_some_and(|v| v.reading_insert(first_line))
+    {
+        PasteOutcome::Inserted
     } else if app.viewer.is_none() && app.focused().quick().is_some() {
         for c in first_line.chars() {
             app.focused_mut().quick_char(c);

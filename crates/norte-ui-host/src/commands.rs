@@ -298,6 +298,11 @@ pub const IMPLEMENTED_VISOR: &[&str] = &[
     "viewer.left",
     "viewer.right",
     "viewer.hex",
+    "viewer.find",
+    "viewer.find-next",
+    "viewer.find-prev",
+    "viewer.goto",
+    "viewer.wrap",
     "viewer.encoding",
     "viewer.encoding-auto",
     "viewer.zoom-in",
@@ -345,6 +350,16 @@ pub enum EffectVisor {
         /// `true` = to the end.
         al_final: bool,
     },
+    /// Find in viewer.
+    Find,
+    /// Next match.
+    FindNext,
+    /// Previous match.
+    FindPrev,
+    /// Go to line.
+    Goto,
+    /// Toggle line wrapping.
+    Wrap,
     /// Toggles hexadecimal.
     Hex,
     /// Reloads with the next encoding in the cycle.
@@ -383,6 +398,11 @@ pub fn viewer_effect_of(command: &str, times: u32) -> Option<EffectVisor> {
         "viewer.bottom" => EffectVisor::End { al_final: true },
         "viewer.left" => EffectVisor::Column(-n),
         "viewer.right" => EffectVisor::Column(n),
+        "viewer.find" => EffectVisor::Find,
+        "viewer.find-next" => EffectVisor::FindNext,
+        "viewer.find-prev" => EffectVisor::FindPrev,
+        "viewer.goto" => EffectVisor::Goto,
+        "viewer.wrap" => EffectVisor::Wrap,
         "viewer.hex" => EffectVisor::Hex,
         "viewer.encoding" => EffectVisor::Encoding,
         "viewer.encoding-auto" => EffectVisor::EncodingAuto,

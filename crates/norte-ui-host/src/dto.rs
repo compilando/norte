@@ -2275,8 +2275,11 @@ pub struct ViewerView {
     /// painted it from day one and the window flattened it. A renderer that
     /// does not paint spans keeps using `lines` and loses nothing.
     pub styled: Vec<Vec<SpanView>>,
-    /// The line a search result lit, when the viewer opened on one (bridge
-    /// 111). `None` otherwise, and in hex or a plugin's preview.
+    /// Localized search, line entry or wrap status (bridge 134).
+    pub reading: String,
+    /// The viewer's single-line input owns the keyboard.
+    pub editing: bool,
+    /// Current match, from a search result or an in-file search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub highlight: Option<HighlightView>,
     /// The number of the buffer's first line: `1`, or N when the viewer
@@ -2296,6 +2299,9 @@ pub struct HighlightView {
     /// `[start, end)` in CHARS (code points, not UTF-16 units) of that
     /// row's text in `lines`.
     pub ranges: Vec<(u32, u32)>,
+    /// Length in chars of the lit prefix of each subsequent wrapped row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continuations: Vec<u32>,
 }
 
 /// The first line's number for [`ViewerView::lines_from`]'s `serde(default)`:
