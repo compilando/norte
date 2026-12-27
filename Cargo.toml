@@ -218,10 +218,13 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # Keychain/Credential Manager, el estándar cross-platform); age (fichero
 # cifrado de secretos headless, auditado); zeroize (borrar secretos de memoria,
 # spec §265). Solo en norte-connect (AGPL). cargo-deny vigilante.
-# keyring 3 (no 4): v4 exige registro explícito de store; v3 tiene el
-# `Entry::new(service, user)` simple. default-features=false: el crate elige
-# los backends (los defaults arrastran el async zbus, no usado).
-keyring = { version = "3", default-features = false }
+# keyring-core + un store por SO, no `keyring` (ADR 0205): `keyring` 3 y 4
+# fijan stores sobre zbus 4/5 (RUSTSEC-2026-0724); el store de Secret
+# Service 2.x es el que lleva zbus 6.
+keyring-core = "1"
+zbus-secret-service-keyring-store = { version = "2", default-features = false }
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+windows-native-keyring-store = { version = "1", default-features = false }
 # age 0.11 (no 0.12), y el motivo CAMBIÓ (revisado 2026-08-07, #41).
 #
 # Ya no es el proc-macro: i18n-embed-fl 0.10.1 migró a `proc-macro-error3`, así

@@ -22,6 +22,15 @@ independently through `PROTOCOL_VERSION`.
   with nothing to complete it moves on, and Shift+Tab goes back to the
   listing.
 
+### Security
+
+- **zbus 6.9** (RUSTSEC-2026-0724), the D-Bus client under the Linux
+  keyring: an older one stopped reading its connection after one message
+  with an unknown header field, which any program on your session bus
+  could send. norte now reaches the OS keyring through `keyring-core` and
+  a store per system (ADR 0205). Keys saved by earlier versions are read
+  as before, and nothing needs to be saved again.
+
 ### Fixed
 
 - **The viewer shows the original file bytes in hex mode** even when an
