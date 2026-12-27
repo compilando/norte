@@ -7,6 +7,8 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+## [1.0.0-beta.7] - 2026-12-27
+
 ### Added
 
 - **Search and navigate in the built-in viewer.** In both the terminal and
@@ -9070,7 +9072,8 @@ and some daemon/socket tests are only available in CI environments.
 - Writes inside ZIP archives; list, restore, and purge operations for logical
   trash; and the M5 GUI.
 
-[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.6...HEAD
+[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.7...HEAD
+[1.0.0-beta.7]: https://github.com/compilando/norte/compare/v1.0.0-beta.6...v1.0.0-beta.7
 [1.0.0-beta.6]: https://github.com/compilando/norte/compare/v1.0.0-beta.5...v1.0.0-beta.6
 [1.0.0-beta.5]: https://github.com/compilando/norte/compare/v1.0.0-beta.4...v1.0.0-beta.5
 [1.0.0-beta.4]: https://github.com/compilando/norte/compare/v1.0.0-beta.3...v1.0.0-beta.4
