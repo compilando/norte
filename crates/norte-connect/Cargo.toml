@@ -16,8 +16,8 @@ test-seams = []
 [dependencies]
 # Binary format (no armor): secrets.age is not meant for manual editing.
 age.workspace = true
-# macOS/Windows: native backends, NO C dep. Linux: below, by target.
-keyring = { workspace = true, features = ["apple-native", "windows-native"] }
+# The OS keyring's API; each OS's store is below, by target (ADR 0205).
+keyring-core.workspace = true
 norte-proto.workspace = true
 # connect's object storage (phase 7d, ADR 0016 B): builds opendal's
 # `Operator` (bucket/region/endpoint/credentials) that `ObjectProvider::new`
@@ -59,7 +59,15 @@ getrandom.workspace = true
 # AI had nowhere to keep a pasted key. A box with no Secret Service falls
 # through to `secrets.age`, as before.
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { workspace = true, features = ["async-secret-service", "tokio", "crypto-rust"] }
+# zbus's own executor, not tokio: a connection then never depends on the
+# runtime of the thread that opened it (ADR 0205).
+zbus-secret-service-keyring-store = { workspace = true, features = ["rt-default", "crypto-rust"] }
+
+# macOS/Windows: native stores, NO C dependency.
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store.workspace = true
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store.workspace = true
 
 [dev-dependencies]
 # In-process SSH server + agent for connect's tests (no Docker).

@@ -408,11 +408,43 @@ fn non_empty(secret: Secret, conn: &str, origin: SecretOrigin) -> Result<Secret,
     Ok(secret)
 }
 
+/// `account`'s entry in this OS's keyring (ADR 0205). A store per call, not
+/// one per process: a D-Bus connection that was cut off or a bus that
+/// restarted then costs one call, not the rest of the daemon's life.
+fn keyring_entry(account: &str) -> keyring_core::Result<keyring_core::Entry> {
+    #[cfg(target_os = "linux")]
+    {
+        // `target=default`: exactly what `keyring` 3 wrote and searched on
+        // first, so entries match across versions in both directions.
+        let store: std::sync::Arc<keyring_core::CredentialStore> =
+            zbus_secret_service_keyring_store::Store::new()?;
+        let mods = std::collections::HashMap::from([("target", "default")]);
+        keyring_core::Entry::new_in_store_with_modifiers(&store, KEYRING_SERVICE, account, &mods)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let store: std::sync::Arc<keyring_core::CredentialStore> =
+            apple_native_keyring_store::keychain::Store::new()?;
+        keyring_core::Entry::new_in_store(&store, KEYRING_SERVICE, account)
+    }
+    #[cfg(windows)]
+    {
+        let store: std::sync::Arc<keyring_core::CredentialStore> =
+            windows_native_keyring_store::Store::new()?;
+        keyring_core::Entry::new_in_store(&store, KEYRING_SERVICE, account)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = account;
+        Err(keyring_core::Error::NoDefaultStore)
+    }
+}
+
 /// Looks up `account` in the OS keyring. Any failure (including "no
 /// backend", typical in headless/CI) is treated as "not found": it is
 /// best-effort, the env/age fallbacks are the reliable ones.
 fn keyring_lookup(account: &str) -> Option<Secret> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, account).ok()?;
+    let entry = keyring_entry(account).ok()?;
     match entry.get_password() {
         Ok(p) => Some(Secret::new(p)),
         Err(e) => {
@@ -425,10 +457,12 @@ fn keyring_lookup(account: &str) -> Option<Secret> {
 
 /// Whether `e` means there is no keyring to use here at all — no backend,
 /// no D-Bus, a locked store — as opposed to one that refused this entry.
-fn no_keyring(e: &keyring::Error) -> bool {
+fn no_keyring(e: &keyring_core::Error) -> bool {
     matches!(
         e,
-        keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_)
+        keyring_core::Error::PlatformFailure(_)
+            | keyring_core::Error::NoStorageAccess(_)
+            | keyring_core::Error::NoDefaultStore
     )
 }
 
@@ -438,11 +472,11 @@ fn no_keyring(e: &keyring::Error) -> bool {
 /// the keyring, which `resolve` reads first. The error never carries the
 /// value.
 fn keyring_store(account: &str, value: &str) -> Result<bool, ConnectError> {
-    let refused = |e: &keyring::Error| {
+    let refused = |e: &keyring_core::Error| {
         tracing::warn!(error = %e, "the keyring refused the key");
         ConnectError::SecretStore("the keyring refused the key")
     };
-    let entry = match keyring::Entry::new(KEYRING_SERVICE, account) {
+    let entry = match keyring_entry(account) {
         Ok(e) => e,
         Err(e) if no_keyring(&e) => return Ok(false),
         Err(e) => return Err(refused(&e)),
@@ -462,10 +496,14 @@ fn keyring_store(account: &str, value: &str) -> Result<bool, ConnectError> {
 /// refused the delete (locked, a dismissed prompt) still holds the key, and
 /// saying "forgotten" then would be the lie a revocation cannot afford.
 fn keyring_delete(account: &str) -> Result<bool, ConnectError> {
-    let gone = keyring::Entry::new(KEYRING_SERVICE, account).and_then(|e| e.delete_credential());
+    let gone = keyring_entry(account).and_then(|e| e.delete_credential());
     match gone {
         Ok(()) => Ok(true),
-        Err(keyring::Error::NoEntry | keyring::Error::PlatformFailure(_)) => Ok(false),
+        Err(
+            keyring_core::Error::NoEntry
+            | keyring_core::Error::PlatformFailure(_)
+            | keyring_core::Error::NoDefaultStore,
+        ) => Ok(false),
         Err(e) => {
             tracing::warn!(error = %e, "the keyring refused to delete the key");
             Err(ConnectError::SecretStore(
@@ -629,6 +667,19 @@ fn age_encrypt(dir: &Path, plaintext: &[u8]) -> Result<Vec<u8>, ConnectError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR 0205, by hand: on a machine whose keyring an older norte
+    /// (`keyring` 3) wrote, the journal's anchor is still found and decodes.
+    /// Ignored because it reads the developer's real keyring; run it with
+    /// `--run-ignored only` after any change to the keyring store.
+    #[test]
+    #[ignore = "reads the real OS keyring"]
+    fn the_anchor_an_older_norte_saved_is_still_read() {
+        let hexed = keyring_entry(ANCHOR_KEY_ACCOUNT)
+            .and_then(|e| e.get_password())
+            .expect("the anchor in the keyring");
+        assert!(decode_anchor_key(&hexed).is_some(), "the anchor decodes");
+    }
 
     #[test]
     fn env_key_sanitizes() {
@@ -934,15 +985,22 @@ pub fn journal_anchor_key() -> Result<[u8; 32], crate::ConnectError> {
         return decode_anchor_key(&hexed)
             .ok_or(SecretStore("NORTE_ANCHOR_KEY invalid (64 hex chars)"));
     }
-    let entry = keyring::Entry::new(KEYRING_SERVICE, ANCHOR_KEY_ACCOUNT).map_err(|e| {
+    let entry = keyring_entry(ANCHOR_KEY_ACCOUNT).map_err(|e| {
         tracing::debug!(error = %e, "keyring: could not open the anchor entry");
         SecretStore("keyring unavailable for the anchor key")
     })?;
-    match entry.get_password() {
+    match entry.get_password().map(zeroize::Zeroizing::new) {
         Ok(hexed) => {
             decode_anchor_key(&hexed).ok_or(SecretStore("anchor key corrupted in the keyring"))
         }
-        Err(keyring::Error::NoEntry) => {
+        Err(keyring_core::Error::NoEntry) => {
+            // A new anchor breaks the journal's tamper evidence: look once
+            // more for an entry with no `target`, which `keyring` 3 also
+            // found and the store no longer does (ADR 0205).
+            if let Some(hexed) = untargeted_anchor() {
+                return decode_anchor_key(&hexed)
+                    .ok_or(SecretStore("anchor key corrupted in the keyring"));
+            }
             let mut key = zeroize::Zeroizing::new([0u8; 32]);
             getrandom::fill(key.as_mut()).map_err(|e| {
                 tracing::debug!(error = %e, "getrandom failed");
@@ -969,6 +1027,24 @@ pub fn journal_anchor_key() -> Result<[u8; 32], crate::ConnectError> {
             tracing::debug!(error = %e, "keyring: could not read the anchor key");
             Err(SecretStore("keyring unavailable for the anchor key"))
         }
+    }
+}
+
+/// The anchor saved without a `target` attribute (keyring v1, or by hand
+/// with `secret-tool`), if there is exactly one. Linux only: the other
+/// stores never had a `target`.
+fn untargeted_anchor() -> Option<zeroize::Zeroizing<String>> {
+    #[cfg(target_os = "linux")]
+    {
+        let store: std::sync::Arc<keyring_core::CredentialStore> =
+            zbus_secret_service_keyring_store::Store::new().ok()?;
+        let entry =
+            keyring_core::Entry::new_in_store(&store, KEYRING_SERVICE, ANCHOR_KEY_ACCOUNT).ok()?;
+        entry.get_password().ok().map(zeroize::Zeroizing::new)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
     }
 }
 
