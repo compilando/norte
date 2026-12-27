@@ -623,6 +623,7 @@ impl State {
         height: usize,
         con_imagen: bool,
     ) -> crate::dto::ViewerView {
+        let con_imagen = con_imagen && !v.prefers_bytes();
         let image = if con_imagen {
             Self::imagen_de(v)
         } else {
@@ -710,6 +711,8 @@ impl State {
                 .unwrap_or_default(),
             highlight: super::viewer::highlight_of(v),
             lines_from: v.first_line(),
+            reading: clamp_display(v.reading_status(|id| norte_i18n::t_in(self.lang, id))),
+            editing: v.editing(),
         }
     }
 

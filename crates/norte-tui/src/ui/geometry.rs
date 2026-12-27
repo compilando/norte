@@ -60,6 +60,17 @@ pub fn pane_list_rows(app: &App, area: Rect) -> u16 {
 pub fn before_frame(app: &mut App, area: Rect) {
     app.last_frame = Some(area);
     let res = resolved_frame(app, area);
+    if app.viewer.is_some() {
+        let inner = rect_del_visor(app, area);
+        if let Some(v) = &mut app.viewer {
+            v.set_viewport(usize::from(inner.width), usize::from(inner.height));
+        }
+    } else if let Some(id) = app.preview_slot()
+        && let Some(inner) = slot_rect(&res, id).map(block_inner)
+        && let Some(v) = app.panes.preview_mut(id).and_then(|p| p.viewer_mut())
+    {
+        v.set_viewport(usize::from(inner.width), usize::from(inner.height));
+    }
     // Who is seen where: with tabs, each side's slot changes.
     let vis = visible_browsers(&res, &app.layout);
     let order: Vec<_> = vis.iter().map(|(id, _)| *id).collect();

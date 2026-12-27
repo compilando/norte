@@ -49,6 +49,10 @@ pub fn status(v: &Viewer) -> String {
     if v.hscroll() > 0 {
         let _ = write!(out, "  {}/{}", v.hscroll() + 1, v.max_cols().max(1));
     }
+    let reading = v.reading_status(t);
+    if !reading.is_empty() {
+        return format!("{reading}  {out}");
+    }
     out.trim_start().to_owned()
 }
 

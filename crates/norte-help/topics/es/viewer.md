@@ -17,6 +17,11 @@ commands = [
     "viewer.encoding",
     "viewer.encoding-auto",
     "viewer.hex",
+    "viewer.find",
+    "viewer.find-next",
+    "viewer.find-prev",
+    "viewer.goto",
+    "viewer.wrap",
     "viewer.zoom-in",
     "viewer.zoom-out",
     "viewer.zoom-fit",
@@ -40,7 +45,18 @@ cuando hay más: lo que tienes delante es la cabecera, y no finge otra cosa.
 {{cmd:viewer.page-up}} y {{cmd:viewer.page-down}} una pantalla, y
 {{cmd:viewer.top}} y {{cmd:viewer.bottom}} van a los extremos de lo leído.
 
-Las líneas **no se envuelven**, así que un HTML minificado o un CSV ancho se
+{{cmd:viewer.find}} busca texto literal sin distinguir mayúsculas en el tramo
+leído. Escribe y pulsa `Enter`. {{cmd:viewer.find-next}} y
+{{cmd:viewer.find-prev}} recorren las coincidencias en círculo, incluso las
+de una misma línea. La barra indica cuál estás viendo y cuántas hay. Para
+quitar el resaltado, abre la búsqueda, borra el texto y pulsa `Enter`.
+
+{{cmd:viewer.goto}} salta al número de línea original, empezando en 1. En
+hexadecimal cuenta filas del volcado y la búsqueda recorre el texto visible
+de cada fila. `Esc` cancela la entrada sin cerrar el visor.
+
+{{cmd:viewer.wrap}} ajusta el texto al ancho disponible. Pulsa de nuevo para
+volver al desplazamiento horizontal. Por defecto, un HTML minificado o un CSV ancho se
 salen por la derecha. {{cmd:viewer.left}} y {{cmd:viewer.right}} mueven la
 ventana de columna en columna, y aceptan contador igual que la pareja vertical:
 `40` y luego derecha salta cuarenta columnas. La ventana se para donde acaba la

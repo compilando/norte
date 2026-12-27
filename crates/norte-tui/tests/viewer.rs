@@ -214,3 +214,25 @@ fn reload_as_overrides_the_bom() {
     assert_eq!(v.rows(1)[0], "þÿ Fahr.");
     assert!(!status(&v).contains("pérdidas"), "{}", status(&v));
 }
+
+#[test]
+fn viewer_page_and_wrap_follow_the_actual_terminal_size() {
+    use norte_tui::app::{App, Pane};
+    use norte_tui::ui::{before_frame, rect_del_visor};
+    use ratatui::layout::Rect;
+    let pane = || Pane::new(vp(), Vec::new());
+    let mut app = App::new(pane(), pane());
+    app.viewer = Some(Viewer::new(vp(), vec![b'a'; 110], false));
+    for width in [48, 96] {
+        let area = Rect::new(0, 0, width, 33);
+        before_frame(&mut app, area);
+        let inner = rect_del_visor(&app, area);
+        let v = app.viewer.as_mut().unwrap();
+        if width == 48 {
+            v.toggle_wrap();
+        }
+        assert_eq!(v.page_size(), usize::from(inner.height));
+        assert_eq!(v.rows(1)[0].len(), usize::from(inner.width));
+        assert!(status(v).contains("Ajuste"));
+    }
+}

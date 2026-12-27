@@ -17,6 +17,11 @@ commands = [
     "viewer.encoding",
     "viewer.encoding-auto",
     "viewer.hex",
+    "viewer.find",
+    "viewer.find-next",
+    "viewer.find-prev",
+    "viewer.goto",
+    "viewer.wrap",
     "viewer.zoom-in",
     "viewer.zoom-out",
     "viewer.zoom-fit",
@@ -40,7 +45,18 @@ what you are looking at is the head, and it is not pretending otherwise.
 {{cmd:viewer.page-up}} and {{cmd:viewer.page-down}} a screen, and
 {{cmd:viewer.top}} and {{cmd:viewer.bottom}} go to the ends of what was read.
 
-Lines are **not wrapped**, so a minified HTML file or a wide CSV runs off the
+{{cmd:viewer.find}} searches the loaded portion for literal text, ignoring
+case. Type and press `Enter`. {{cmd:viewer.find-next}} and
+{{cmd:viewer.find-prev}} cycle through matches, including those on the same
+line. The status shows the current match and total. To clear the highlight,
+open the search again, erase the query and press `Enter`.
+
+{{cmd:viewer.goto}} jumps to the original line number, starting at 1. In hex
+it counts dump rows and search covers the displayed text of each row.
+`Esc` cancels the prompt and leaves the viewer open.
+
+{{cmd:viewer.wrap}} wraps text to the available width. Press it again to
+return to horizontal scrolling. By default a minified HTML file or a wide CSV runs off the
 right edge. {{cmd:viewer.left}} and {{cmd:viewer.right}} move the window a
 column at a time, and they take a count like the vertical pair: `40` and then
 right jumps forty columns. The window stops where the longest line ends, so it

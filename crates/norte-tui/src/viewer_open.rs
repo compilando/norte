@@ -425,20 +425,21 @@ impl App {
 /// it is what lets the `viewer.*` keys skip a second vocabulary for the
 /// preview (L3).
 pub fn viewer_do(app: &mut App, f: impl FnOnce(&mut Viewer)) {
-    // To whichever viewer has the keyboard. With the docked preview
-    // focused, the `viewer.*` keys move THAT one, with no new bindings and
-    // no second vocabulary: it is the same viewer in another spot (L3).
-    if app.key_owner() == crate::app::KeyOwner::Preview {
-        if let Some(id) = app.preview_slot()
-            && let Some(v) = app.panes.preview_mut(id).and_then(|p| p.viewer_mut())
-        {
-            f(v);
-        }
-        return;
+    if let Some(viewer) = keyboard_viewer(app) {
+        f(viewer);
     }
-    if let Some(v) = &mut app.viewer {
-        f(v);
+}
+
+/// The full-screen viewer takes precedence over any panel behind it.
+pub(crate) fn keyboard_viewer(app: &mut App) -> Option<&mut Viewer> {
+    if app.viewer.is_some() {
+        return app.viewer.as_mut();
     }
+    if app.key_owner() != crate::app::KeyOwner::Preview {
+        return None;
+    }
+    let id = app.preview_slot()?;
+    app.panes.preview_mut(id)?.viewer_mut()
 }
 
 /// Opens the next (or previous) sibling of the same class, without leaving.
@@ -616,11 +617,13 @@ pub async fn viewer_for_width(
     let mut viewer = match backend.plugin_preview_styled(path, columns).await {
         Ok(Some(p)) => {
             Viewer::with_plugin_preview_styled(path.clone(), p.plugin_name, &p.lines, p.lossy)
+                .with_source(bytes, truncated)
         }
         Ok(None) | Err(_) => match backend.plugin_preview(path).await {
             Ok(res) => match res.preview {
                 Some(p) => {
                     Viewer::with_plugin_preview(path.clone(), p.plugin_name, &p.output, p.lossy)
+                        .with_source(bytes, truncated)
                 }
                 None => Viewer::new(path.clone(), bytes, truncated),
             },

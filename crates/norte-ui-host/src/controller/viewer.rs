@@ -30,6 +30,9 @@ impl State {
                 Vec::new(),
             );
         };
+        if self.visor.as_mut().is_some_and(|v| v.reading_key(chord)) {
+            return self.viewer_patch();
+        }
         let Resolution::Run { command, count } = self.resolver_visor.push(chord) else {
             // Half-finished prefix, a count, or nothing: the viewer has no
             // status bar of its own yet, so there is nothing to paint.
@@ -69,45 +72,21 @@ impl State {
         let Some(v) = self.visor.as_mut() else {
             return (Self::stale(StaleAction::Generation), Vec::new());
         };
-        // `unsigned_abs`, not `abs`: the wheel's delta arrives RAW from the
-        // renderer, and `i64::MIN.abs()` overflows — panics in debug, wraps
-        // in release — meaning a malformed message would bring the host
-        // down.
-        let steps = |n: i64| usize::try_from(n.unsigned_abs()).unwrap_or(usize::MAX);
-        match effect {
-            crate::commands::EffectVisor::Close => {
-                self.visor = None;
-                self.viewer_in_flight = None;
-                self.visor_token = None;
-                // The image is RELEASED on closing: it is megabytes, and a
-                // closed viewer has nothing to show.
-                self.imagen = None;
-                self.thumbnail = None;
-            }
-            crate::commands::EffectVisor::Line(n) if n < 0 => v.scroll_up(steps(n)),
-            crate::commands::EffectVisor::Line(n) => v.scroll_down(steps(n)),
-            crate::commands::EffectVisor::Page(n) if n < 0 => {
-                v.scroll_up(steps(n).saturating_mul(height));
-            }
-            crate::commands::EffectVisor::Page(n) => {
-                v.scroll_down(steps(n).saturating_mul(height));
-            }
-            crate::commands::EffectVisor::Column(n) if n < 0 => v.scroll_left(steps(n)),
-            crate::commands::EffectVisor::Column(n) => v.scroll_right(steps(n)),
-            crate::commands::EffectVisor::End { al_final: false } => v.scroll_top(),
-            crate::commands::EffectVisor::End { al_final: true } => v.scroll_bottom(),
-            crate::commands::EffectVisor::Hex => v.toggle_hex(),
-            crate::commands::EffectVisor::Encoding => v.cycle_encoding(),
-            crate::commands::EffectVisor::EncodingAuto => v.reset_encoding(),
-            crate::commands::EffectVisor::Zoom { zoom_in: true } => v.zoom_in(),
-            crate::commands::EffectVisor::Zoom { zoom_in: false } => v.zoom_out(),
-            crate::commands::EffectVisor::ZoomFit => v.zoom_fit(),
-            // Handled above, BEFORE borrowing the viewer: it opens another
-            // file instead of moving this one, so it never reaches here. The
-            // arm exists because the compiler requires covering the variant,
-            // and does nothing because there is nothing to move.
-            crate::commands::EffectVisor::Sibling { .. } => {}
+        let width = self.visor_columns.unwrap_or(u32::from(self.viewport.0));
+        v.set_viewport(width as usize, height);
+        if effect == crate::commands::EffectVisor::Close {
+            self.visor = None;
+            self.viewer_in_flight = None;
+            self.visor_token = None;
+            self.imagen = None;
+            self.thumbnail = None;
+        } else {
+            Self::mover_visor(v, effect, height);
         }
+        self.viewer_patch()
+    }
+
+    pub(super) fn viewer_patch(&mut self) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         // A viewer PATCH. The whole snapshot used to send, for every scroll
         // line, the visible rows of every listing underneath.
         let change = ViewChange::Viewer {
@@ -363,7 +342,7 @@ impl State {
         // If the reader already CHOSE how to view it — hex, another encoding
         // — while the style was arriving, it is respected: replacing the
         // viewer would undo it without saying anything.
-        if current.hex || current.is_forced() {
+        if current.hex || current.prefers_bytes() || current.highlight_line().is_some() {
             return None;
         }
         let path = current.path.clone();
@@ -378,12 +357,13 @@ impl State {
             p.lossy,
         );
         new_viewer.set_image_by_bytes(by_bytes);
+        new_viewer.retain_source_from(*self.visor.take()?);
         // Where the reader already was: they may have scrolled down while the
         // style was arriving. It is the SAME ROW, not always the same line of
         // the file: a previewer that splits a long line in two shifts what is
         // below.
         new_viewer.scroll = scroll_at.min(new_viewer.total_rows().saturating_sub(1));
-        self.visor = Some(new_viewer);
+        self.visor = Some(Box::new(new_viewer));
         let change = ViewChange::Viewer {
             viewer: self.vista_visor(),
         };
@@ -429,16 +409,14 @@ impl State {
                 // By BYTES, before the previewer: see `set_image_by_bytes`.
                 let by_bytes = norte_frontend::viewer::image_format(&bytes).is_some();
                 let mut opened = match preview {
-                    // A previewer applied: ITS OWN is shown. The bytes
-                    // already read are not thrown away — they were needed to
-                    // know the file can be read — but they are not painted:
-                    // painting both would be showing the same file twice.
+                    // Retain the same bounded read for an explicit hex dump.
                     Some(p) => norte_frontend::viewer::Viewer::with_plugin_preview_styled(
                         path,
                         p.plugin_name,
                         &p.lines,
                         p.lossy,
-                    ),
+                    )
+                    .with_source(bytes, truncated),
                     None => aimed_viewer(path, bytes, truncated, aim),
                 };
                 opened.set_image_by_bytes(by_bytes);
@@ -451,7 +429,7 @@ impl State {
                         "viewer-target-past-cap",
                     )));
                 }
-                self.visor = Some(opened);
+                self.visor = Some(Box::new(opened));
                 // An image the window paints ON ITS OWN goes through no
                 // plugin (ADR 0141): neither the styled view — which turned
                 // it into ANSI art and left it with no image of its own — nor
@@ -702,6 +680,9 @@ pub(super) fn highlight_of(
     let to = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     Some(crate::dto::HighlightView {
         row: row as u64,
+        continuations: (row + 1..v.total_rows())
+            .map_while(|i| v.highlight_chars(i).first().map(|&(_, end)| to(end)))
+            .collect(),
         ranges: v
             .highlight_chars(row)
             .into_iter()
@@ -747,6 +728,7 @@ mod tests {
             highlight_of(&v),
             Some(crate::dto::HighlightView {
                 row: 2,
+                continuations: vec![],
                 ranges: vec![(0, 5)]
             })
         );

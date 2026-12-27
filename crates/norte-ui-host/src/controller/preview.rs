@@ -33,7 +33,7 @@ pub(super) struct StatePreview {
     /// Which path it shows (or tried to show), if any.
     shown: Option<VPath>,
     /// The viewer with what was read.
-    viewer: Option<norte_frontend::viewer::Viewer>,
+    pub(super) viewer: Option<norte_frontend::viewer::Viewer>,
     /// The Fluent key that replaces the file: a directory, nothing under the
     /// cursor, a read error.
     note: Option<&'static str>,
@@ -244,7 +244,8 @@ impl State {
                     p.plugin_name,
                     &p.lines,
                     p.lossy,
-                ),
+                )
+                .with_source(bytes, truncated),
                 None => norte_frontend::viewer::Viewer::new(path.clone(), bytes, truncated),
             };
             v.set_image_by_bytes(by_bytes);
@@ -297,6 +298,19 @@ impl State {
     ) -> Option<(ActionAck, Vec<BridgeEnvelope<UiUpdate>>)> {
         let slot = self.preview_focused()?;
         let chord = k.to_chord().ok()?;
+        let width = self
+            .split
+            .placements
+            .iter()
+            .find(|(s, _)| *s == SlotId(slot))
+            .map_or(80, |(_, r)| usize::from(r.width.saturating_sub(2)));
+        let height = self.alto_de_preview(slot);
+        if let Some(v) = self.previews.get_mut(&slot)?.viewer.as_mut() {
+            v.set_viewport(width, height);
+            if v.reading_key(chord) {
+                return Some(self.responds_with_snapshot());
+            }
+        }
         let (command, count) = match self.resolver_visor.push(chord) {
             Resolution::Run { command, count } => (command, count),
             // A half-finished prefix is its own; whatever is not bound, is
@@ -307,7 +321,6 @@ impl State {
             Resolution::Unavailable { .. } | Resolution::Reset => return None,
         };
         let effect = crate::commands::viewer_effect_of(&command, count.times())?;
-        let height = self.alto_de_preview(slot);
         if matches!(effect, crate::commands::EffectVisor::Close) {
             let listing = SlotId(self.active());
             self.roles
@@ -326,6 +339,25 @@ impl State {
             self.applied(),
             vec![self.over(UiUpdate::Snapshot(Box::new(snap)))],
         ))
+    }
+
+    /// Paste text into the active field without passing it to the resolver.
+    pub(super) fn paste_in_viewer(
+        &mut self,
+        text: &str,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        if let Some(v) = &mut self.visor {
+            if v.reading_insert(text) {
+                return self.viewer_patch();
+            }
+        } else if !self.something_keeps_the_keys()
+            && let Some(id) = self.preview_focused()
+            && let Some(v) = self.previews.get_mut(&id).and_then(|p| p.viewer.as_mut())
+            && v.reading_insert(text)
+        {
+            return self.responds_with_snapshot();
+        }
+        (Self::stale(StaleAction::Modal), Vec::new())
     }
 
     /// The next (or previous) sibling in the DOCKED viewer.
@@ -407,7 +439,7 @@ impl State {
     }
 
     /// Applies a viewer effect that is NOT closing.
-    fn mover_visor(
+    pub(super) fn mover_visor(
         v: &mut norte_frontend::viewer::Viewer,
         effect: crate::commands::EffectVisor,
         height: usize,
@@ -431,6 +463,11 @@ impl State {
             EffectVisor::Column(n) => v.scroll_right(steps(n)),
             EffectVisor::End { al_final: false } => v.scroll_top(),
             EffectVisor::End { al_final: true } => v.scroll_bottom(),
+            EffectVisor::Find => v.start_find(),
+            EffectVisor::FindNext => v.next_match(true),
+            EffectVisor::FindPrev => v.next_match(false),
+            EffectVisor::Goto => v.start_goto(),
+            EffectVisor::Wrap => v.toggle_wrap(),
             EffectVisor::Hex => v.toggle_hex(),
             EffectVisor::Encoding => v.cycle_encoding(),
             EffectVisor::EncodingAuto => v.reset_encoding(),

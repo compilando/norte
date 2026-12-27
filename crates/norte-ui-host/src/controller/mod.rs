@@ -3175,7 +3175,7 @@ struct State {
     /// The open viewer, if there is one. The model is the SHARED one
     /// (`norte_frontend::viewer::Viewer`): decoding, hex, and scrolling are
     /// its own.
-    visor: Option<norte_frontend::viewer::Viewer>,
+    visor: Option<Box<norte_frontend::viewer::Viewer>>,
     /// The layout: the tree the user configured. It is NOT touched on
     /// resizing — a saved layout is its intent, and rewriting it because the
     /// window shrank would mean opening the host for a minute eats the TUI's
@@ -3827,6 +3827,14 @@ impl State {
     /// chosen, leaves the role UNSET: the transfer then asks for one to be
     /// designated instead of breaking the tie on its own.
     fn reconciles_roles(&mut self) {
+        for (SlotId(id), rect) in &self.split.placements {
+            if let Some(v) = self.previews.get_mut(id).and_then(|p| p.viewer.as_mut()) {
+                v.set_viewport(
+                    usize::from(rect.width.saturating_sub(2)),
+                    usize::from(rect.height.saturating_sub(2)),
+                );
+            }
+        }
         // The focus only MOVES when the slot that had it is no longer valid:
         // it got hidden, disappeared from the layout, or stopped being
         // focusable. Always overwriting it with "the first listing" — which
@@ -4291,7 +4299,15 @@ impl State {
             UiAction::Key(k) => self.key(k, backend, mailbox),
             UiAction::SetViewerRows { rows } => self.pin_viewer_rows(*rows),
             UiAction::SetViewerCols { cols } => {
-                self.visor_columns = Some((*cols).clamp(1, u32::from(u16::MAX)));
+                let width = (*cols).clamp(1, u32::from(u16::MAX));
+                self.visor_columns = Some(width);
+                let height = self.alto_del_visor();
+                if let Some(v) = &mut self.visor {
+                    v.set_viewport(width as usize, height);
+                    if v.reading_active() {
+                        return self.viewer_patch();
+                    }
+                }
                 (self.applied(), Vec::new())
             }
             UiAction::AiRenameDecide { approve } => {
@@ -4450,6 +4466,7 @@ impl State {
                 }
             }
             UiAction::PreviewScroll { slot_id, delta } => self.scroll_preview(*slot_id, *delta),
+            UiAction::ViewerPaste { text } => self.paste_in_viewer(text),
             UiAction::ViewerScroll { lines, cols } => self.scroll_visor(*lines, *cols),
             UiAction::LogFollow => self.follow_log(),
             UiAction::LogCycleSource => self.log_source(),

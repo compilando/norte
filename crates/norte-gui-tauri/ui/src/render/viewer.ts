@@ -29,6 +29,27 @@ export function paintViewer(this: Screen, viewer: ViewerView | null): void {
     return;
   }
   this.viewerPainted = { viewer, signature };
+  // Keep the native scroll position across keyboard movements and unrelated
+  // snapshots. A replacement image would jump to the origin on each arrow.
+  if (
+    previous !== null &&
+    previous.signature === signature &&
+    viewer.image !== null &&
+    previous.viewer.image?.format === viewer.image.format &&
+    previous.viewer.image.width === viewer.image.width &&
+    previous.viewer.image.height === viewer.image.height &&
+    previous.viewer.path_display === viewer.path_display &&
+    previous.viewer.image_zoom === viewer.image_zoom &&
+    previous.viewer.preview_by === viewer.preview_by &&
+    previous.viewer.reading === viewer.reading
+  ) {
+    const pan = this.viewerRoot.querySelector<HTMLElement>(".viewer-image-box");
+    if (pan !== null) {
+      pan.scrollTop += (viewer.first_line - previous.viewer.first_line) * cell.h;
+      pan.scrollLeft += (viewer.first_col - previous.viewer.first_col) * cell.w;
+      return;
+    }
+  }
   if (
     previous !== null &&
     previous.signature === signature &&
@@ -43,6 +64,10 @@ export function paintViewer(this: Screen, viewer: ViewerView | null): void {
     const meta = box?.querySelector<HTMLElement>(".viewer-meta");
     if (box && old && meta) {
       meta.textContent = viewerMarks(this, viewer);
+      const reading = box.querySelector<HTMLElement>(".viewer-reading");
+      if (reading !== null) {
+        updateReading(reading, viewer);
+      }
       box.querySelectorAll(".viewer-bar").forEach((b) => {
         b.remove();
       });
@@ -71,9 +96,10 @@ export function paintViewer(this: Screen, viewer: ViewerView | null): void {
   if (viewer.path_hostile) {
     head.append(badge(this.t("hostile-name")));
   }
-  head.append(path);
+  head.append(path, readingStatus(viewer));
   const meta = document.createElement("span");
   meta.className = "viewer-meta";
+  meta.id = "viewer-meta";
   meta.textContent = viewerMarks(this, viewer);
   head.append(meta);
   if (viewer.preview_by !== "") {
@@ -123,6 +149,10 @@ export function paintViewer(this: Screen, viewer: ViewerView | null): void {
   // it decides the visible window. With `shift`, sideways — the usual gesture
   // for a horizontal axis, and the viewer does not wrap.
   box.onwheel = (e) => {
+    // An enlarged picture is a native scroll container.
+    if (box.querySelector(".viewer-image-box") !== null) {
+      return;
+    }
     e.preventDefault();
     const c = this.cell();
     const steps = (delta: number, cellSize: number): number => {
@@ -135,12 +165,14 @@ export function paintViewer(this: Screen, viewer: ViewerView | null): void {
       return Math.sign(delta) * Math.max(1, n);
     };
     const lines = e.shiftKey ? 0 : steps(e.deltaY, c.h);
-    const cols = e.shiftKey ? steps(e.deltaY, c.w) : steps(e.deltaX, c.w);
+    const cols = steps(e.shiftKey && e.deltaY !== 0 ? e.deltaY : e.deltaX, c.w);
     if (lines !== 0 || cols !== 0) {
       this.send({ action: "viewer_scroll", lines, cols });
     }
   };
-  if (viewer.image !== null) {
+  if (viewer.image === null) {
+    this.releaseImage();
+  } else {
     // The bytes do NOT come in the frame: they are requested separately and
     // painted when they arrive. Until then the raw view shows, which is the
     // honest thing — that is what the file is — instead of an empty gap.
@@ -152,7 +184,9 @@ export function paintViewer(this: Screen, viewer: ViewerView | null): void {
   // lines than were visible — trimmed without saying so — and a page
   // advanced by a different number: every page skipped what had been
   // trimmed.
-  const rows = Math.max(1, Math.floor(body.clientHeight / cell.h));
+  // A cached image has already replaced the pre, whose dimensions are zero.
+  const surface = body.parentElement === null ? canvas : body;
+  const rows = Math.max(1, Math.floor(surface.clientHeight / cell.h));
   if (rows !== this.viewerRows) {
     this.viewerRows = rows;
     this.send({ action: "set_viewer_rows", rows });
@@ -160,7 +194,10 @@ export function paintViewer(this: Screen, viewer: ViewerView | null): void {
   // And how many COLUMNS, for the same reason: it is what the host tells the
   // previewer (proto 0.66.0) next time, and the whole viewport counts the
   // chrome — an image shrunk to it spilled out on the right.
-  const cols = Math.max(1, Math.floor(body.clientWidth / cell.w));
+  const style = getComputedStyle(surface);
+  const padding =
+    (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+  const cols = Math.max(1, Math.floor((surface.clientWidth - padding) / cell.w));
   if (cols !== this.viewerCols) {
     this.viewerCols = cols;
     this.send({ action: "set_viewer_cols", cols });
@@ -218,7 +255,11 @@ export function paintImage(this: Screen, viewer: ViewerView, body: HTMLElement):
       // While it was in flight, the viewer could have changed or closed.
       // Painting the previous image over the current file is the same kind
       // of error as opening a viewer nobody asked for.
-      if (this.imageKey !== key || bytes.byteLength === 0) {
+      if (
+        this.imageKey !== key ||
+        !this.viewerRoot.contains(body) ||
+        bytes.byteLength === 0
+      ) {
         return;
       }
       const url = URL.createObjectURL(new Blob([bytes]));
@@ -227,7 +268,9 @@ export function paintImage(this: Screen, viewer: ViewerView, body: HTMLElement):
     })
     .catch(() => {
       // Without an image, the raw view stays, which is the real file.
-      this.imageKey = null;
+      if (this.viewerRoot.contains(body)) {
+        this.imageKey = null;
+      }
     });
 }
 
@@ -313,6 +356,9 @@ export function paintPreview(this: Screen, dom: SlotDom, slot: PreviewSlotView):
   path.className = "title-path";
   cutStart(path).textContent = title;
   dom.title.replaceChildren(path);
+  if (slot.viewer !== null && slot.viewer.reading !== "") {
+    dom.title.prepend(readingStatus(slot.viewer));
+  }
   if (slot.viewer?.path_hostile === true) {
     dom.title.prepend(badge(this.t("hostile-name")));
   }
@@ -358,6 +404,9 @@ function viewerMarks(screen: Screen, viewer: ViewerView): string {
   // truncated. None of it is computed here.
   // Empty when the host has nothing true to say (a plugin's preview, #380):
   // an empty mark painted `- · none ·`.
+  if (viewer.image !== null) {
+    return `${viewer.image.format} · ${String(viewer.image.width)}×${String(viewer.image.height)} · ${String(viewer.image_zoom)}%`;
+  }
   const marks = [viewer.encoding, viewer.eol].filter((m) => m !== "");
   if (viewer.hex) {
     marks.push("hex");
@@ -395,11 +444,25 @@ function viewerMarks(screen: Screen, viewer: ViewerView): string {
   return marks.join(" · ");
 }
 
+function readingStatus(viewer: ViewerView): HTMLElement {
+  const status = document.createElement("span");
+  status.className = "viewer-reading";
+  status.setAttribute("role", "status");
+  updateReading(status, viewer);
+  return status;
+}
+
+function updateReading(status: HTMLElement, viewer: ViewerView): void {
+  status.dataset["editing"] = String(viewer.editing);
+  status.textContent = viewer.reading;
+  status.hidden = viewer.reading === "";
+}
+
 /** The viewer's body, with what makes it focusable and announceable. */
 function focusableViewerBody(viewer: ViewerView): HTMLElement {
   const body = viewerBody(viewer);
   body.setAttribute("tabindex", "-1");
-  body.setAttribute("aria-describedby", `viewer-meta-${String(viewer.first_line)}`);
+  body.setAttribute("aria-describedby", "viewer-meta");
   return body;
 }
 

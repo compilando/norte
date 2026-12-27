@@ -466,6 +466,11 @@ pub const CATALOGUE: &[CommandDef] = &[
     live("viewer.encoding", false, Inert),
     live("viewer.encoding-auto", false, Inert),
     live("viewer.hex", false, Inert),
+    live("viewer.find", false, Inert),
+    live("viewer.find-next", false, Inert),
+    live("viewer.find-prev", false, Inert),
+    live("viewer.goto", false, Inert),
+    live("viewer.wrap", false, Inert),
     // An image's ZOOM (spec 2026-09-20). No count: `3` in front of "zoom
     // in" would read as "three steps", and the step is already the unit —
     // pressing it three times is exactly that and is seen as it happens.

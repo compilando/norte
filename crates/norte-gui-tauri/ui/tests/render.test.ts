@@ -2095,6 +2095,8 @@ function viewerView(over: Partial<ViewerView>): ViewerView {
     preview_lossy: false,
     image: null,
     image_refused: "",
+    reading: "",
+    editing: false,
     image_zoom: 100,
     styled: [],
     lines_from: 1,
@@ -2103,6 +2105,53 @@ function viewerView(over: Partial<ViewerView>): ViewerView {
 }
 
 describe("the viewer", () => {
+  it("keeps the active prompt in the header across typing and cancel", () => {
+    const { screen } = mount();
+    const v = view({});
+    v.viewer = viewerView({ editing: true, reading: "Find  ▏" });
+    screen.paint(v);
+    const prompt = document.querySelector<HTMLElement>(".viewer-reading");
+    expect(prompt?.dataset["editing"]).toBe("true");
+    v.viewer = viewerView({ editing: true, reading: "Find  <b>▏" });
+    screen.paint(v);
+    expect(prompt?.textContent).toBe("Find  <b>▏");
+    expect(prompt?.querySelector("b")).toBeNull();
+    v.viewer = viewerView({});
+    screen.paint(v);
+    expect(prompt?.hidden).toBe(true);
+    expect(prompt?.dataset["editing"]).toBe("false");
+  });
+
+  it("keeps the end of a wrapped match lit when its start scrolls away", () => {
+    const { screen } = mount();
+    const v = view({});
+    v.viewer = viewerView({
+      first_line: 1,
+      lines: ["🎉xy", "end"],
+      highlight: { row: 0, ranges: [[2, 4]], continuations: [2] },
+    });
+    screen.paint(v);
+    expect(document.querySelector(".viewer-body mark")?.textContent).toBe("🎉x");
+    expect(document.querySelector(".viewer-body")?.textContent).toBe("🎉xy\nend");
+  });
+
+  it("lights a match across two styled spans by code point", () => {
+    const { screen } = mount();
+    const v = view({});
+    v.viewer = viewerView({
+      lines: ["🎉hola!"],
+      styled: [
+        [
+          { text: "🎉ho", role: "title", fg: null, bg: null },
+          { text: "la!", role: null, fg: null, bg: null },
+        ],
+      ],
+      highlight: { row: 0, ranges: [[1, 5]] },
+    });
+    screen.paint(v);
+    const marks = document.querySelectorAll(".viewer-span mark");
+    expect(Array.from(marks, (m) => m.textContent)).toEqual(["ho", "la"]);
+  });
   it("a highlighted range is a <mark> over the right code points", () => {
     const { screen } = mount();
     const v = view({});
@@ -2178,6 +2227,8 @@ describe("the viewer", () => {
       preview_lossy: false,
       image: null,
       image_refused: "",
+      reading: "",
+      editing: false,
       image_zoom: 100,
       styled: [],
     };
@@ -2211,6 +2262,8 @@ describe("the viewer", () => {
       preview_lossy: false,
       image: null,
       image_refused: "",
+      reading: "",
+      editing: false,
       image_zoom: 100,
       styled: [],
     };
@@ -2269,6 +2322,8 @@ describe("the viewer", () => {
       preview_lossy: false,
       image: null,
       image_refused: "",
+      reading: "",
+      editing: false,
       image_zoom: 100,
       styled: [],
     };
@@ -2336,6 +2391,8 @@ describe("the viewer", () => {
       preview_lossy: false,
       image: null,
       image_refused: "",
+      reading: "",
+      editing: false,
       image_zoom: 100,
       styled: [],
     };
@@ -2367,6 +2424,8 @@ describe("the viewer", () => {
       preview_lossy: false,
       image: null,
       image_refused: "",
+      reading: "",
+      editing: false,
       image_zoom: 100,
       styled: [
         [
@@ -2426,6 +2485,8 @@ describe("the viewer", () => {
       preview_lossy: false,
       image: null,
       image_refused: "",
+      reading: "",
+      editing: false,
       image_zoom: 100,
       styled: [],
     };
@@ -2713,6 +2774,8 @@ describe("the viewer's image", () => {
         ...base,
         image: { format: "PNG", width: 800, height: 600 },
         image_refused: "",
+        reading: "",
+        editing: false,
         image_zoom: 100,
       }),
     );
@@ -2726,6 +2789,31 @@ describe("the viewer's image", () => {
     // With the DECLARED size, so the box doesn't jump on load.
     expect(img?.width).toBe(800);
     expect(img?.height).toBe(600);
+  });
+
+  it("pans a zoomed image without recreating it or intercepting its wheel", async () => {
+    const { screen } = mount({ imageBytes: () => Promise.resolve(new ArrayBuffer(4)) });
+    const photo = viewerView({
+      image: { format: "PNG", width: 1000, height: 800 },
+      image_zoom: 200,
+    });
+    screen.paint(withImage(photo));
+    await Promise.resolve();
+    await Promise.resolve();
+    const box = document.querySelector<HTMLElement>(".viewer-image-box");
+    expect(box).not.toBeNull();
+    const wheel = new WheelEvent("wheel", {
+      deltaY: 10,
+      bubbles: true,
+      cancelable: true,
+    });
+    box?.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(false);
+    screen.paint(withImage({ ...photo, first_line: 2, first_col: 1 }));
+    expect(document.querySelector(".viewer-image-box")).toBe(box);
+    expect(box?.scrollTop).toBeGreaterThan(0);
+    expect(box?.scrollLeft).toBeGreaterThan(0);
+    expect(document.querySelector(".viewer-meta")?.textContent).toContain("200%");
   });
 
   it("and closing the viewer REVOKES the blob", async () => {
@@ -2743,6 +2831,8 @@ describe("the viewer's image", () => {
           ...base,
           image: { format: "PNG", width: 10, height: 10 },
           image_refused: "",
+          reading: "",
+          editing: false,
           image_zoom: 100,
         }),
       );
@@ -2770,6 +2860,8 @@ describe("the viewer's image", () => {
         ...base,
         image: null,
         image_refused: "imagen demasiado grande para previsualizarla",
+        reading: "",
+        editing: false,
         image_zoom: 100,
       }),
     );
@@ -2806,6 +2898,8 @@ describe("a plugin's preview in the viewer", () => {
       preview_lossy: true,
       image: null,
       image_refused: "",
+      reading: "",
+      editing: false,
       image_zoom: 100,
       styled: [],
     };
@@ -2843,6 +2937,8 @@ describe("a plugin's preview in the viewer", () => {
       preview_lossy: true,
       image: null,
       image_refused: "",
+      reading: "",
+      editing: false,
       image_zoom: 100,
       styled: [],
     };
@@ -2879,6 +2975,8 @@ describe("a plugin's preview in the viewer", () => {
       preview_lossy: false,
       image: null,
       image_refused: "",
+      reading: "",
+      editing: false,
       image_zoom: 100,
       styled: [],
     };
@@ -5947,6 +6045,8 @@ describe("slots that aren't listings", () => {
           preview_lossy: false,
           image: null,
           image_refused: "",
+          reading: "",
+          editing: false,
           image_zoom: 100,
           styled: [
             [{ text: "Título", role: "title", fg: null, bg: null }],
@@ -6001,6 +6101,8 @@ describe("slots that aren't listings", () => {
           preview_lossy: false,
           image: null,
           image_refused: "",
+          reading: "",
+          editing: false,
           image_zoom: 100,
           styled: [],
         },

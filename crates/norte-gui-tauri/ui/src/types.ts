@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 133;
+export const BRIDGE_VERSION = 134;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -1061,6 +1061,8 @@ export interface TaskView {
 }
 
 export interface ViewerView {
+  reading: string;
+  editing: boolean;
   path_display: string;
   path_hostile: boolean;
   encoding: string;
@@ -1114,6 +1116,8 @@ export interface ViewerView {
 
 /** The lit line of a viewer opened from a search result (bridge 111). */
 export interface HighlightView {
+  /** Highlighted prefix lengths of the following wrapped rows, in code points. */
+  continuations?: number[];
   /** 0-based, in the numbering of `first_line`: the row of `lines` it lands on is `row - first_line`. */
   row: number;
   /** `[start, end)` in CODE POINTS (not UTF-16 units) of that row's text. */
@@ -2203,6 +2207,7 @@ export type UiAction =
    * action because a single gesture produces them: the plain wheel scrolls
    * down, with `shift` it goes sideways.
    */
+  | { action: "viewer_paste"; text: string }
   | { action: "viewer_scroll"; lines: number; cols: number }
   | { action: "log_follow" }
   | { action: "log_cycle_source" }

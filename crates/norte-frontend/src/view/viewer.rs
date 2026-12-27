@@ -9,7 +9,9 @@
 use norte_encoding::{Decoded, Detection, Eol};
 use norte_proto::{Entry, EntryKind, VPath};
 
-/// How many lines a page jumps (fixed, same as in the panes).
+mod reading;
+
+/// Page height until the first frame is measured.
 pub const PAGE: usize = 10;
 
 /// Bytes per hexview row.
@@ -563,8 +565,7 @@ pub struct Viewer {
     /// First visible COLUMN, in terminal cells.
     ///
     /// Without this, a line wider than the window —a minified HTML, a CSV, a
-    /// log— painted truncated and the rest was unreachable: the viewer does
-    /// not wrap, so what does not fit is nowhere.
+    /// log— was cut off whenever soft wrapping was disabled.
     ///
     /// Each mode has its own width, so switching modes resets it to zero: a
     /// column from the previous view does not name the same column here.
@@ -578,6 +579,9 @@ pub struct Viewer {
     /// visible would make the cap change when scrolling down, and the text
     /// would jump sideways without anyone pressing anything.
     max_cols_text: usize,
+    columns: usize,
+    page: usize,
+    reading: reading::Reading,
     /// The IMAGE's zoom, as a percentage of what it would take up fitted.
     /// `None` = fit, and that is how it always opens: the first thing wanted
     /// from an image is to see it whole.
@@ -589,11 +593,12 @@ pub struct Viewer {
     /// A plugin's preview (M4-P5): if present, REPLACES the raw view and the
     /// decoding (bytes/encoding are ignored; `lines` already masked).
     plugin_preview: Option<PluginPreviewView>,
+    /// An explicit choice to see the file takes precedence over an image.
+    explicit_dump: bool,
     /// The number of the first line held: 1, or N for a window read past
     /// the cap ([`Viewer::window`]).
     first_line: u64,
-    /// The lit line (0-based in this viewer) and its spans, as CHAR ranges
-    /// of the decoded source line (before tab expansion and scroll).
+    /// The search panel's logical line and cell ranges after tab expansion.
     highlight: Option<(usize, Vec<(usize, usize)>)>,
     /// The last [`Viewer::aim`] missed: see [`Viewer::target_past_cap`].
     target_past_cap: bool,
@@ -619,10 +624,14 @@ impl Viewer {
             scroll: 0,
             hscroll: 0,
             max_cols_text: 0,
+            columns: 80,
+            page: PAGE,
+            reading: reading::Reading::default(),
             // An image opens FITTED: the first thing wanted from it is to
             // see it whole.
             zoom: None,
             plugin_preview: None,
+            explicit_dump: false,
             first_line: 1,
             highlight: None,
             target_past_cap: false,
@@ -723,6 +732,33 @@ impl Viewer {
         v
     }
 
+    /// Keep the bounded file read behind a plugin preview. Switching to
+    /// hexadecimal must show the file's bytes, never the previewer's output.
+    #[must_use]
+    pub fn with_source(mut self, bytes: Vec<u8>, truncated: bool) -> Self {
+        self.bytes = bytes;
+        self.truncated = truncated;
+        self
+    }
+
+    /// The styled preview arrived after the raw viewer was already open.
+    pub fn retain_source_from(&mut self, raw: Self) {
+        self.bytes = raw.bytes;
+        self.truncated = raw.truncated;
+    }
+
+    fn preview(&self) -> Option<&PluginPreviewView> {
+        self.plugin_preview
+            .as_ref()
+            .filter(|_| !self.hex && self.forced.is_none())
+    }
+
+    /// Whether a thumbnail should give way to an explicit file view.
+    #[must_use]
+    pub fn prefers_bytes(&self) -> bool {
+        self.explicit_dump || self.is_forced() || self.reading_active()
+    }
+
     /// The visible rows of the STYLED plugin preview (#29), from `scroll`
     /// and from [`Self::hscroll`]; `None` if the viewer is not in plugin
     /// preview mode. The frontend translates [`crate::ansi::Rgb`] to its own
@@ -734,7 +770,10 @@ impl Viewer {
     /// file does.
     #[must_use]
     pub fn plugin_styled_rows(&self, height: usize) -> Option<Vec<crate::ansi::StyledLine>> {
-        self.plugin_preview.as_ref().map(|p| {
+        self.preview().map(|p| {
+            if let Some(rows) = self.wrapped_styles(&p.styled, height) {
+                return rows;
+            }
             p.styled
                 .iter()
                 .skip(self.scroll)
@@ -748,16 +787,16 @@ impl Viewer {
     /// "via …" indicator), or `None` if it is the raw view.
     #[must_use]
     pub fn preview_plugin(&self) -> Option<&str> {
-        self.plugin_preview.as_ref().map(|p| p.plugin_name.as_str())
+        self.preview().map(|p| p.plugin_name.as_str())
     }
 
     /// Whether the encoding and line-ending marks describe the FILE (#380).
     /// `false` in plugin preview mode: the viewer holds the plugin's spans,
-    /// not the file's bytes, and a frontend that paints the marks anyway
+    /// and a frontend that paints the raw marks over a preview
     /// calls a UTF-8 README «binary, no EOL».
     #[must_use]
     pub fn describes_bytes(&self) -> bool {
-        self.plugin_preview.is_none()
+        self.preview().is_none()
     }
 
     /// `true` if the viewer is in plugin preview mode AND the file's
@@ -766,20 +805,28 @@ impl Viewer {
     /// its own [`Self::had_errors`]) or for a non-lossy preview.
     #[must_use]
     pub fn preview_lossy(&self) -> bool {
-        self.plugin_preview.as_ref().is_some_and(|p| p.lossy)
+        self.preview().is_some_and(|p| p.lossy)
     }
 
     /// Re-decodes the bytes and updates everything derived.
     ///
-    /// With a plugin preview in front it DOES NOTHING, and that is a fix: in
-    /// that mode `bytes` is empty, so detection said "empty text" and swept
-    /// away the width measured from the plugin's output —meaning that
-    /// pressing "reload as…" over a wide CSV's preview turned off its
-    /// horizontal bar and capped the scroll at zero, silently. `total_rows`
-    /// and `rows` already asked about the preview first; this was what was
-    /// missing from the same rule.
+    /// Automatic mode restores the preview and its own width.
     fn recompute(&mut self) {
-        if self.plugin_preview.is_some() {
+        self.explicit_dump = false;
+        self.scroll = 0;
+        self.hscroll = 0;
+        self.reading = reading::Reading::default();
+        self.highlight = None;
+        if self.forced.is_none()
+            && let Some(p) = &self.plugin_preview
+        {
+            self.max_cols_text = styled_width(&p.styled);
+            self.hex = false;
+            self.encoding_name = "";
+            self.eol = Eol::None;
+            self.had_errors = false;
+            self.text.clear();
+            self.lines = 0;
             return;
         }
         let encoding = self.forced.or(match norte_encoding::detect(&self.bytes) {
@@ -834,15 +881,14 @@ impl Viewer {
             // fixed width.
             self.max_cols_text = 0;
         }
-        self.scroll = 0;
-        self.hscroll = 0;
-        // Another decoding is another line: the lit chars named the old one.
-        self.highlight = None;
     }
 
     /// "Reload as…": next encoding in the cycle (spec §6). On a binary it
     /// forces the cycle's FIRST text decoding.
     pub fn cycle_encoding(&mut self) {
+        if self.plugin_preview.is_some() && self.bytes.is_empty() {
+            return;
+        }
         let cycle = norte_encoding::reload_cycle();
         let next = match self.forced {
             None => 0,
@@ -864,7 +910,28 @@ impl Viewer {
     /// Toggles the hexview manually (the decoded text is kept). The scroll
     /// gets re-clamped: row totals differ between modes.
     pub fn toggle_hex(&mut self) {
+        if self.plugin_preview.is_some() && self.bytes.is_empty() {
+            return;
+        }
+        // Native images already hold a fallback dump. Expose it explicitly.
+        if self.image.is_some() {
+            self.explicit_dump = !self.explicit_dump;
+            self.reading = reading::Reading::default();
+            self.scroll = 0;
+            self.hscroll = 0;
+            return;
+        }
+        // A binary has no decoded buffer until the reader requests one.
+        if self.hex && self.plugin_preview.is_none() && self.encoding_name.is_empty() {
+            self.cycle_encoding();
+            return;
+        }
+        if self.wrapped_len().is_some() {
+            self.toggle_wrap();
+        }
+        self.reading = reading::Reading::default();
         self.hex = !self.hex;
+        self.explicit_dump = self.hex;
         self.scroll = self.scroll.min(self.total_rows().saturating_sub(1));
         // And the horizontal one to zero: the two views have different
         // widths, so text column 40 is not dump column 40, and keeping it
@@ -875,7 +942,9 @@ impl Viewer {
     /// Total visible rows in the current mode.
     #[must_use]
     pub fn total_rows(&self) -> usize {
-        if let Some(p) = &self.plugin_preview {
+        if let Some(count) = self.wrapped_len() {
+            count
+        } else if let Some(p) = self.preview() {
             p.styled.len()
         } else if self.hex {
             self.bytes.len().div_ceil(HEX_COLS)
@@ -886,7 +955,10 @@ impl Viewer {
 
     /// Scrolls down `n` rows (clamped).
     pub fn scroll_down(&mut self, n: usize) {
-        self.scroll = (self.scroll + n).min(self.total_rows().saturating_sub(1));
+        self.scroll = self
+            .scroll
+            .saturating_add(n)
+            .min(self.total_rows().saturating_sub(1));
     }
 
     /// Scrolls up `n` rows.
@@ -922,8 +994,10 @@ impl Viewer {
     /// unreachable. Reading the TEXT's width in hexadecimal mode was also a
     /// bar that moved over content that did not move.
     #[must_use]
-    pub const fn max_cols(&self) -> usize {
-        if self.hex {
+    pub fn max_cols(&self) -> usize {
+        if self.wrapped_len().is_some() {
+            self.columns.min(self.max_cols_text)
+        } else if self.hex {
             HEX_ROW_CELLS
         } else {
             self.max_cols_text
@@ -941,7 +1015,13 @@ impl Viewer {
     /// of its content is a blank screen from which the only way out is
     /// blind.
     pub fn scroll_right(&mut self, n: usize) {
-        self.hscroll = (self.hscroll + n).min(self.max_cols().saturating_sub(1));
+        if self.wrapped_len().is_some() {
+            return;
+        }
+        self.hscroll = self
+            .hscroll
+            .saturating_add(n)
+            .min(self.max_cols().saturating_sub(1));
     }
 
     /// The visible rows from `scroll`, already formatted for the terminal:
@@ -955,7 +1035,10 @@ impl Viewer {
     /// truncations are two ways of counting columns that disagree some day.
     #[must_use]
     pub fn rows(&self, height: usize) -> Vec<String> {
-        if let Some(p) = &self.plugin_preview {
+        if let Some(rows) = self.wrapped_rows(height) {
+            return rows;
+        }
+        if let Some(p) = self.preview() {
             // Plain text PROJECTED from the styled truncation, not a second
             // truncation: the same line cannot paint differently with and
             // without color.
@@ -1051,7 +1134,21 @@ impl Viewer {
         // around it, so the top — not the end of the read, which looks like
         // an answer — and the frontend says why (C9).
         self.highlight = if rel < self.lines {
-            self.text.lines().nth(idx).map(|l| (idx, locate(l, t)))
+            self.text.lines().nth(idx).map(|l| {
+                let mut starts = Vec::with_capacity(l.len() + 1);
+                let mut col = 0;
+                for c in l.chars() {
+                    starts.push(col);
+                    col = next_col(col, c);
+                }
+                starts.push(col);
+                let last = starts.len() - 1;
+                let ranges = locate(l, t)
+                    .into_iter()
+                    .map(|(s, e)| (starts[s.min(last)], starts[e.min(last)]))
+                    .collect();
+                (idx, ranges)
+            })
         } else {
             None
         };
@@ -1063,11 +1160,10 @@ impl Viewer {
         // a little before it.
         self.hscroll = 0;
         if let Some((line, spans)) = &self.highlight
-            && let Some(&(s, _)) = spans.first()
-            && let Some(src) = self.text.lines().nth(*line)
+            && let Some(&(cell, _)) = spans.first()
         {
-            let cell = src.chars().take(s).fold(0, next_col);
-            if cell > AIM_MARGIN {
+            self.scroll = self.visual_row(*line, cell);
+            if self.wrapped_len().is_none() && cell > AIM_MARGIN {
                 self.hscroll = cell.saturating_sub(AIM_LEAD);
             }
         }
@@ -1088,14 +1184,18 @@ impl Viewer {
         self.first_line
     }
 
-    /// Which line (0-based in this viewer) is lit, if any. `None` in hex,
-    /// which has no lines.
+    /// Visual row of the current in-file match or the original search result.
     #[must_use]
     pub fn highlight_line(&self) -> Option<usize> {
+        if self.has_query() {
+            return self.found_row();
+        }
         if self.hex {
             return None;
         }
-        self.highlight.as_ref().map(|(line, _)| *line)
+        let (line, spans) = self.highlight.as_ref()?;
+        let col = spans.first().map_or(0, |&(start, _)| start);
+        Some(self.visual_row(*line, col))
     }
 
     /// The lit spans of line `line`, as CHAR ranges of the string
@@ -1109,26 +1209,19 @@ impl Viewer {
     #[must_use]
     pub fn highlight_chars(&self, line: usize) -> Vec<(usize, usize)> {
         use unicode_width::UnicodeWidthChar;
-        let Some((lit, spans)) = &self.highlight else {
+        let hit = self.found_range(line);
+        let spans = if let Some(ref range) = hit {
+            std::slice::from_ref(range)
+        } else if !self.has_query()
+            && self.highlight_line() == Some(line)
+            && let Some((_, spans)) = &self.highlight
+        {
+            spans.as_slice()
+        } else {
             return Vec::new();
         };
-        if self.hex || *lit != line {
-            return Vec::new();
-        }
-        let Some(src) = self.text.lines().nth(line) else {
-            return Vec::new();
-        };
-        // The cell where each source char starts, plus the line's end.
-        let mut starts = Vec::with_capacity(src.len() + 1);
-        let mut col = 0;
-        for c in src.chars() {
-            starts.push(col);
-            col = next_col(col, c);
-        }
-        starts.push(col);
-        let last = starts.len() - 1;
-        // The cell where each char of the painted row starts.
-        let row = self.truncated_row(render_line(src));
+        let offset = self.cell_offset(line);
+        let row = self.row_at(line);
         let row_chars: Vec<char> = row.chars().collect();
         let mut row_starts = Vec::with_capacity(row_chars.len());
         let mut col = 0;
@@ -1143,8 +1236,8 @@ impl Viewer {
         spans
             .iter()
             .filter_map(|&(s, e)| {
-                let cs = starts[s.min(last)].saturating_sub(self.hscroll);
-                let ce = starts[e.min(last)].saturating_sub(self.hscroll);
+                let cs = s.saturating_sub(offset);
+                let ce = e.saturating_sub(offset);
                 let (a, mut b) = (to_char(cs), to_char(ce));
                 // The zero-width chars after the span belong to its last
                 // char: `e` + U+0301 is lit whole, never cut from its accent.
@@ -1187,9 +1280,8 @@ impl Viewer {
     /// `true` if the content is a recognised image (magic bytes) and no text
     /// decoding has been forced ("reload as…"). The frontend with image
     /// render (GUI) PAINTS the image through this. The core does NOT decode:
-    /// it only recognises. Note: it does NOT depend on `hex` — a graphical
-    /// frontend always shows the image; the raw hexview stays available
-    /// through `rows` for whoever cannot paint it.
+    /// it only recognises. The fallback dump stays available through `rows`.
+    /// An explicit request for bytes takes precedence over the image.
     ///
     /// The TUI does NOT use this getter to decide whether to request pixels
     /// through the kitty protocol (phase 5 WOW): it becomes `false` the
@@ -1201,7 +1293,7 @@ impl Viewer {
     /// pixels, it falls back to `rows` (hexview) as always.
     #[must_use]
     pub fn is_image(&self) -> bool {
-        self.plugin_preview.is_none() && self.image.is_some()
+        self.plugin_preview.is_none() && self.image.is_some() && !self.prefers_bytes()
     }
 
     /// Whether the BYTES that were read are an image's, whoever wins the
@@ -1427,7 +1519,7 @@ fn scroll_styled(line: &crate::ansi::StyledLine, n: usize) -> crate::ansi::Style
 fn hex_rows(bytes: &[u8], scroll: usize, height: usize) -> Vec<String> {
     use std::fmt::Write;
     let mut out = Vec::new();
-    for row in scroll..(scroll + height) {
+    for row in scroll..scroll.saturating_add(height) {
         let start = row * HEX_COLS;
         if start >= bytes.len() {
             break;
@@ -1613,10 +1705,10 @@ mod tests {
         let rows = v.rows(4);
         assert!(rows[0].starts_with("00000000"), "offset: {}", rows[0]);
         assert!(rows[0].contains("00 01 02 03"), "hex: {}", rows[0]);
-        // Manual toggle: leaves hex (empty text on binary, but it is ITS
-        // decision); x again brings it back.
+        // Manual toggle forces a text decoding instead of an empty screen.
         v.toggle_hex();
         assert!(!v.hex);
+        assert!(v.rows(1)[0].contains("payload"));
         v.toggle_hex();
         assert!(v.hex);
     }
@@ -1749,6 +1841,11 @@ mod tests {
             v.rows(1)[0].contains("89 50 4e 47"),
             "fallback hex available"
         );
+        v.toggle_hex();
+        assert!(!v.is_image());
+        assert!(v.rows(1)[0].contains("89 50 4e 47"));
+        v.toggle_hex();
+        assert!(v.is_image());
         // "reload as…" forces text: leaves image mode.
         v.cycle_encoding();
         assert!(!v.is_image(), "forced to text → not an image");

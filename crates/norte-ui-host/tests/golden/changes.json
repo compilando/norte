@@ -1433,6 +1433,7 @@
   "viewer": {
     "change": "viewer",
     "viewer": {
+      "editing": true,
       "encoding": "UTF-8",
       "eol": "lf",
       "first_col": 12,
@@ -1441,6 +1442,9 @@
       "had_errors": false,
       "hex": false,
       "highlight": {
+        "continuations": [
+          3
+        ],
         "ranges": [
           [
             0,
@@ -1464,6 +1468,7 @@
       "path_hostile": false,
       "preview_by": "via PDF de ACME",
       "preview_lossy": true,
+      "reading": "Find  text",
       "styled": [
         [
           {

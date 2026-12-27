@@ -875,7 +875,7 @@ pub fn rail_icons_to_place(
 pub fn image_to_place(app: &App, area: Rect) -> Option<crate::viewer_open::Placement> {
     let viewer = app.viewer.as_ref()?;
     let image = app.viewer_imagen.as_ref()?;
-    if image.path != viewer.path || something_above_the_viewer(app) {
+    if image.path != viewer.path || viewer.prefers_bytes() || something_above_the_viewer(app) {
         return None;
     }
     let rect = rect_del_visor(app, area);

@@ -622,6 +622,10 @@
     "label": "Optimize",
     "refresh": true
   },
+  "viewer_paste": {
+    "action": "viewer_paste",
+    "text": "needle"
+  },
   "viewer_scroll": {
     "action": "viewer_scroll",
     "cols": -8,
