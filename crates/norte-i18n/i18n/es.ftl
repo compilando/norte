@@ -126,7 +126,12 @@ msg-rename-batch-no-changes = la plantilla deja todos los nombres igual
 # Organizar un directorio (fase 8). El resumen va ANTES del árbol: es lo que
 # se necesita para decidir sin contar líneas.
 modal-organize-plan = Organizar — revisa el árbol
+modal-organize-approval-title = Aprobación de agente — organizar
 modal-organize-summary = crea { $dirs } carpetas y mueve { $files } ficheros
+modal-organize-approval-summary = el agente { $agent } pide organizar: crea { $dirs } carpetas y mueve { $files } ficheros{ $hidden ->
+    [0] {""}
+   *[other] , más { $hidden } movimientos que no se muestran
+} · caduca en { $s } s
 msg-organize-running = pidiendo un plan para organizar…
 msg-organize-empty = el plan no mueve nada
 msg-organize-failed = no se pudo pedir el plan: { $error }

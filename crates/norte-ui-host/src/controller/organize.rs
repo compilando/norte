@@ -22,15 +22,14 @@ use super::*;
 /// plan. Everything else is identical, and on purpose — it is the same class
 /// of screen and the same defense.
 pub(super) struct RevisionOrganize {
-    /// The directory it was planned over.
-    dir: VPath,
-    /// The moves, exactly as the producer proposed them. This is what is sent
-    /// to execute, and what `plan_hash` binds.
-    moves: Vec<norte_proto::methods::OrganizeMove>,
+    /// The directory it was planned over, as it is painted.
+    dir_line: crate::dto::DialogLine,
     /// The already computed tree, which is what is reviewed.
     lines: Vec<norte_frontend::organize::TreeLine>,
-    /// The token that has to be returned to apply it.
-    plan_hash: norte_proto::methods::PlanHash,
+    /// What saying yes does.
+    answer: OrganizeAnswer,
+    /// What the summary line says, already translated.
+    summary: String,
     /// First visible line: the review is of the whole tree, by scrolling.
     first: usize,
     /// How far the reader has GOTTEN TO. Approving requires it.
@@ -40,6 +39,35 @@ pub(super) struct RevisionOrganize {
     acknowledged: bool,
     /// The epoch that requested it.
     epoch: u64,
+}
+
+impl RevisionOrganize {
+    /// Whether this review is the answer to `approval_id`.
+    pub(super) fn answers(&self, approval_id: u64) -> bool {
+        matches!(self.answer, OrganizeAnswer::Decide { approval_id: id, .. } if id == approval_id)
+    }
+}
+
+/// What approving an organize review does.
+pub(super) enum OrganizeAnswer {
+    /// Apply the plan this window asked for.
+    Apply {
+        /// The directory it was planned over.
+        dir: VPath,
+        /// The moves, exactly as the producer proposed them. This is what is
+        /// sent to execute, and what `plan_hash` binds.
+        moves: Vec<norte_proto::methods::OrganizeMove>,
+        /// The token that has to be returned to apply it.
+        plan_hash: norte_proto::methods::PlanHash,
+    },
+    /// Answer an agent's approval (#432): the plan is already bound to the
+    /// approval in the core; yes and no go back as `policy.decide`.
+    Decide {
+        /// The approval being answered.
+        approval_id: u64,
+        /// The agent's session, for the agents panel's count.
+        session: Option<String>,
+    },
 }
 
 impl State {
@@ -173,12 +201,41 @@ impl State {
         let Some(plan_hash) = plan.plan_hash else {
             return self.say_from_organize(epoch, "msg-organize-invalid-plan");
         };
+        // An agent's review on screen is a decision pending: replacing it
+        // would leave the agent unanswered until its TTL.
+        if self
+            .revision_organize
+            .as_ref()
+            .is_some_and(|r| matches!(r.answer, OrganizeAnswer::Decide { .. }))
+        {
+            return self.say_from_organize(epoch, "msg-organize-hidden");
+        }
         let lines = norte_frontend::organize::tree_lines(&plan.moves, &existing);
+        let (folders, files) = norte_frontend::organize::summary(&lines);
+        let summary = clamp_display(norte_i18n::ta_in(
+            self.lang,
+            "modal-organize-summary",
+            &[
+                ("dirs", &folders.to_string()),
+                ("files", &files.to_string()),
+            ],
+        ));
+        let dir_line = {
+            let (displayable, hostile) = norte_frontend::path_display(&dir);
+            crate::dto::DialogLine {
+                text: clamp_display(displayable),
+                hostile,
+            }
+        };
         self.revision_organize = Some(RevisionOrganize {
-            dir,
-            moves: plan.moves,
+            dir_line,
             lines,
-            plan_hash,
+            answer: OrganizeAnswer::Apply {
+                dir,
+                moves: plan.moves,
+                plan_hash,
+            },
+            summary,
             first: 0,
             seen_until: norte_frontend::organize::ORGANIZE_LINE_LIMIT,
             acknowledged: false,
@@ -231,15 +288,8 @@ impl State {
         let hidden_hostile = r.lines.iter().enumerate().any(|(i, l)| {
             (i < r.first || i >= last) && norte_frontend::display_name(l.text.as_bytes()).1
         });
-        let (folders, files) = norte_frontend::organize::summary(&r.lines);
         Some(crate::dto::OrganizeView {
-            dir: {
-                let (displayable, hostile) = norte_frontend::path_display(&r.dir);
-                crate::dto::DialogLine {
-                    text: clamp_display(displayable),
-                    hostile,
-                }
-            },
+            dir: r.dir_line.clone(),
             lines: window,
             first_visible: r.first as u64,
             total: total as u64,
@@ -256,14 +306,7 @@ impl State {
                 String::new()
             },
             hidden_hostile,
-            summary: clamp_display(norte_i18n::ta_in(
-                self.lang,
-                "modal-organize-summary",
-                &[
-                    ("dirs", &folders.to_string()),
-                    ("files", &files.to_string()),
-                ],
-            )),
+            summary: r.summary.clone(),
             seen_all: r.seen_until >= total,
         })
     }
@@ -339,7 +382,7 @@ impl State {
                     move_by(r, -page);
                 }
             }
-            "Escape" | "n" | "N" => return self.close_revision_organize(),
+            "Escape" | "n" | "N" => return self.close_revision_organize(backend),
             // `Enter` does NOT approve, for the same reason as the rename
             // review: this screen opens on its own, and `Enter` is the key
             // that was being used to walk the tree while the producer was
@@ -397,27 +440,137 @@ impl State {
         backend: &Arc<dyn HostBackend>,
         mailbox: &mpsc::Sender<Message>,
     ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
-        if self.revision_organize.is_none() {
+        let Some(r) = self.revision_organize.as_mut() else {
             return (Self::stale(StaleAction::Modal), Vec::new());
-        }
-        if let Some(r) = self.revision_organize.as_mut() {
-            r.acknowledged = true;
+        };
+        let first = !std::mem::replace(&mut r.acknowledged, true);
+        // An AGENT's review opens on its own, under a click that may
+        // already be on its way: the first yes only acknowledges it, as in
+        // the plain approval dialog. No stays immediate.
+        if approve && first && matches!(r.answer, OrganizeAnswer::Decide { .. }) {
+            self.status.message = Some(clamp_display(norte_i18n::t_in(
+                self.lang,
+                "host-plan-acknowledge",
+            )));
+            let change = ViewChange::Status(self.status.clone());
+            return (self.applied(), vec![self.parche(vec![change])]);
         }
         if approve {
             self.approve_revision_organize(backend, mailbox)
         } else {
-            self.close_revision_organize()
+            self.close_revision_organize(backend)
         }
     }
 
-    /// Discards the plan without applying anything.
-    pub(super) fn close_revision_organize(&mut self) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+    /// Discards the plan without applying anything. An agent's is DENIED:
+    /// leaving it waiting on an answer that never comes is worse than a no.
+    pub(super) fn close_revision_organize(
+        &mut self,
+        backend: &Arc<dyn HostBackend>,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        if let Some(RevisionOrganize {
+            answer: OrganizeAnswer::Decide { approval_id, .. },
+            ..
+        }) = self.revision_organize
+        {
+            let backend = Arc::clone(backend);
+            tokio::spawn(async move {
+                let _ = backend.policy_decide(approval_id, false).await;
+            });
+        }
+        self.drop_revision_organize()
+    }
+
+    /// Takes the review off the screen, answering nothing.
+    fn drop_revision_organize(&mut self) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         // Neither the epoch is bumped nor `organize_in_flight` touched, for
         // the same reason as in the rename review: whatever is there is a
         // LATER request, and releasing it here would kill it silently.
         self.revision_organize = None;
         let change = ViewChange::Organize { organize: None };
         (self.applied(), vec![self.parche(vec![change])])
+    }
+
+    /// Opens an agent's organize approval as the organize review (#432,
+    /// ADR 0206): the tree, walked to the end before yes is possible.
+    ///
+    /// `None` when there is no plan in the request or a review is already
+    /// on screen; the caller then opens the plain approval dialog, which
+    /// still says how many paths the decision covers.
+    pub(super) fn open_organize_approval(
+        &mut self,
+        req: &norte_proto::methods::PolicyApprovalRequired,
+    ) -> Option<Vec<BridgeEnvelope<UiUpdate>>> {
+        let plan = req.detail.organize.as_ref()?;
+        if self.revision_organize.is_some() || plan.moves.is_empty() {
+            return None;
+        }
+        let lines = norte_frontend::organize::tree_lines(&plan.moves, &plan.existing);
+        let (folders, files) = norte_frontend::organize::summary(&lines);
+        let hidden = plan.moves_total.saturating_sub(plan.moves.len() as u64);
+        let who = req.session.as_deref().map_or_else(
+            || "?".to_owned(),
+            |s| norte_frontend::display_name(s.as_bytes()).0,
+        );
+        let ttl = if req.ttl_ms > 0 {
+            req.ttl_ms.div_ceil(1000).to_string()
+        } else {
+            "?".to_owned()
+        };
+        let summary = clamp_display(norte_i18n::ta_in(
+            self.lang,
+            "modal-organize-approval-summary",
+            &[
+                ("agent", &who),
+                ("dirs", &folders.to_string()),
+                ("files", &files.to_string()),
+                ("hidden", &hidden.to_string()),
+                ("s", &ttl),
+            ],
+        ));
+        let dir_line = {
+            let masked = norte_encoding::mask_terminal_hazards(&plan.dir);
+            crate::dto::DialogLine {
+                text: clamp_display(masked),
+                hostile: norte_frontend::redacted_hostile(&plan.dir),
+            }
+        };
+        // An epoch no request of this window carries: a late answer to one
+        // of them must never close an agent's review without answering it.
+        let epoch = u64::MAX;
+        self.revision_organize = Some(RevisionOrganize {
+            dir_line,
+            lines,
+            answer: OrganizeAnswer::Decide {
+                approval_id: req.approval_id,
+                session: req.session.clone(),
+            },
+            summary,
+            first: 0,
+            seen_until: norte_frontend::organize::ORGANIZE_LINE_LIMIT,
+            acknowledged: false,
+            epoch,
+        });
+        let change = ViewChange::Organize {
+            organize: self.vista_organize(),
+        };
+        Some(vec![self.parche(vec![change])])
+    }
+
+    /// Closes the review of an approval whose TTL ran out. `true` if it was
+    /// that one.
+    pub(super) fn expire_organize_approval(&mut self, approval_id: u64) -> bool {
+        let is_it = matches!(
+            self.revision_organize,
+            Some(RevisionOrganize {
+                answer: OrganizeAnswer::Decide { approval_id: id, .. },
+                ..
+            }) if id == approval_id
+        );
+        if is_it {
+            self.revision_organize = None;
+        }
+        is_it
     }
 
     /// Approves the plan: ONE Task for the whole batch, a single undo.
@@ -435,6 +588,8 @@ impl State {
         };
         // The second lock, here too: approving runs N moves and creates
         // folders.
+        // An agent's plan too, like the plain approval dialog: a read-only
+        // window can say no (closing denies), never yes.
         if self.effects == crate::commands::Effects::SoloRead {
             return Self::no_mutates();
         }
@@ -448,18 +603,45 @@ impl State {
                 Vec::new(),
             );
         }
-        let (dir, moves, hash) = (r.dir.clone(), r.moves.clone(), r.plan_hash.clone());
-        let affected = vec![dir.clone()];
-        let backend2 = Arc::clone(backend);
-        let mailbox2 = mailbox.clone();
-        tokio::spawn(async move {
-            let message = match backend2.organize(dir, moves, hash).await {
-                Ok(task) => Message::TaskNew(Box::new((task, affected, None))),
-                Err(e) => Message::TaskFailed(Box::new(e)),
-            };
-            let _ = mailbox2.send(message).await;
-        });
-        self.close_revision_organize()
+        match &r.answer {
+            OrganizeAnswer::Apply {
+                dir,
+                moves,
+                plan_hash,
+            } => {
+                let (dir, moves, hash) = (dir.clone(), moves.clone(), plan_hash.clone());
+                let affected = vec![dir.clone()];
+                let backend2 = Arc::clone(backend);
+                let mailbox2 = mailbox.clone();
+                tokio::spawn(async move {
+                    let message = match backend2.organize(dir, moves, hash).await {
+                        Ok(task) => Message::TaskNew(Box::new((task, affected, None))),
+                        Err(e) => Message::TaskFailed(Box::new(e)),
+                    };
+                    let _ = mailbox2.send(message).await;
+                });
+            }
+            OrganizeAnswer::Decide {
+                approval_id,
+                session,
+            } => {
+                let approval_id = *approval_id;
+                let session = session.clone();
+                super::launch_approval(approval_id, backend, mailbox);
+                if let Some(s) = session {
+                    self.agency.sessions.approved(&s);
+                    if self.agency.panel {
+                        let (ack, mut out) = self.drop_revision_organize();
+                        let change = ViewChange::Agents {
+                            agents: self.vista_agents(),
+                        };
+                        out.push(self.parche(vec![change]));
+                        return (ack, out);
+                    }
+                }
+            }
+        }
+        self.drop_revision_organize()
     }
 
     /// Says it on the status bar and opens nothing. Closes THIS epoch's

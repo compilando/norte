@@ -1383,8 +1383,7 @@ fn the_approval_of_a_chmod_paints_the_mode() {
             ttl_ms: 60_000,
             detail: norte_proto::methods::ApprovalDetail {
                 mode: Some(0o4755),
-                recursive: false,
-                dir_mode: None,
+                ..Default::default()
             },
         },
     });

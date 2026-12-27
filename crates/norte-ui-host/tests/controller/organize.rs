@@ -314,3 +314,154 @@ async fn in_read_only_it_is_not_even_requested() {
     assert!(snap.organize.is_none(), "it does not even open");
     assert!(backend.organized.lock().expect("organizados").is_empty());
 }
+
+/// An agent's organize approval, with `n` moves shown of `total`.
+fn organize_approval(
+    approval_id: u64,
+    session: Option<&str>,
+    moves: Vec<norte_proto::methods::OrganizeMove>,
+    total: u64,
+    existing: &[&str],
+) -> norte_proto::methods::PolicyApprovalRequired {
+    norte_proto::methods::PolicyApprovalRequired {
+        approval_id,
+        session: session.map(str::to_owned),
+        op: "move".to_owned(),
+        paths: vec!["mem:///casa/docs".to_owned()],
+        paths_total: 40,
+        ttl_ms: 30_000,
+        detail: norte_proto::methods::ApprovalDetail {
+            organize: Some(norte_proto::methods::ApprovalOrganize {
+                dir: "mem:///casa".to_owned(),
+                moves,
+                moves_total: total,
+                existing: existing.iter().map(|s| (*s).to_owned()).collect(),
+            }),
+            ..Default::default()
+        },
+    }
+}
+
+/// The decisions the double received, once there is one.
+async fn decided(backend: &Arc<Fake>) -> Vec<(u64, bool)> {
+    until(backend, "a decision", |f| {
+        let v = f.decisiones.lock().expect("decisiones");
+        (!v.is_empty()).then(|| v.clone())
+    })
+    .await
+}
+
+/// An agent's organize is approved as the PLAN it is (#432, ADR 0206): the
+/// approval opens the organize review, not the flat dialog of paths, and
+/// the review answers `policy.decide` instead of applying anything itself.
+/// Yes still requires walking to the end.
+#[tokio::test]
+async fn an_agents_organize_is_approved_in_the_organize_review() {
+    let fake = tree_as_fake();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    *fake.approvals.lock().expect("aprobaciones") = Some(rx);
+    let backend = Arc::new(fake);
+    let (h, _snap) = host_tree(Arc::clone(&backend)).await;
+    let mut sub = h.subscribe();
+
+    // Twelve files into a folder that already exists: thirteen lines, more
+    // than the ten-row window. The daemon showed twelve of twenty.
+    let moves = (0..12)
+        .map(|i| norte_proto::methods::OrganizeMove {
+            current: format!("a{i:02}.pdf"),
+            proposed_rel: format!("docs/a{i:02}.pdf"),
+        })
+        .collect();
+    tx.send(organize_approval(9, Some("agente-1"), moves, 20, &["docs"]))
+        .expect("the host is listening");
+
+    let v = next_tree(&mut sub).await.expect("the review opens");
+    assert_eq!(v.total, 13);
+    assert_eq!(v.lines[0].kind, OrganizeLineKind::ExistingDir, "{v:?}");
+    assert!(v.summary.contains("agente-1"), "says who: {}", v.summary);
+    assert!(
+        v.summary.contains('8'),
+        "and how many are hidden: {}",
+        v.summary
+    );
+    assert!(!v.seen_all);
+
+    // Yes before reading it all answers nothing.
+    h.dispatch(UiAction::OrganizeDecide { approve: true })
+        .await
+        .expect("host alive");
+    settle().await;
+    assert!(backend.decisiones.lock().expect("decisiones").is_empty());
+
+    for _ in 0..13 {
+        h.dispatch(UiAction::OrganizeScroll { down: true })
+            .await
+            .expect("host alive");
+    }
+    settle().await;
+    h.dispatch(UiAction::OrganizeDecide { approve: true })
+        .await
+        .expect("host alive");
+    assert_eq!(decided(&backend).await, vec![(9, true)]);
+    assert!(
+        backend.organized.lock().expect("organizados").is_empty(),
+        "the core applies the agent's plan, never the window"
+    );
+}
+
+/// An agent's review opens ON ITS OWN, under a click that may already be on
+/// its way: on a plan short enough to count as read at once, the first yes
+/// only acknowledges it, and the second approves — the plain approval
+/// dialog's rule.
+#[tokio::test]
+async fn the_first_click_on_an_agents_organize_only_acknowledges_it() {
+    let fake = tree_as_fake();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    *fake.approvals.lock().expect("aprobaciones") = Some(rx);
+    let backend = Arc::new(fake);
+    let (h, _snap) = host_tree(Arc::clone(&backend)).await;
+    let mut sub = h.subscribe();
+    let moves = vec![norte_proto::methods::OrganizeMove {
+        current: "notas.txt".to_owned(),
+        proposed_rel: "x/notas.txt".to_owned(),
+    }];
+    tx.send(organize_approval(5, None, moves, 1, &[]))
+        .expect("the host is listening");
+    let v = next_tree(&mut sub).await.expect("the review opens");
+    assert!(v.seen_all, "two lines are read at once");
+    h.dispatch(UiAction::OrganizeDecide { approve: true })
+        .await
+        .expect("host alive");
+    settle().await;
+    assert!(
+        backend.decisiones.lock().expect("decisiones").is_empty(),
+        "the first click only acknowledges"
+    );
+    h.dispatch(UiAction::OrganizeDecide { approve: true })
+        .await
+        .expect("host alive");
+    assert_eq!(decided(&backend).await, vec![(5, true)]);
+}
+
+/// Saying no to an agent's organize review is a DENIAL sent to the daemon:
+/// leaving the agent waiting on an answer is worse than telling it no.
+#[tokio::test]
+async fn closing_an_agents_organize_review_denies_it() {
+    let fake = tree_as_fake();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    *fake.approvals.lock().expect("aprobaciones") = Some(rx);
+    let backend = Arc::new(fake);
+    let (h, _snap) = host_tree(Arc::clone(&backend)).await;
+    let mut sub = h.subscribe();
+    let moves = vec![norte_proto::methods::OrganizeMove {
+        current: "notas.txt".to_owned(),
+        proposed_rel: "x/notas.txt".to_owned(),
+    }];
+    tx.send(organize_approval(4, None, moves, 1, &[]))
+        .expect("the host is listening");
+    next_tree(&mut sub).await.expect("the review opens");
+    h.dispatch(UiAction::OrganizeDecide { approve: false })
+        .await
+        .expect("host alive");
+    assert_eq!(decided(&backend).await, vec![(4, false)]);
+}

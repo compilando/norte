@@ -531,11 +531,24 @@ pub fn dialog_action(modal: &Modal, cmd: &str) -> Option<DialogOutcome> {
         // states — two approval criteria depending on the surface is the
         // worst kind of drift — and here it weighs more: this plan also
         // creates folders.
-        Modal::OrganizePlan { seen, lines, .. } => {
-            if !ALLOW_CONFIRM.contains(&cmd) {
+        Modal::OrganizePlan {
+            seen,
+            lines,
+            answer,
+            ..
+        } => {
+            // An AGENT's plan (#432) is an approval: Enter does not approve
+            // it, for the reason `ApproveAgentOp` gives.
+            let agents = matches!(answer, crate::app::OrganizeAnswer::Decide { .. });
+            let allowed = if agents { ALLOW_APPROVAL } else { ALLOW_CONFIRM };
+            if !allowed.contains(&cmd) {
                 return None;
             }
-            let confirms = matches!(cmd, "dialog.approve" | "dialog.confirm");
+            let confirms = if agents {
+                cmd == "dialog.approve"
+            } else {
+                matches!(cmd, "dialog.approve" | "dialog.confirm")
+            };
             if confirms && !norte_frontend::approval_ready(true, *seen, lines.len()) {
                 return None;
             }

@@ -128,7 +128,11 @@ impl State {
                 d.on_confirm,
                 Some(Pending::Decide { approval_id, .. }) if approval_id == req.approval_id
             )
-        }) {
+        }) || self
+            .revision_organize
+            .as_ref()
+            .is_some_and(|r| r.answers(req.approval_id))
+        {
             return Vec::new();
         }
         // The session that requested it is NOTED, even if the dialog never
@@ -149,6 +153,15 @@ impl State {
                     agents: self.vista_agents(),
                 }]));
             }
+        }
+        // #432: an organize is approved as the plan it is, in the organize
+        // review — the tree, walked to the end — and not as a flat list of
+        // folders, origins and destinations. Its TTL closes it like a dialog.
+        if let Some(opened) = self.open_organize_approval(req) {
+            Self::schedule_approval_expiry(req, mailbox);
+            let mut outgoing = agents_notice;
+            outgoing.extend(opened);
+            return outgoing;
         }
         // These paths arrive from the daemon as already-redacted TEXT, not as
         // `VPath`, so the masking is the string kind and the flag is
@@ -271,19 +284,7 @@ impl State {
                 session: req.session.clone(),
             }),
         });
-        // And its expiry is scheduled. The daemon stops accepting the id once
-        // the TTL runs out: a dialog that stayed in front would invite
-        // approving into the void, and whoever did would be left believing
-        // they authorized what actually ended up denied by silence.
-        if req.ttl_ms > 0 {
-            let mailbox = mailbox.clone();
-            let approval_id = req.approval_id;
-            let ttl = std::time::Duration::from_millis(req.ttl_ms);
-            tokio::spawn(async move {
-                tokio::time::sleep(ttl).await;
-                let _ = mailbox.send(Message::ApprovalExpired(approval_id)).await;
-            });
-        }
+        Self::schedule_approval_expiry(req, mailbox);
         let change = ViewChange::Dialogs {
             dialogs: self.dialog_views(),
         };
@@ -295,12 +296,37 @@ impl State {
         outgoing
     }
 
+    /// Schedules an approval's expiry. The daemon stops accepting the id
+    /// once the TTL runs out: a dialog that stayed in front would invite
+    /// approving into the void, and whoever did would be left believing
+    /// they authorized what actually ended up denied by silence.
+    fn schedule_approval_expiry(
+        req: &norte_proto::methods::PolicyApprovalRequired,
+        mailbox: &mpsc::Sender<Message>,
+    ) {
+        if req.ttl_ms > 0 {
+            let mailbox = mailbox.clone();
+            let approval_id = req.approval_id;
+            let ttl = std::time::Duration::from_millis(req.ttl_ms);
+            tokio::spawn(async move {
+                tokio::time::sleep(ttl).await;
+                let _ = mailbox.send(Message::ApprovalExpired(approval_id)).await;
+            });
+        }
+    }
+
     /// An approval's TTL ran out: its dialog closes and it is said.
     ///
     /// `policy.decide` is not sent: the daemon already resolved it on its
     /// own — an expired TTL is a denial —, and answering about a closed id
     /// only produces an error that means nothing to whoever reads it.
     pub(super) fn expires_approval(&mut self, approval_id: u64) -> Vec<BridgeEnvelope<UiUpdate>> {
+        if self.expire_organize_approval(approval_id) {
+            let mut outgoing = vec![self.parche(vec![ViewChange::Organize { organize: None }])];
+            outgoing
+                .extend(self.say_with("msg-approval-expired", &[("id", &approval_id.to_string())]));
+            return outgoing;
+        }
         let before = self.dialogs.len();
         self.dialogs.retain(|d| {
             !matches!(

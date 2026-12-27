@@ -13,6 +13,7 @@ use norte_core::backend::Backend;
 use norte_core::backend::remote::RemoteBackend;
 use norte_core::daemon::{Client, ClientError};
 use norte_proto::methods;
+use norte_proto::methods::APPROVAL_ORGANIZE_SHOWN;
 use norte_proto::{ByteRange, DeleteMode, VPath};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -274,6 +275,7 @@ impl Bridge {
             "stat" => self.tool_stat(args).await,
             "read_file" => self.tool_read_file(args).await,
             "copy" | "move" => self.tool_transfer(name, args, daemon_id).await,
+            "organize" => self.tool_organize(args, daemon_id).await,
             "delete" => self.tool_delete(args, daemon_id).await,
             "task_status" => self.tool_task_status(args).await,
             "request_scope" => self.tool_request_scope(args).await,
@@ -422,6 +424,33 @@ impl Bridge {
             )
             .await?
         };
+        self.wait_terminal(r.task_id).await
+    }
+
+    /// `organize` (#432, ADR 0206): many moves inside one folder, asked as
+    /// ONE plan and applied as one undoable batch (`fs.organize`).
+    ///
+    /// The bridge computes the `plan_hash` itself: it binds what runs to
+    /// what was sent, not to what a human read — the approval does that,
+    /// and it shows the plan. Above [`APPROVAL_ORGANIZE_SHOWN`] moves it
+    /// refuses before asking, so a human never approves a list they cannot
+    /// see whole.
+    async fn tool_organize(&self, args: &Value, daemon_id: &DaemonIdCell) -> Result<Value, String> {
+        let dir = vpath_arg(args, "dir")?;
+        let moves = organize_moves_arg(&dir, args)?;
+        let plan_hash = norte_core::organize::plan_hash(&dir, &moves)
+            .map_err(|e| format!("invalid plan, nothing was moved: {e}"))?;
+        let r: methods::FsTaskResult = self
+            .call_tracked(
+                methods::FS_ORGANIZE,
+                &methods::FsOrganizeParams {
+                    dir,
+                    moves,
+                    plan_hash,
+                },
+                daemon_id,
+            )
+            .await?;
         self.wait_terminal(r.task_id).await
     }
 
@@ -1284,9 +1313,10 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> String {
 const PATH_DESC: &str =
     "VPath URL: file:///…, sftp://host/…, s3://bucket/…, or composed zip:file:///a.zip!/inside";
 
-/// The bridge's ten tools: the eight v1 ones (ADR 0024, surface = what the
-/// wire already offers) plus `compare` and `sync_plan` (spec 3 phase B), the
-/// first ones to consume the streams arm instead of answering directly.
+/// The bridge's eleven tools: the eight v1 ones (ADR 0024, surface = what the
+/// wire already offers), `compare` and `sync_plan` (spec 3 phase B), the
+/// first ones to consume the streams arm instead of answering directly, and
+/// `organize` (#432).
 ///
 /// **One function per tool, and this list is only the order.** They used to
 /// be eight inside a `json!([…])` plus two apart, with nothing saying which
@@ -1300,6 +1330,7 @@ fn tool_defs() -> Value {
         read_file_tool_def(),
         transfer_tool_def("copy"),
         transfer_tool_def("move"),
+        organize_tool_def(),
         delete_tool_def(),
         task_status_tool_def(),
         request_scope_tool_def(),
@@ -1372,6 +1403,87 @@ fn transfer_tool_def(name: &str) -> Value {
             "required": ["from", "to"]
         }
     })
+}
+
+/// `organize`'s definition (#432).
+fn organize_tool_def() -> Value {
+    json!({
+        "name": "organize",
+        "description": format!("Move many entries of ONE folder into subfolders of it, creating the subfolders. Prefer it to many `move` calls: an `ask` policy asks a human ONCE, showing the whole plan, and the batch undoes as one unit. A denied or invalid move refuses the whole plan before anything moves; a move that fails while running stops the task, and undo reverts what it did. Entries keep their names: to rename, use `rename`. At most {APPROVAL_ORGANIZE_SHOWN} moves per call; split a bigger plan. Runs as a cancellable task and this call waits for its outcome."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dir": {"type": "string", "description": PATH_DESC},
+                "moves": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": APPROVAL_ORGANIZE_SHOWN,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "from": {"type": "string", "description": "an entry directly inside dir, as list_dir gives its path"},
+                            "to": {"type": "string", "description": "where it goes, relative to dir, as plain text with `/` between folders, ending in the entry's own name (e.g. invoices/2026/march.pdf for march.pdf); no `..`, no leading `/`"}
+                        },
+                        "required": ["from", "to"]
+                    }
+                }
+            },
+            "required": ["dir", "moves"]
+        }
+    })
+}
+
+/// The `moves` of `organize`, checked for shape and size. Where each one
+/// may go is the core's to check ([`norte_core::organize::plan_hash`]).
+///
+/// `from` is a `VPath` in wire form, as every other tool takes it and as
+/// `list_dir` gives it, and the name is taken from its BYTES: a name with a
+/// space arrives as `%20`, and passing that text on would name a file that
+/// does not exist. `fs.organize` carries names as text, so a name that is
+/// not UTF-8 is refused here, by name, rather than as a mysterious
+/// "not found".
+fn organize_moves_arg(dir: &VPath, args: &Value) -> Result<Vec<methods::OrganizeMove>, String> {
+    let Some(list) = args.get("moves").and_then(Value::as_array) else {
+        return Err("missing arg: moves (an array of {from, to})".to_owned());
+    };
+    if list.is_empty() {
+        return Err("moves is empty: there is nothing to organize".to_owned());
+    }
+    if list.len() > APPROVAL_ORGANIZE_SHOWN {
+        return Err(format!(
+            "{} moves: at most {APPROVAL_ORGANIZE_SHOWN} per call, so a human can see all of them; split the plan",
+            list.len()
+        ));
+    }
+    list.iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let from = vpath_arg(m, "from").map_err(|e| format!("moves[{i}]: {e}"))?;
+            if from.parent().as_ref() != Some(dir) {
+                return Err(format!(
+                    "moves[{i}].from: {} is not directly inside dir",
+                    from.to_wire()
+                ));
+            }
+            let name = from
+                .file_name()
+                .ok_or_else(|| format!("moves[{i}].from: names no entry"))?;
+            let current = String::from_utf8(name.as_bytes().to_vec()).map_err(|_| {
+                format!(
+                    "moves[{i}].from: {} is not UTF-8, which organize cannot carry; use move for it",
+                    from.to_wire()
+                )
+            })?;
+            let to = m
+                .get("to")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("moves[{i}].to: missing or not a string"))?;
+            Ok(methods::OrganizeMove {
+                current,
+                proposed_rel: to.to_owned(),
+            })
+        })
+        .collect()
 }
 
 fn delete_tool_def() -> Value {
@@ -1934,7 +2046,7 @@ mod tests {
         assert!(denied.contains("request_scope"), "{denied}");
     }
 
-    /// The ten tools, each with its own function, and none named `sync_apply`.
+    /// The eleven tools, each with its own function, and none named `sync_apply`.
     #[test]
     fn the_tools_catalog_does_not_have_two_conventions() {
         let Value::Array(defs) = tool_defs() else {
@@ -1952,6 +2064,7 @@ mod tests {
                 "read_file",
                 "copy",
                 "move",
+                "organize",
                 "delete",
                 "task_status",
                 "request_scope",

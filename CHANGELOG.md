@@ -7,6 +7,20 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Added
+
+- **Agents organize a folder in one step.** The MCP server has a new
+  `organize` tool: an agent moves up to 512 files into subfolders of one
+  directory as a single operation, undone with a single undo. When your
+  policy asks before moves, you approve the whole plan once, shown as the
+  same tree as **Organize** (who asks, which folders are new, and how many
+  moves are not shown), in the terminal and in the window. Read it to the
+  end before approving; Enter does not approve it, and a read-only window
+  can only deny it. An agent cannot rename files this way, and it needs
+  `mkdir` permission for the destination folders as well as `move`.
+  Protocol 1.3.0 (ADR 0206): older frontends show the plain approval list
+  instead.
+
 ## [1.0.0-beta.7] - 2026-12-27
 
 ### Added
