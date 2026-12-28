@@ -21,6 +21,12 @@ independently through `PROTOCOL_VERSION`.
   Protocol 1.3.0 (ADR 0206): older frontends show the plain approval list
   instead.
 
+### Fixed
+
+- **After a delete in a big folder, the cursor lands on the next entry.**
+  In the window, deleting the file under the cursor in a folder of more
+  than a few hundred entries left the cursor on an unrelated file.
+
 ## [1.0.0-beta.7] - 2026-12-27
 
 ### Added
