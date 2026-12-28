@@ -272,6 +272,81 @@ async fn renaming_with_several_marks_renames_the_cursor_entry() {
     assert_eq!(ts[0].0.to_wire(), "mem:///casa/notas.txt");
 }
 
+/// After a rename the cursor follows the entry to its NEW name, wherever the
+/// order puts it. It stayed behind on whatever took the old name's row.
+#[tokio::test]
+async fn after_a_rename_the_cursor_follows_the_new_name() {
+    let mut f = Fake::default();
+    f.put(
+        "mem:///casa",
+        vec![
+            (b"a.txt".to_vec(), false),
+            (b"b.txt".to_vec(), false),
+            (b"c.txt".to_vec(), false),
+            (b"d.txt".to_vec(), false),
+        ],
+    );
+    f.move_for_real = true;
+    let backend = Arc::new(f);
+    let (h, snap) = host_tree(Arc::clone(&backend)).await;
+    let mut sub = h.subscribe();
+    let b = listing(&snap);
+    let generation = b.generation;
+    let row = b
+        .rows
+        .iter()
+        .find(|r| r.display_name == "b.txt")
+        .expect("it is there");
+    h.dispatch(UiAction::SelectRow {
+        slot_id: 1,
+        key: row.key,
+        generation,
+    })
+    .await
+    .expect("host alive");
+    h.dispatch(key_mod("F6", false, true))
+        .await
+        .expect("host alive");
+    let id = next_dialogs(&mut sub).await[0].id;
+    // To the END of the order: the row it leaves gets `c.txt`.
+    h.dispatch(UiAction::DialogInput {
+        id,
+        text: "z.txt".to_owned(),
+    })
+    .await
+    .expect("host alive");
+    h.dispatch(UiAction::Dialog {
+        id,
+        choice: "confirm".to_owned(),
+        secret: None,
+    })
+    .await
+    .expect("host alive");
+    next_tasks(&mut sub).await;
+    let tx = backend
+        .progress
+        .lock()
+        .expect("progreso")
+        .clone()
+        .expect("there is a task");
+    tx.send_modify(|p| p.state = norte_proto::TaskState::Completed);
+    for _ in 0..2_000 {
+        h.dispatch(UiAction::Resync).await.expect("host alive");
+        let snapshot = next_snapshot(&mut sub).await;
+        let b = listing(&snapshot);
+        if !b.rows.iter().any(|r| r.display_name == "z.txt") {
+            continue;
+        }
+        let below = b
+            .cursor
+            .and_then(|k| b.rows.iter().find(|r| r.key == k))
+            .map(|r| r.display_name.clone());
+        assert_eq!(below.as_deref(), Some("z.txt"));
+        return;
+    }
+    panic!("the refresh never arrived");
+}
+
 /// And in read-only, it does not even open.
 #[tokio::test]
 async fn in_read_only_renaming_does_not_open_anything() {

@@ -211,6 +211,13 @@ pub struct Fake {
     /// it arrives with ONE FEWER entry — which is where a cursor by index
     /// stops naming the same file.
     pub delete_for_real: bool,
+    /// A move REALLY moves: the source leaves the listing and the
+    /// destination joins it, as a file. Same reason as
+    /// [`Self::delete_for_real`]: a rename only moves the cursor if the
+    /// listing changes.
+    pub move_for_real: bool,
+    /// The wire paths a real move put in place, which `list` adds.
+    pub arrived: std::sync::Mutex<Vec<VPath>>,
     /// The error a delete is REJECTED with before queuing anything. `None` =
     /// the delete gets queued.
     ///
@@ -883,6 +890,23 @@ impl Fake {
         })
     }
 
+    /// What a real move ([`Self::move_for_real`]) put in `dir`, as files.
+    fn arrived_in(&self, dir: &VPath) -> Vec<Entry> {
+        self.arrived
+            .lock()
+            .expect("llegados")
+            .iter()
+            .filter(|p| p.parent().as_ref() == Some(dir))
+            .map(|p| Entry {
+                kind: EntryKind::File,
+                path: p.clone(),
+                size: Some(1),
+                mtime_ms: Some(1_700_000_000_000),
+                attrs: std::collections::BTreeMap::new(),
+            })
+            .collect()
+    }
+
     fn transfer(
         &self,
         from: VPath,
@@ -892,6 +916,13 @@ impl Fake {
     ) -> BoxFuture<'static, Result<HostTask, Error>> {
         if let Some(e) = self.transfer_rejected.clone() {
             return Box::pin(async move { Err(e) });
+        }
+        if self.move_for_real && mover {
+            self.disappeared
+                .lock()
+                .expect("desaparecidos")
+                .insert(from.to_wire());
+            self.arrived.lock().expect("llegados").push(to.clone());
         }
         self.transfers
             .lock()
@@ -2529,6 +2560,7 @@ impl HostBackend for Fake {
                 }
             })
             .filter(|e| !idos.contains(&e.path.to_wire()))
+            .chain(self.arrived_in(&dir))
             .collect();
         let delay = self.delay_ms;
         let skipped = self.skipped;

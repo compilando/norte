@@ -763,8 +763,8 @@ export class Screen {
       footer.hidden = true;
       // The header's actions, VS Code's `×` on hover: a SIBLING over the
       // title's right end, because every painter replaces the title's
-      // content. Side panels only (CSS), and not over a tab strip, which
-      // carries its own `×`.
+      // content. Not on the status and tasks strips (CSS), nor over a tab
+      // strip, which carries its own `×`.
       const actions = document.createElement("div");
       actions.className = "slot-actions";
       const close = document.createElement("button");

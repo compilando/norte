@@ -631,6 +631,12 @@ impl State {
                 // A renamed hit leaves a results tab too: its new name may
                 // no longer match the query (C11).
                 self.expect_gone(std::slice::from_ref(from));
+                // The cursor follows it to its new name once the refresh
+                // brings it, wherever the order puts it.
+                let pane = &mut self.slot_mut().pane;
+                if dest.parent().as_ref() == Some(pane.dir()) {
+                    pane.land_on_created(dest.clone());
+                }
                 Self::launch_rename(from.clone(), dest, backend, mailbox);
                 (None, Vec::new())
             }

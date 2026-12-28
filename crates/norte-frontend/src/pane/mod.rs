@@ -899,7 +899,8 @@ impl PaneState {
     }
 
     /// [`Self::land_on_created`]'s landing: the cursor goes to the created
-    /// entry if this listing has it, and the wish is consumed.
+    /// entry if this listing has it, and the wish is consumed. It beats a
+    /// pending [`Self::seek`]: after a rename that one names the OLD path.
     fn land_if_created(&mut self) {
         let at = self
             .land_on
@@ -907,6 +908,8 @@ impl PaneState {
             .and_then(|want| self.entries.iter().position(|e| e.path == *want));
         if let Some(i) = at {
             self.land_on = None;
+            self.seek = None;
+            self.seek_near = None;
             self.set_cursor(i);
         }
     }
@@ -1610,6 +1613,10 @@ impl PaneState {
                 let sat = self.entries.get(self.cursor).map(|e| e.path.clone());
                 self.seek = Some((want, sat));
             }
+        }
+        // A page may bring what this pane just created or renamed.
+        if self.results.is_none() {
+            self.land_if_created();
         }
         if let Some(q) = &mut self.quick {
             q.refresh(&self.entries, quick_prev.as_ref());

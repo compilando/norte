@@ -168,6 +168,8 @@ pub fn entries(surface: &Surface) -> Vec<Entry> {
                     "menu-item-app-terminal",
                     Some("ctx-section-more"),
                 ),
+                // A split made by accident is undone where it is seen.
+                cmd("layout.close-slot", "menu-item-layout-close-slot", None),
             ];
             if *remote {
                 v.push(cmd(
@@ -586,6 +588,8 @@ mod tests {
             "mark.invert",
             "pane.ai-rename",
             "pane.organize",
+            // A split made by mistake is closed from where it was seen.
+            "layout.close-slot",
         ] {
             assert!(local.contains(&c), "{c}");
         }
