@@ -209,16 +209,22 @@ async fn a_new_name_goes_out_as_a_move_to_the_same_place() {
     assert_eq!(*collision, norte_proto::CollisionPolicy::Fail);
 }
 
-/// With SEVERAL marks, this window refuses: nobody says which one to
-/// rename. It is the asymmetry `Facts::rename_single` documents, and this
-/// host already declared it in `facts()`.
+/// With SEVERAL marks, renaming renames the entry under the CURSOR and
+/// ignores the marks, as the TUI does: a rename has one subject, and the
+/// cursor is the one the reader is pointing at.
 #[tokio::test]
-async fn renaming_with_several_marks_is_refused() {
+async fn renaming_with_several_marks_renames_the_cursor_entry() {
     let backend = fake_tree();
     let (h, snap) = host_tree(Arc::clone(&backend)).await;
+    let mut sub = h.subscribe();
     let b = listing(&snap);
     let generation = b.generation;
-    for r in b.rows.iter().take(2) {
+    for r in b
+        .rows
+        .iter()
+        .filter(|r| r.display_name != "notas.txt")
+        .take(2)
+    {
         h.dispatch(UiAction::ToggleMark {
             slot_id: 1,
             key: r.key,
@@ -227,17 +233,43 @@ async fn renaming_with_several_marks_is_refused() {
         .await
         .expect("host alive");
     }
+    let notes = b
+        .rows
+        .iter()
+        .find(|r| r.display_name == "notas.txt")
+        .expect("it is there");
+    h.dispatch(UiAction::SelectRow {
+        slot_id: 1,
+        key: notes.key,
+        generation,
+    })
+    .await
+    .expect("host alive");
     let ack = h
         .dispatch(key_mod("F6", false, true))
         .await
         .expect("host alive");
-    assert_eq!(
-        ack,
-        ActionAck::Unavailable {
-            reason_key: "reason-wrong-target".to_owned()
-        },
-        "{ack:?}"
-    );
+    assert!(!matches!(ack, ActionAck::Unavailable { .. }), "{ack:?}");
+    let id = next_dialogs(&mut sub).await[0].id;
+    h.dispatch(UiAction::DialogInput {
+        id,
+        text: "apuntes.md".to_owned(),
+    })
+    .await
+    .expect("host alive");
+    h.dispatch(UiAction::Dialog {
+        id,
+        choice: "confirm".to_owned(),
+        secret: None,
+    })
+    .await
+    .expect("host alive");
+    let ts = annotated(&backend, "the rename queued", 1, |f| {
+        f.transfers.lock().expect("transferencias").clone()
+    })
+    .await;
+    assert_eq!(ts.len(), 1, "one rename, not one per mark");
+    assert_eq!(ts[0].0.to_wire(), "mem:///casa/notas.txt");
 }
 
 /// And in read-only, it does not even open.

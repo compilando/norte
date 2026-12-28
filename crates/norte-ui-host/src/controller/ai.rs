@@ -853,25 +853,10 @@ impl State {
 
     /// Opens the entry under the cursor's name, to edit it. Does NOT rename.
     ///
-    /// With SEVERAL marks it refuses, and that is NOT what the TUI does: the
-    /// TUI renames the cursor's and ignores the marks. The shared table
-    /// documents the asymmetry in `Facts::rename_single` and lets each
-    /// frontend answer; this host already answered "one only" in `facts()`,
-    /// so dimming the row and renaming anyway would have been help lying
-    /// about the key.
+    /// With SEVERAL marks it renames the cursor's and ignores the marks, as
+    /// the TUI does; `facts()` says `rename_single` for the same reason.
     pub(super) fn request_rename(&mut self) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         let slot = self.slot();
-        if slot.pane.marks_len() > 1 {
-            return (
-                ActionAck::Unavailable {
-                    reason_key: norte_frontend::availability::reason_key(
-                        norte_help::Reason::WrongTarget,
-                    )
-                    .to_owned(),
-                },
-                Vec::new(),
-            );
-        }
         let Some(from) = slot.pane.selected().map(|e| e.path.clone()) else {
             return (
                 ActionAck::Unavailable {
