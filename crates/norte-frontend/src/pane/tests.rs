@@ -1193,6 +1193,44 @@ fn the_anchor_tells_normalization_twins_apart() {
     }
 }
 
+/// Deleting the entry under the cursor in a big folder: the re-read arrives
+/// in pages, the first in `readdir` order, and the cursor must end on the
+/// entry that FOLLOWED the deleted one — not on whatever the remembered row
+/// held in that first page, which is what it did.
+#[test]
+fn a_relist_without_the_cursor_entry_lands_on_its_successor_across_pages() {
+    let names: Vec<String> = (0..20).map(|i| format!("f{i:02}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut p = pane(&refs);
+    let root = VPath::parse("mem:///").unwrap();
+    p.set_cursor(15);
+    assert_eq!(p.entries()[p.cursor()].path.to_wire(), "mem:///f15");
+    p.anchor_for_relist();
+    let f = |n: &str| e(&format!("mem:///{n}"), EntryKind::File);
+    // `f15` is gone; the first page is a scrambled few, the rest follow.
+    p.set_listing(root, vec![f("f19"), f("f02"), f("f17"), f("f03")]);
+    let rest: Vec<Entry> = (0..20)
+        .filter(|i| ![2, 3, 15, 17, 19].contains(i))
+        .map(|i| f(&format!("f{i:02}")))
+        .collect();
+    let (one, two) = rest.split_at(7);
+    p.extend(one.to_vec());
+    p.extend(two.to_vec());
+    assert_eq!(p.entries()[p.cursor()].path.to_wire(), "mem:///f16");
+}
+
+/// The last entry deleted: there is no successor, so the cursor lands on the
+/// new last one — the one before it.
+#[test]
+fn a_relist_without_the_last_entry_lands_on_the_one_before() {
+    let mut p = pane(&["a", "b", "c"]);
+    p.set_cursor(2);
+    p.anchor_for_relist();
+    let f = |n: &str| e(&format!("mem:///{n}"), EntryKind::File);
+    p.set_listing(VPath::parse("mem:///").unwrap(), vec![f("b"), f("a")]);
+    assert_eq!(p.entries()[p.cursor()].path.to_wire(), "mem:///b");
+}
+
 /// The marked names, in order, to read an assertion at a glance.
 fn marked(p: &PaneState) -> Vec<String> {
     p.marked_entries()

@@ -75,11 +75,9 @@ pub struct Facts {
     pub viewable: bool,
     /// Exactly one entry will be renamed.
     ///
-    /// Not "exactly one entry is selected", because the two frontends TARGET
-    /// differently: the GUI's rename refuses a multiple selection, while the
-    /// TUI's renames the entry under the CURSOR and ignores the marks
-    /// entirely. Same shape as [`Facts::enterable`] — the table cannot know, so
-    /// the caller says. The field is deliberately about the rename and not
+    /// Not "exactly one entry is selected": both frontends rename the entry
+    /// under the CURSOR and ignore the marks entirely. Same shape as
+    /// [`Facts::enterable`] — the table cannot know, so the caller says. The field is deliberately about the rename and not
     /// about the selection: a generic `single` read by this one arm invited the
     /// TUI to fill it from its marked set, which dimmed `pane.rename` for a
     /// batch the TUI renames one entry of quite happily.

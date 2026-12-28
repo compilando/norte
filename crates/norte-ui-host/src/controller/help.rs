@@ -328,7 +328,9 @@ impl State {
             // and dimming F3 over one said "this does not apply" about a key
             // that works. The two spots move together.
             viewable: entry.is_some_and(|e| e.kind != EntryKind::Dir),
-            rename_single: slot.pane.marks_len() <= 1,
+            // Rename takes the cursor's entry and ignores the marks, as in
+            // the TUI (`request_rename`).
+            rename_single: true,
             source_read_only: self.solo_read(self.active()),
             dest_read_only: self.slot_dest().is_ok_and(|dest| self.solo_read(dest)),
             // `degraded` in the table means the session runs UNENCRYPTED,

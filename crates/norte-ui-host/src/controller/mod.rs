@@ -4091,9 +4091,7 @@ impl State {
                 // invent a mark.
                 let mut marks = std::mem::take(&mut target_slot.marks_to_restore);
                 if keep {
-                    if let Some(sel) = target_slot.pane.selected().map(|e| e.path.clone()) {
-                        target_slot.pane.set_pending_focus(sel);
-                    }
+                    target_slot.pane.anchor_for_relist();
                     target_slot.pane.remember_cursor();
                     if target_slot.pane.marks_len() > 0 {
                         marks = target_slot.pane.marked_paths();

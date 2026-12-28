@@ -324,6 +324,12 @@ pub struct PaneState {
     /// not bring, and the path the cursor sat on instead: a later page
     /// ([`Self::extend`]) lands it, unless the reader moved meanwhile.
     seek: Option<(VPath, Option<VPath>)>,
+    /// The entry [`Self::anchor_for_relist`] saw under the cursor: while
+    /// [`Self::seek`] waits for it, the cursor sits on the entry that sorts
+    /// right after it, which is the orthodox landing once it was deleted.
+    seek_near: Option<Entry>,
+    /// See [`Self::anchor_for_relist`]; consumed by the next listing.
+    relist_near: Option<Entry>,
     /// See [`Self::land_on_created`].
     land_on: Option<VPath>,
     /// The listing's chosen sort order (#108 L7). Default = name/asc/dirs-
@@ -431,6 +437,8 @@ impl PaneState {
             cursor_memory: Vec::new(),
             pending_focus: None,
             seek: None,
+            seek_near: None,
+            relist_near: None,
             land_on: None,
             show_hidden: true,
             hidden_stash: Vec::new(),
@@ -845,6 +853,8 @@ impl PaneState {
         // The hint is still CONSUMED: kept, it would survive into the next
         // real listing and land that one on a row asked for long before.
         self.seek = None;
+        self.seek_near = None;
+        let near = self.relist_near.take();
         let restored = if self.results.is_some() {
             self.pending_focus = None;
             None
@@ -869,8 +879,13 @@ impl PaneState {
                 // Not on this page: a paginated listing may bring it later
                 // (`extend`), in `readdir` order.
                 self.seek = wanted.into_iter().next().map(|w| (w, None));
+                if self.seek.is_some() {
+                    self.seek_near = near;
+                }
             }
-            found.or_else(|| remembered.map(|(row, _)| row))
+            found
+                .or_else(|| self.successor_of_near())
+                .or_else(|| remembered.map(|(row, _)| row))
         };
         if let Some(i) = restored {
             self.set_cursor(i);
@@ -894,6 +909,30 @@ impl PaneState {
             self.land_on = None;
             self.set_cursor(i);
         }
+    }
+
+    /// The row of the first entry that sorts at or after [`Self::seek_near`]
+    /// — clamped to the last, so a deleted last entry lands on the new last.
+    /// `None` without one, or over a listing with no real rows.
+    fn successor_of_near(&self) -> Option<usize> {
+        let near = self.seek_near.as_ref()?;
+        let key = crate::sort::sort_key(near);
+        let skip = usize::from(self.has_parent_row());
+        let len = self.entries.len().min(self.sort_keys.len());
+        if len <= skip {
+            return None;
+        }
+        let (mut lo, mut hi) = (skip, len);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let at = (&self.sort_keys[mid], &self.entries[mid]);
+            if crate::sort::cmp_keyed_with(at, (&key, near), &self.sort).is_lt() {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(lo.min(len - 1))
     }
 
     /// Marks the pane as loading `dir`: empty entries, `loading=true`, no
@@ -1457,6 +1496,18 @@ impl PaneState {
         self.pending_focus = Some(child);
     }
 
+    /// Before re-reading THIS folder: the next [`Self::set_listing`] keeps
+    /// the cursor on the entry under it, and if that entry is gone (deleted,
+    /// moved away) on the one that followed it. The re-read may come in
+    /// pages, so both are re-tried as each one lands ([`Self::extend`]).
+    pub fn anchor_for_relist(&mut self) {
+        let Some(entry) = self.selected().cloned() else {
+            return;
+        };
+        self.pending_focus = Some(entry.path.clone());
+        self.relist_near = Some(entry);
+    }
+
     /// A folder (or file) this pane just CREATED: the first listing of the
     /// SAME directory that contains `path` puts the cursor on it — through
     /// [`Self::refill`] or [`Self::set_listing`], ahead of any pending focus
@@ -1476,6 +1527,7 @@ impl PaneState {
     /// this on the `cd`'s error branch.
     pub fn clear_pending_focus(&mut self) {
         self.pending_focus = None;
+        self.relist_near = None;
     }
 
     /// Marks/unmarks the pane as loading WITHOUT touching the rest of the
@@ -1509,6 +1561,9 @@ impl PaneState {
             .take()
             .filter(|(_, sat)| *sat == under)
             .map(|(want, _)| want);
+        if seek.is_none() {
+            self.seek_near = None;
+        }
         // The cursor AT THE TOP anchors to its POSITION, not the path: a
         // paginated dir's first page arrives in `readdir` order (FS hash),
         // so its first element once sorted is arbitrary. Anchoring it by
@@ -1547,7 +1602,11 @@ impl PaneState {
         if let Some(want) = seek {
             if let Some(i) = self.entries.iter().position(|e| e.path == want) {
                 self.cursor = i;
+                self.seek_near = None;
             } else {
+                if let Some(i) = self.successor_of_near() {
+                    self.cursor = i;
+                }
                 let sat = self.entries.get(self.cursor).map(|e| e.path.clone());
                 self.seek = Some((want, sat));
             }
@@ -1571,6 +1630,7 @@ impl PaneState {
     /// marks it omits.
     pub fn refill(&mut self, entries: Vec<Entry>) {
         self.seek = None;
+        self.seek_near = None;
         self.end_results();
         self.replace_entries_keeping(entries);
     }
