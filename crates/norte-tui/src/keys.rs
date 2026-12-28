@@ -1121,6 +1121,7 @@ pub async fn on_key(
                     PromptKind::TransferName => {
                         if let Some((kind, from, dest)) = app.transfer_name_confirm() {
                             let source = from.clone();
+                            let landing = dest.clone();
                             // Closes ONLY if it was queued
                             // (MINOR-1 discipline from #104): a
                             // failed submit keeps the name; the
@@ -1139,6 +1140,13 @@ pub async fn on_key(
                                 // results tab: the SOURCE leaves the tab
                                 // once it is gone (C11).
                                 if kind == crate::app::TransferKind::Move {
+                                    // A rename: the cursor follows the
+                                    // entry to its new name, wherever the
+                                    // order puts it.
+                                    let pane = app.focused_mut();
+                                    if landing.parent().as_ref() == Some(pane.dir()) {
+                                        pane.land_on_created(landing);
+                                    }
                                     crate::mutations::expect_gone_from_results(app, source);
                                 }
                                 app.transfer_name_submitted();

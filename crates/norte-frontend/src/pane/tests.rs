@@ -1219,6 +1219,21 @@ fn a_relist_without_the_cursor_entry_lands_on_its_successor_across_pages() {
     assert_eq!(p.entries()[p.cursor()].path.to_wire(), "mem:///f16");
 }
 
+/// A renamed entry whose new name comes on a LATER page of the re-read: the
+/// cursor still lands on it, not on the old name's neighbour.
+#[test]
+fn a_renamed_entry_on_a_later_page_takes_the_cursor() {
+    let mut p = pane(&["a", "b", "c", "d"]);
+    p.set_cursor(1);
+    p.land_on_created(VPath::parse("mem:///z").unwrap());
+    p.anchor_for_relist();
+    let f = |n: &str| e(&format!("mem:///{n}"), EntryKind::File);
+    p.set_listing(VPath::parse("mem:///").unwrap(), vec![f("c"), f("a")]);
+    assert_eq!(p.entries()[p.cursor()].path.to_wire(), "mem:///c");
+    p.extend(vec![f("z"), f("d")]);
+    assert_eq!(p.entries()[p.cursor()].path.to_wire(), "mem:///z");
+}
+
 /// The last entry deleted: there is no successor, so the cursor lands on the
 /// new last one — the one before it.
 #[test]

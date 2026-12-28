@@ -29,6 +29,9 @@ independently through `PROTOCOL_VERSION`.
 - **Rename works with several files marked.** In the window it was
   refused; now it renames the file under the cursor, as the terminal
   always did.
+- **After a rename, the cursor follows the file to its new name.** In the
+  window and the terminal it stayed on whatever file took the old name's
+  place in the order.
 
 ## [1.0.0-beta.7] - 2026-12-27
 
