@@ -32,6 +32,9 @@ independently through `PROTOCOL_VERSION`.
 - **After a rename, the cursor follows the file to its new name.** In the
   window and the terminal it stayed on whatever file took the old name's
   place in the order.
+- **A split pane can be closed with the mouse.** Its header shows a `×` on
+  hover, and right-clicking the empty part of a listing offers **Close
+  panel**, as Alt+X already did. The last listing still cannot be closed.
 
 ## [1.0.0-beta.7] - 2026-12-27
 

@@ -813,8 +813,9 @@ body {
   align-items: center;
 }
 
-.slot:not([data-kind="browser"]):not([data-kind="status"]):not([data-kind="tasks"]):hover
-  > .slot-actions {
+/* Listings too: a split made by mistake is closed with the mouse. Closing the
+   last listing is refused by the host, with a message. */
+.slot:not([data-kind="status"]):not([data-kind="tasks"]):hover > .slot-actions {
   display: flex;
 }
 
