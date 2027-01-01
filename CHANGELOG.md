@@ -7,6 +7,8 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+## [1.0.0-beta.8] - 2027-01-01
+
 ### Added
 
 - **A real first-run welcome.** The small box over empty listings is
@@ -9196,7 +9198,8 @@ and some daemon/socket tests are only available in CI environments.
 - Writes inside ZIP archives; list, restore, and purge operations for logical
   trash; and the M5 GUI.
 
-[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.7...HEAD
+[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.8...HEAD
+[1.0.0-beta.8]: https://github.com/compilando/norte/compare/v1.0.0-beta.7...v1.0.0-beta.8
 [1.0.0-beta.7]: https://github.com/compilando/norte/compare/v1.0.0-beta.6...v1.0.0-beta.7
 [1.0.0-beta.6]: https://github.com/compilando/norte/compare/v1.0.0-beta.5...v1.0.0-beta.6
 [1.0.0-beta.5]: https://github.com/compilando/norte/compare/v1.0.0-beta.4...v1.0.0-beta.5
