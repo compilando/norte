@@ -150,6 +150,10 @@ impl Subshell {
             norte_frontend::shell::LEVEL_VAR,
             norte_frontend::shell::next_norte_level(),
         );
+        // The reader's shell, not an agent's (`scrub_child_env`).
+        for name in norte_frontend::shell::agent_vars() {
+            cmd.env_remove(name);
+        }
         let child = pair
             .slave
             .spawn_command(cmd)

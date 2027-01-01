@@ -592,6 +592,9 @@ fn launch(
     if let Some(d) = cwd {
         cmd.current_dir(d);
     }
+    // The reader's environment, not that of whoever started the window (an
+    // AI agent's markers, its `$SHELL`): the terminal opened here is theirs.
+    norte_frontend::shell::scrub_child_env(&mut cmd);
     // Its own process group, as the terminal's launches: a Ctrl+C or a
     // hangup aimed at the window does not take the launched program along.
     #[cfg(unix)]

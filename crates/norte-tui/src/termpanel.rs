@@ -157,6 +157,7 @@ pub fn open(
                 norte_frontend::shell::LEVEL_VAR.into(),
                 norte_frontend::shell::next_norte_level().into(),
             )],
+            unset: &norte_frontend::shell::agent_vars(),
         },
         // The same table the subshell answers with: a terminal query gets
         // the same answer no matter where it comes from.

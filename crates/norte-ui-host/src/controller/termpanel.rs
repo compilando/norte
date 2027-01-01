@@ -1019,6 +1019,7 @@ fn start(
                 norte_frontend::shell::LEVEL_VAR.into(),
                 norte_frontend::shell::next_norte_level().into(),
             )],
+            unset: &norte_frontend::shell::agent_vars(),
         },
         norte_frontend::subshell::terminal_reply,
     )
