@@ -179,7 +179,10 @@ export function paintWizard(this: Screen, wizard: WizardView | null): void {
   if (root === null) {
     root = doc.createElement("div");
     root.id = "wizard";
-    doc.body.append(root);
+    // BEFORE the dialogs: among positioned layers document order rules,
+    // and a question that arrives while the welcome is up (an agent's
+    // approval) must be seen, not answered blind by a key typed here.
+    this.dialogsRoot.before(root);
   }
   const onPaste = welcomePastes.get(root);
   if (wizard === null) {
@@ -194,6 +197,11 @@ export function paintWizard(this: Screen, wizard: WizardView | null): void {
   }
   if (onPaste === undefined) {
     const paste = (e: ClipboardEvent): void => {
+      // A real field (a dialog's on top) keeps its own paste.
+      const target = e.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+        return;
+      }
       e.preventDefault();
       const text = e.clipboardData?.getData("text/plain") ?? "";
       if (text !== "") {

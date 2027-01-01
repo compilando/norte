@@ -226,3 +226,93 @@ async fn reload_keeps_the_step() {
     let w = snapshot_until(&h, &mut sub, "the welcome", |s| s.wizard.clone()).await;
     assert_eq!(current(&w), PANELS);
 }
+
+/// With the language pinned (`--lang`), the list shows one step fewer: a
+/// click sends the index SHOWN, and must land on that step, not on the
+/// one at that index of the full list.
+#[tokio::test]
+async fn a_click_on_a_step_with_the_language_pinned_lands_on_it() {
+    norte_i18n::start(Some(norte_i18n::Lang::Es), None);
+    let root = tempfile::tempdir().expect("temp");
+    let (h, _snap) = host_with_layers(root.path()).await;
+    let mut sub = h.subscribe();
+    h.dispatch(UiAction::WizardOpen).await.expect("host alive");
+    // Welcome, Look, Panels…: no Language.
+    for _ in 0..2 {
+        h.dispatch(press("Enter")).await.expect("host alive");
+    }
+    on_step(&h, &mut sub, 2).await;
+    h.dispatch(UiAction::WizardJump { step: 1 })
+        .await
+        .expect("host alive");
+    on_step(&h, &mut sub, 1).await;
+}
+
+/// A dialog that opens while the welcome is up is answered by the dialog,
+/// never by the key field: a paste then must not land in the AI key.
+#[tokio::test]
+async fn a_paste_with_a_dialog_open_never_reaches_the_key() {
+    let root = tempfile::tempdir().expect("temp");
+    let (h, _snap) = host_with_layers(root.path()).await;
+    let mut sub = h.subscribe();
+    super::search::run_by_palette(&h, &mut sub, "app.setup-reset").await;
+    assert_eq!(next_dialogs(&mut sub).await.len(), 1);
+    h.dispatch(UiAction::WizardOpen).await.expect("host alive");
+    for _ in 0..5 {
+        h.dispatch(UiAction::WizardButton {
+            button: "next".to_owned(),
+        })
+        .await
+        .expect("host alive");
+    }
+    h.dispatch(UiAction::WizardActivateRow { row: 1 })
+        .await
+        .expect("host alive");
+    let w = snapshot_until(&h, &mut sub, "the key field", |s| {
+        s.wizard.clone().filter(|w| w.field.is_some())
+    })
+    .await;
+    assert_eq!(w.field.as_ref().map(|f| f.masked.as_str()), Some(""));
+    h.dispatch(UiAction::WizardType {
+        secret: WizardSecret("hunter2".to_owned()),
+    })
+    .await
+    .expect("host alive");
+    settle().await;
+    super::search::drain_snapshots(&mut sub).await;
+    h.dispatch(UiAction::Resync).await.expect("host alive");
+    let snap = next_snapshot(&mut sub).await;
+    let w = snap.wizard.expect("welcome");
+    assert_eq!(w.field.map(|f| f.masked), Some(String::new()));
+    assert_eq!(snap.dialogs.len(), 1, "the question is still there");
+}
+
+/// A read-only window refuses the reset even from the menu, which does not
+/// go through the keymap's filter.
+#[tokio::test]
+async fn a_read_only_window_refuses_the_reset_from_the_menu() {
+    let (h, _snap) = super::orders::host_read_only(fake_tree()).await;
+    let mut sub = h.subscribe();
+    let (menu, row) = norte_frontend::menu::MENUS
+        .iter()
+        .enumerate()
+        .find_map(|(m, menu)| {
+            menu.items()
+                .position(|c| c == "app.setup-reset")
+                .map(|r| (m, r))
+        })
+        .expect("the menu bar offers the reset");
+    h.dispatch(UiAction::MenuOpen {
+        menu: u32::try_from(menu).expect("fits"),
+    })
+    .await
+    .expect("host alive");
+    h.dispatch(UiAction::MenuActivateRow {
+        row: u32::try_from(row).expect("fits"),
+    })
+    .await
+    .expect("host alive");
+    h.dispatch(UiAction::Resync).await.expect("host alive");
+    let snap = next_snapshot(&mut sub).await;
+    assert!(snap.dialogs.is_empty(), "no reset question in read-only");
+}

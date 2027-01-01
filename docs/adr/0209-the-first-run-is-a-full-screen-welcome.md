@@ -57,7 +57,10 @@ What the welcome decides:
   Enter cancels, as removing a favorite does. It then calls
   `norte_config::reset_keeping_favorites`: a `norte.toml.bak-<stamp>`
   backup (refused if that name exists), a new file holding only
-  `[[hotlist]]`, then the welcome on the defaults. Both commands are in
+  `[[hotlist]]` and what narrows the assistant (`[ai]` `local_only`,
+  `commands`, `denied_prefixes`: a deny never disappears, ADR 0035),
+  then the welcome on the defaults. Read-only windows refuse it, menu
+  included. Both commands are in
   the Help menu and the palette, and no preset binds them.
 - **The polling notice goes to the log.** Polling still reloads, so the
   reader has nothing to do about it.

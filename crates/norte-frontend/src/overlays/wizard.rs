@@ -312,6 +312,8 @@ pub struct Wizard {
     choices: Choices,
     current_theme: String,
     current_layout: String,
+    /// The Panels row the step opened on: confirming it changes nothing.
+    panels_start: usize,
 }
 
 fn idx(step: Step) -> usize {
@@ -368,6 +370,7 @@ impl Wizard {
             choices: Choices::default(),
             current_theme: init.current_theme,
             current_layout,
+            panels_start: cursor[idx(Step::Panels)],
         }
     }
 
@@ -835,6 +838,8 @@ impl Wizard {
             }
             Button::Skip => self.dismiss(),
             Button::Test => match self.assistant.dialog.as_mut() {
+                // One at a time: each is a call to a paid provider.
+                Some(d) if d.test == TestState::Running => Outcome::Continue,
                 Some(d) => {
                     d.test = TestState::Running;
                     let (spec, key) = d.test_request();
@@ -876,7 +881,11 @@ impl Wizard {
             }
             Step::Panels => {
                 let l = self.layout_rows().get(cur).copied().unwrap_or("");
-                self.choices.layout = (!l.is_empty()).then(|| l.to_owned());
+                // The row it opened on is what is in use — maybe split or
+                // rearranged since: re-applying the factory preset would
+                // wipe that, so it writes nothing.
+                self.choices.layout =
+                    (!l.is_empty() && cur != self.panels_start).then(|| l.to_owned());
                 // A layout named after a manager brings its keys along —
                 // only when it was CHOSEN: walking past the default must not
                 // take a vim reader's keys away.
@@ -943,7 +952,11 @@ impl Wizard {
                 keep_theme: self.current_theme.clone(),
             }
         } else {
-            Outcome::Done(self.choices.clone())
+            let mut c = self.choices.clone();
+            // Look not confirmed yet: the theme in use, never a default
+            // written over it.
+            c.theme.get_or_insert_with(|| self.current_theme.clone());
+            Outcome::Done(c)
         }
     }
 }
@@ -1089,9 +1102,89 @@ mod tests {
         };
         assert_eq!(c.theme.as_deref(), Some("nord"));
         assert_eq!(c.preset.as_deref(), Some("vim"));
-        assert_eq!(c.layout.as_deref(), Some("orthodox"));
+        assert_eq!(c.layout, None, "the starting row, confirmed: untouched");
         assert_eq!(c.updates, None, "never reached Privacy");
         assert!(c.ai.is_none());
+    }
+
+    /// Enter-through keeps everything: a confirmed Panels row that is the
+    /// one the step opened on must not re-apply a factory preset over a
+    /// split or customised arrangement.
+    #[test]
+    fn enter_through_panels_writes_no_layout() {
+        for current in [None, Some("krusader")] {
+            let mut w = Wizard::new(WizardInit {
+                current_layout: current.map(str::to_owned),
+                ..init()
+            });
+            walk_to(&mut w, Step::Keys);
+            assert_eq!(w.choices.layout, None, "from {current:?}");
+        }
+        // Leaving a custom tree for orthodox is a CHANGE, and written.
+        let mut w = Wizard::new(WizardInit {
+            current_layout: Some("mine".into()),
+            ..init()
+        });
+        walk_to(&mut w, Step::Panels);
+        let _ = w.activate_row(2); // keep, simple, orthodox
+        assert_eq!(w.choices.layout.as_deref(), Some("orthodox"));
+    }
+
+    /// Test pressed again while one runs starts nothing: each press is a
+    /// call to a paid provider, and the window cannot cancel the first.
+    #[test]
+    fn test_pressed_while_running_sends_nothing() {
+        let mut w = Wizard::new(init());
+        walk_to(&mut w, Step::Assistant);
+        let _ = w.activate_row(1);
+        w.type_char('k');
+        assert!(matches!(w.press(Button::Test), Outcome::Test(..)));
+        assert_eq!(w.press(Button::Test), Outcome::Continue);
+    }
+
+    /// Esc past the first step, before Look was confirmed, must not write
+    /// `theme = "default"` over the theme in use.
+    #[test]
+    fn esc_before_look_keeps_the_current_theme() {
+        let mut w = Wizard::new(WizardInit {
+            current_theme: "nord".into(),
+            ..init()
+        });
+        let _ = w.confirm(); // Welcome → Language
+        let Outcome::Done(c) = w.dismiss() else {
+            panic!("Done")
+        };
+        assert_eq!(c.theme.as_deref(), Some("nord"));
+    }
+
+    /// A test answer for a form that is no longer waiting for one (the
+    /// reader went back, picked another provider, edited the key) is
+    /// dropped: it must not pick the old provider's model.
+    #[test]
+    fn a_stale_test_result_is_dropped() {
+        use norte_proto::methods::AiModel;
+        let passed = AiProviderTestResult::Ok {
+            models: vec![AiModel { id: "gpt".into() }],
+            reads_documents: false,
+            reads_images: false,
+            is_local: false,
+        };
+        let mut w = Wizard::new(init());
+        walk_to(&mut w, Step::Assistant);
+        let _ = w.activate_row(1);
+        w.type_char('k');
+        w.apply_test(&passed); // never asked
+        let d = w.assistant.dialog.as_ref().expect("form");
+        assert_eq!(d.test, TestState::Idle);
+        assert!(d.model.is_empty());
+        // Asked, then the key edited: the running test no longer applies.
+        let _ = w.press(Button::Test);
+        assert_eq!(w.focus(), Focus::Field, "Backspace goes to the key");
+        w.back(); // Backspace in the key field: one character off
+        w.apply_test(&passed);
+        let d = w.assistant.dialog.as_ref().expect("form");
+        assert_eq!(d.test, TestState::Idle);
+        assert!(d.model.is_empty());
     }
 
     #[test]

@@ -7,7 +7,7 @@
 // other `controller` modules (ADR 0086).
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use norte_frontend::wizard::{Button, Outcome, Step, Wizard, WizardInit};
+use norte_frontend::wizard::{Button, Outcome, Wizard, WizardInit};
 
 /// The miniature's grid: the renderer scales it to the room it has.
 const PREVIEW_W: u16 = 120;
@@ -500,7 +500,10 @@ impl State {
         let Some(w) = self.wizard.as_mut() else {
             return (Self::stale(StaleAction::Modal), Vec::new());
         };
-        if let Some(s) = usize::try_from(step).ok().and_then(|i| Step::ALL.get(i)) {
+        // The index is into the steps SHOWN: with the language pinned
+        // there is one fewer than `Step::ALL`.
+        let shown = w.steps(self.lang);
+        if let Some((s, ..)) = usize::try_from(step).ok().and_then(|i| shown.get(i)) {
             w.jump(*s);
         }
         (self.applied(), vec![self.parche_wizard()])
@@ -530,6 +533,11 @@ impl State {
         let Some(w) = self.wizard.as_mut() else {
             return (Self::stale(StaleAction::Modal), Vec::new());
         };
+        // A dialog on top owns what is typed: a passphrase pasted for it
+        // must not end up in the AI key (and from there in the keyring).
+        if !self.dialogs.is_empty() {
+            return (Self::stale(StaleAction::Modal), Vec::new());
+        }
         w.paste(text);
         (self.applied(), vec![self.parche_wizard()])
     }

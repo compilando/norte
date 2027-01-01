@@ -8256,6 +8256,32 @@ describe("the first-run welcome", () => {
     expect(document.querySelectorAll(".welcome-step-back")).toHaveLength(1);
   });
 
+  it("sits before the dialogs, so a question that arrives is painted on top", () => {
+    const { screen } = mount();
+    screen.paint(withWelcome());
+    const root = document.getElementById("wizard");
+    expect(root).not.toBeNull();
+    expect(
+      (root?.compareDocumentPosition(screen.dialogsRoot) ?? 0) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("leaves a paste into a field alone: a dialog's passphrase is not the key", () => {
+    const { screen, sent } = mount();
+    screen.paint(withWelcome());
+    const input = document.createElement("input");
+    document.body.append(input);
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", {
+      value: { getData: () => "passphrase" },
+    });
+    input.dispatchEvent(paste);
+    expect(sent).toEqual([]);
+    expect(paste.defaultPrevented).toBe(false);
+    input.remove();
+  });
+
   it("holds no key: the field is bullets and a paste goes to the host", () => {
     const { screen, sent } = mount();
     screen.paint(withWelcome());

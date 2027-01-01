@@ -160,8 +160,9 @@ pub fn persist_set_at(
     Ok(path)
 }
 
-/// Starts the user file over, keeping only the favorites (`[[hotlist]]`):
-/// the first-run reset (`app.setup-reset`). The old file is COPIED to
+/// Starts the user file over, keeping only the favorites (`[[hotlist]]`)
+/// and the assistant's limits (`[ai]` `local_only`, `commands`,
+/// `denied_prefixes`): the first-run reset (`app.setup-reset`). The old file is COPIED to
 /// `norte.toml.bak-<stamp>` first and then replaced atomically, so there is
 /// never a moment without a file, and a reader who regrets it has it all.
 /// Keyring secrets, profiles and keymaps live elsewhere and are untouched.
@@ -206,6 +207,20 @@ pub fn reset_keeping_favorites(dir: &Path, stamp: &str) -> std::io::Result<Optio
     }
     std::fs::copy(&path, &backup)?;
     let mut fresh = toml_edit::DocumentMut::new();
+    // What NARROWS the assistant survives: a deny never disappears
+    // (ADR 0035), and a reset followed by the welcome turning the
+    // assistant back on must not widen what it reaches.
+    if let Some(ai) = old.get("ai").and_then(toml_edit::Item::as_table_like) {
+        let mut kept = toml_edit::Table::new();
+        for key in ["local_only", "commands", "denied_prefixes"] {
+            if let Some(v) = ai.get(key) {
+                kept.insert(key, v.clone());
+            }
+        }
+        if !kept.is_empty() {
+            fresh.insert("ai", toml_edit::Item::Table(kept));
+        }
+    }
     if let Some(hotlist) = old.get("hotlist") {
         fresh.insert("hotlist", hotlist.clone());
     }
@@ -6627,6 +6642,26 @@ mod reset_tests {
         assert!(now.contains("name = \"work\""), "{now}");
         assert!(now.contains("name = \"src\""), "{now}");
         assert!(!now.contains("theme"), "{now}");
+    }
+
+    /// A deny never disappears (ADR 0035): what NARROWS the assistant
+    /// survives a reset, while enabling it and its providers do not.
+    #[test]
+    fn reset_keeps_the_assistants_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("norte.toml"),
+            "[ai]\nenabled = true\nlocal_only = true\ncommands = \"off\"\n\
+             denied_prefixes = [\"/home/ada/private\"]\nchat_provider = \"a\"\n",
+        )
+        .unwrap();
+        reset_keeping_favorites(dir.path(), STAMP).unwrap().unwrap();
+        let now = std::fs::read_to_string(dir.path().join("norte.toml")).unwrap();
+        assert!(now.contains("/home/ada/private"), "{now}");
+        assert!(now.contains("local_only = true"), "{now}");
+        assert!(now.contains("commands = \"off\""), "{now}");
+        assert!(!now.contains("enabled"), "{now}");
+        assert!(!now.contains("chat_provider"), "{now}");
     }
 
     #[test]

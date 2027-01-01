@@ -41,7 +41,8 @@ eliges. {{cmd:app.setup}} (en el menú Ayuda) la vuelve a abrir sobre lo que
 usas ahora; `esc` conserva lo que aún no hayas cambiado.
 
 {{cmd:app.setup-reset}} deja tu `norte.toml` como nuevo y luego abre la
-bienvenida. Tus favoritos se quedan, y antes se guarda el fichero viejo a su
+bienvenida. Tus favoritos se quedan, y también los límites del asistente
+(carpetas vetadas, solo local, órdenes); antes se guarda el fichero viejo a su
 lado como `norte.toml.bak-<fecha>`. Pregunta antes de hacer nada, e Intro
 responde que no: solo restablece la tecla que nombra la pregunta.
 

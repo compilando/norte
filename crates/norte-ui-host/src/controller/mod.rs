@@ -2808,13 +2808,6 @@ impl FollowUp {
     }
 }
 
-/// The Fluent key for a LOCAL io error.
-///
-/// The KEY and not the text: the host localizes with ITS OWN language
-/// (`norte_i18n::t_in`), not the process's. And never the system's `Display`,
-/// which the OS translates on a whim — "Permission denied (os error 13)" is
-/// not a norte message (#73). The mapping is the terminal's too
-/// ([`norte_frontend::error::io_error_key`]).
 /// What `app.setup-reset` comes back with: where the old file went (none =
 /// there was no file) and the configuration reread, or the error's text.
 type SetupResetResult = Result<
@@ -2825,6 +2818,13 @@ type SetupResetResult = Result<
     String,
 >;
 
+/// The Fluent key for a LOCAL io error.
+///
+/// The KEY and not the text: the host localizes with ITS OWN language
+/// (`norte_i18n::t_in`), not the process's. And never the system's `Display`,
+/// which the OS translates on a whim — "Permission denied (os error 13)" is
+/// not a norte message (#73). The mapping is the terminal's too
+/// ([`norte_frontend::error::io_error_key`]).
 fn io_key(e: &std::io::Error) -> &'static str {
     norte_frontend::error::io_error_key(e)
 }

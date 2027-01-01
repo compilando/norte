@@ -19,7 +19,8 @@ independently through `PROTOCOL_VERSION`.
 - **Run the welcome again, or start over.** The Help menu has "Run the
   welcome again" (`app.setup`) and "Reset settings and start over…"
   (`app.setup-reset`).
-  The reset asks first, and Enter answers no. It keeps your favorites,
+  The reset asks first, and Enter answers no. It keeps your favorites
+  and the assistant's limits (denied folders, local only, commands),
   saves the old `norte.toml` next to it as `norte.toml.bak-<date>`, and
   then opens the welcome (ADR 0209).
 

@@ -214,6 +214,9 @@ impl State {
             // Phase 9: the handoff writes the session, releases it and closes
             // the window. None of the three are done by a read-only one.
             | Effect::Handoff
+            // Rewrites the user's `norte.toml`; the Help menu reaches it
+            // without the keymap's filter (ADR 0209).
+            | Effect::SetupReset
                 if self.effects == crate::commands::Effects::SoloRead =>
             {
                 Self::no_mutates()

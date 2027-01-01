@@ -41,7 +41,8 @@ keys, the assistant and updates, with a preview of what you are choosing.
 `esc` keeps whatever you have not changed yet.
 
 {{cmd:app.setup-reset}} starts your `norte.toml` over and then opens the
-welcome. Your favorites stay, and the old file is kept next to it as
+welcome. Your favorites stay, and so do the assistant's limits (denied
+folders, local only, commands); the old file is kept next to it as
 `norte.toml.bak-<date>` first. It asks before doing anything, and Enter
 answers no: only the key the question names resets.
 

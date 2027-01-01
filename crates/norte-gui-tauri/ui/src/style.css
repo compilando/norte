@@ -1709,11 +1709,14 @@ button.status-item:hover {
 
 /* The first-run welcome (ADR 0209): a SCREEN, not a popup — it covers the
    whole window with the theme's own background, so nothing under it reads
-   as the app having failed to load. Steps | step | miniature. */
+   as the app having failed to load. Steps | step | miniature. No z-index,
+   as everywhere here: it sits BEFORE #dialogs in the document, so a
+   question that arrives while it is up (an agent's approval) is painted
+   on top and seen — hidden under it, a letter typed for the key would
+   answer it unseen. */
 #wizard[data-open="true"] {
   position: fixed;
   inset: 0;
-  z-index: 50;
   background: var(--bg);
   color: var(--fg);
 }
