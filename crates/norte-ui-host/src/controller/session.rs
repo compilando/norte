@@ -104,6 +104,19 @@ impl State {
             }
         }
         self.apply_session(&body);
+        // Back to the listing that had the keys; the shared key only when
+        // the layout came from it too, since the terminal numbers its own.
+        let focus_key = if body.layouts.contains_key(&own_key) {
+            own_key.clone()
+        } else {
+            self.session_key()
+        };
+        if let Some(&id) = body.focus.get(&focus_key)
+            && self.slots.contains_key(&id)
+        {
+            self.roles.set(RoleId::Active, SlotId(id));
+            self.reconciles_roles();
+        }
         self.palette_recent.clone_from(&body.palette_recent);
         self.popular = norte_frontend::history::Popular::from_entries(body.popular.clone());
         self.session.known = body.slots.keys().copied().collect();
@@ -652,6 +665,15 @@ impl State {
         );
         if marks {
             body.layouts.insert(self.session_key(), self.tree.clone());
+        }
+        // Which listing had the keys, under this window's key; on a handoff
+        // the terminal takes this layout, so it takes this focus too.
+        body.focus.insert(
+            norte_frontend::session::window_layout_key(&self.session_key()),
+            self.active(),
+        );
+        if marks {
+            body.focus.insert(self.session_key(), self.active());
         }
         body.palette_recent.clone_from(&self.palette_recent);
         body.popular = self.popular.entries().to_vec();

@@ -485,6 +485,9 @@ pub struct SessionUi {
         String,
         std::collections::BTreeMap<String, norte_frontend::layout::Dock>,
     >,
+    /// The focused slot under the other keys (profiles, the window's),
+    /// written back as it came.
+    other_focus: std::collections::BTreeMap<String, u32>,
     /// When each slot was last touched (epoch ms), for the age-based sweep.
     /// Stored instead of stamped at capture time because capturing is not
     /// touching: two captures of the same screen back to back have to
