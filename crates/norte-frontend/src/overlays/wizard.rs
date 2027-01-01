@@ -947,6 +947,22 @@ impl Wizard {
     }
 }
 
+/// `YYYYMMDD-HHMMSS` of `ts` in `tz`: the suffix of the backup
+/// `app.setup-reset` leaves (`norte.toml.bak-<stamp>`). Local time, because
+/// the reader looks for it by when they pressed it.
+#[must_use]
+pub fn backup_stamp(ts: jiff::Timestamp, tz: &jiff::tz::TimeZone) -> String {
+    ts.to_zoned(tz.clone())
+        .strftime("%Y%m%d-%H%M%S")
+        .to_string()
+}
+
+/// [`backup_stamp`] now, in the system's zone.
+#[must_use]
+pub fn backup_stamp_now() -> String {
+    backup_stamp(jiff::Timestamp::now(), &jiff::tz::TimeZone::system())
+}
+
 /// The chords `preset` binds to copy, rename, move down and open the
 /// palette, each with its label in `lang`, as the help pages paint them.
 /// Copy is F5 everywhere (the anchor); the other three are where presets
@@ -1142,6 +1158,13 @@ mod tests {
             panic!("Done: {o:?}")
         };
         assert_eq!(c.updates, Some(false));
+    }
+
+    #[test]
+    fn the_backup_stamp_is_local_and_sortable() {
+        let ts: jiff::Timestamp = "2027-01-01T23:04:05Z".parse().expect("ts");
+        let tz = jiff::tz::TimeZone::fixed(jiff::tz::offset(2));
+        assert_eq!(backup_stamp(ts, &tz), "20270102-010405");
     }
 
     #[test]

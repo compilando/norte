@@ -214,6 +214,8 @@ commands! {
     "app.goto" => AppGoto,
     "app.orders" => AppOrders,
     "app.undo" => AppUndo,
+    "app.setup" => AppSetup,
+    "app.setup-reset" => AppSetupReset,
     "layout.timeline" => LayoutTimeline,
     "layout.search" => LayoutSearch,
     "layout.terminal" => LayoutTerminal,

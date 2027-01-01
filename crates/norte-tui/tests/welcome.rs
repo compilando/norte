@@ -196,3 +196,86 @@ fn a_click_outside_every_zone_does_nothing() {
     assert_eq!(click(&mut app, Rect::new(119, 20, 1, 1)), None);
     assert_eq!(step(&app), Step::Welcome);
 }
+
+/// `app.setup` opens the welcome on what is in use: a reader who runs it
+/// again must not see their layout offered as if they had none.
+#[test]
+fn app_setup_opens_the_welcome_on_current_values() {
+    let dir = tempfile::tempdir().expect("tmp");
+    std::fs::write(
+        dir.path().join("norte.toml"),
+        "[ui]\nlayout = \"krusader\"\n",
+    )
+    .expect("w");
+    let cfg = norte_tui::config::load(&norte_config::Layers {
+        dirs: vec![(dir.path().to_path_buf(), norte_config::Layer::User)],
+    })
+    .expect("cfg");
+    let mut app = app(norte_i18n::Lang::En);
+    app.wizard = None;
+    let init = norte_tui::wizard::init(&app, &cfg);
+    assert_eq!(init.current_layout.as_deref(), Some("krusader"));
+    norte_tui::wizard::open(&mut app, &cfg);
+    assert_eq!(step(&app), Step::Welcome);
+}
+
+/// Enter over the reset question answers no — the favorites' rule: a
+/// stray Enter must not cost the reader their settings.
+#[test]
+fn setup_reset_asks_and_enter_cancels() {
+    use norte_tui::app::{DialogOutcome, Modal, dialog_action};
+    let m = Modal::ConfirmSetupReset;
+    assert_eq!(
+        dialog_action(&m, "dialog.confirm"),
+        Some(DialogOutcome::Cancelled)
+    );
+    assert_eq!(
+        dialog_action(&m, "dialog.cancel"),
+        Some(DialogOutcome::Cancelled)
+    );
+    assert_eq!(
+        dialog_action(&m, "dialog.approve"),
+        Some(DialogOutcome::Confirmed)
+    );
+    assert_eq!(dialog_action(&m, "dialog.newer"), None);
+}
+
+#[tokio::test]
+async fn setup_reset_approved_backs_up_keeps_favorites_and_opens_the_welcome() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let file = dir.path().join("norte.toml");
+    let before = "[ui]\ntheme = \"nord\"\n\n[[hotlist]]\nname = \"w\"\npath = \"file:///w\"\n";
+    std::fs::write(&file, before).expect("w");
+    let mut app = app(norte_i18n::Lang::En);
+    app.wizard = None;
+    norte_tui::wizard::reset_and_open(&mut app, dir.path().to_path_buf(), "20270101-120000".into())
+        .await;
+    let backup = dir.path().join("norte.toml.bak-20270101-120000");
+    assert_eq!(std::fs::read_to_string(&backup).expect("backup"), before);
+    let now = std::fs::read_to_string(&file).expect("file");
+    assert!(
+        now.contains("hotlist") && now.contains("file:///w"),
+        "{now}"
+    );
+    assert!(!now.contains("nord"), "{now}");
+    assert_eq!(step(&app), Step::Welcome);
+    assert!(app.reload_soon);
+    let msg = app.message.clone().expect("said");
+    assert!(msg.contains("norte.toml.bak-20270101-120000"), "{msg}");
+}
+
+/// A second reset in the same second must not overwrite the first backup:
+/// it says so and leaves everything as it was.
+#[tokio::test]
+async fn a_reset_that_cannot_back_up_touches_nothing() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let file = dir.path().join("norte.toml");
+    std::fs::write(&file, "[ui]\ntheme = \"nord\"\n").expect("w");
+    std::fs::write(dir.path().join("norte.toml.bak-x"), "old").expect("w");
+    let mut app = app(norte_i18n::Lang::En);
+    app.wizard = None;
+    norte_tui::wizard::reset_and_open(&mut app, dir.path().to_path_buf(), "x".into()).await;
+    assert!(app.wizard.is_none());
+    assert!(std::fs::read_to_string(&file).expect("f").contains("nord"));
+    assert!(!app.reload_soon);
+}

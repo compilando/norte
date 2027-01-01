@@ -75,6 +75,9 @@
 # `layout.flip` (ADR 0138) is unbound in all seven presets on purpose: the
 # source does not attest it, and it lives on the `[/]` layout button, the
 # Panels menu and the palette.
+#
+# `app.setup`/`app.setup-reset` (ADR 0209) are unbound in all seven: the
+# source attests no key for them; they live in the Help menu and the palette.
 
 # `pane.compare-files` (#312) is left UNBOUND here, and in the other three
 # imported presets, by the same rule that already leaves out

@@ -1028,6 +1028,9 @@ pub async fn dispatch(
         }
         // `undo 1` on one key, through the order's own confirmation.
         Command::AppUndo => crate::orders::undo_last(app, backend).await,
+        // ADR 0209: the welcome again, on what is in use now.
+        Command::AppSetup => crate::wizard::open(app, cfg),
+        Command::AppSetupReset => app.modal = Some(crate::app::Modal::ConfirmSetupReset),
         Command::PaneLink => link_in_other(app, backend).await,
         // `F11` (S3): settings overlay — the rows are born from the CURRENT
         // `cfg` (same criterion as `help_lines`/`app.palette_rows`: rebuilt

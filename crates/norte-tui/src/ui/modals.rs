@@ -657,6 +657,12 @@ fn modal_title_text(
             t("modal-confirm-quit-title"),
             format!("{}\n{}", t("modal-confirm-quit-body"), hints.confirm),
         ),
+        // Only the key that resets is printed; the question says Enter
+        // cancels (the favorites' remove question does the same).
+        Modal::ConfirmSetupReset => (
+            t("setup-reset-title"),
+            format!("{}\n{}", t("setup-reset-ask"), hints.nav_remove),
+        ),
         // ADR 0177: `confirm_text` masks the label, the one untrusted part.
         Modal::ConfirmUserCommand { launch } => (
             t("user-cmd-confirm-title"),

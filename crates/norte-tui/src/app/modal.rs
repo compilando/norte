@@ -410,6 +410,10 @@ pub enum Modal {
     /// next to the dispatch arm): that emergency exit stays immediate in
     /// every overlay, same as before S2.
     ConfirmQuit,
+    /// `app.setup-reset` (ADR 0209): start `norte.toml` over keeping the
+    /// favorites. Only `dialog.approve` resets; Enter cancels, as removing a
+    /// favorite does — a setting lost by a stray Enter is the same accident.
+    ConfirmSetupReset,
     /// Running a user command (ADR 0177) — `confirm = true` in
     /// commands.toml. Confirming queues `launch` (`App::pending_user`);
     /// the run loop starts it. Reuses [`crate::app::ALLOW_CONFIRM`] and the

@@ -606,6 +606,17 @@ pub fn dialog_action(modal: &Modal, cmd: &str) -> Option<DialogOutcome> {
         // M4-IA-2: `SemanticHits` is likewise a decision surface over
         // content the human REQUESTED — Enter navigates to the hit under
         // the cursor, mutates nothing.
+        // Only approve resets: Enter (`dialog.confirm`) answers no.
+        Modal::ConfirmSetupReset => {
+            if !ALLOW_CONFIRM.contains(&cmd) {
+                return None;
+            }
+            Some(if cmd == "dialog.approve" {
+                DialogOutcome::Confirmed
+            } else {
+                DialogOutcome::Cancelled
+            })
+        }
         Modal::ConfirmDelete { .. }
         | Modal::ConfirmTransfer { .. }
         | Modal::ConfirmQuit

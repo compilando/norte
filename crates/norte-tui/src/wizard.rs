@@ -72,6 +72,53 @@ pub fn open(app: &mut App, cfg: &config::LoadedConfig) {
     app.wizard = Some(Wizard::new(init(app, cfg)));
 }
 
+/// `app.setup-reset`, approved: starts `dir/norte.toml` over keeping the
+/// favorites (a backup first), then the welcome on the defaults — which is
+/// what the file now says. The watcher's reload brings the rest of the
+/// screen in line.
+pub async fn reset_and_open(app: &mut App, dir: std::path::PathBuf, stamp: String) {
+    let done =
+        tokio::task::spawn_blocking(move || norte_config::reset_keeping_favorites(&dir, &stamp))
+            .await;
+    app.message = Some(match done {
+        // Lossy for display only (rule 1), masked like any path on screen.
+        Ok(Ok(Some(backup))) => norte_i18n::ta(
+            "setup-reset-done",
+            &[(
+                "backup",
+                &norte_encoding::mask_terminal_hazards(&backup.to_string_lossy()),
+            )],
+        ),
+        Ok(Ok(None)) => t("setup-reset-none"),
+        Ok(Err(e)) => {
+            app.message = Some(norte_i18n::ta(
+                "setup-reset-failed",
+                &[("error", &crate::app::io_error_category(&e))],
+            ));
+            return;
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "the reset did not finish");
+            t("msg-settings-save-crashed")
+        }
+    });
+    app.reload_soon = true;
+    let lang = (norte_i18n::pinned_lang().is_none()).then(norte_i18n::Lang::all);
+    app.wizard = Some(Wizard::new(WizardInit {
+        presets: norte_frontend::keymap::presets::NAMES
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
+        themes: norte_frontend::theme::theme_names(&app.user_themes),
+        languages: lang.unwrap_or_default(),
+        current_lang: Some(norte_i18n::active()),
+        current_preset: "orthodox".to_owned(),
+        current_theme: "default".to_owned(),
+        current_layout: None,
+        icons: true,
+    }));
+}
+
 /// A key with the welcome open. Returns what the run loop must DO (write,
 /// test, close); `None` = it only moved. The theme preview applies to the
 /// `App` at once: what you see while moving is what you are choosing.

@@ -76,7 +76,8 @@ fn modal_context(modal: &Modal) -> &'static str {
         Modal::ConfirmDelete { .. }
         | Modal::ConfirmPluginUninstall { .. }
         | Modal::ConfirmUndoAfter { .. }
-        | Modal::ConfirmTransfer { .. } => "dialog.confirm",
+        | Modal::ConfirmTransfer { .. }
+        | Modal::ConfirmSetupReset => "dialog.confirm",
         Modal::ConfirmQuit => "dialog.quit",
         // ADR 0177: its own page, the one that explains what runs and why it
         // asks.
@@ -202,6 +203,7 @@ pub fn help_over_modal_allowed(modal: &Modal) -> bool {
         | Modal::OrganizePlan { .. }
         | Modal::ConfirmTransfer { .. }
         | Modal::ConfirmQuit
+        | Modal::ConfirmSetupReset
         | Modal::ConfirmUserCommand { .. }
         | Modal::Collision { .. }
         | Modal::ApproveAgentOp { .. }
@@ -345,6 +347,7 @@ mod tests {
                 hash_abbrev: "ab12cd34ef56ab78ab12cd34ef56ab78".into(),
             },
             Modal::ConfirmQuit,
+            Modal::ConfirmSetupReset,
             Modal::ConfirmUserCommand {
                 launch: norte_frontend::user_commands::Launch {
                     id: "optimize-png".into(),
