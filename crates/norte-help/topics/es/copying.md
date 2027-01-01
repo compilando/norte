@@ -88,6 +88,14 @@ listado, así que el diálogo la cuenta mientras lees y la línea aparece al
 terminar la cuenta; cerrar el diálogo la detiene. Un destino que no sabe decir
 su espacio libre no dice nada.
 
+## Un enlace en vez de una copia
+
+{{cmd:pane.link}} crea en el otro panel un enlace simbólico a la entrada bajo el
+cursor, con el mismo nombre. No pregunta nada: nunca sobrescribe —un nombre ya
+ocupado allí es un error— y {{cmd:app.undo}} lo quita. El enlace guarda la ruta
+completa de lo que apunta, así que sigue funcionando aunque luego lo muevas.
+Renómbralo después si quieres otro nombre.
+
 # Toda transferencia es una tarea
 
 Una copia no es una pantalla congelada: informa del progreso, sigue trabajando

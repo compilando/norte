@@ -87,6 +87,14 @@ yours. A folder's size is not in the listing, so the dialog counts it while you
 read, and the line appears when the count ends; closing the dialog stops the
 count. A destination that cannot tell its free space says nothing.
 
+## A link instead of a copy
+
+{{cmd:pane.link}} creates, in the other panel, a symbolic link to the entry
+under the cursor, with the same name. Nothing is asked: it never overwrites —
+a name already taken there is an error — and {{cmd:app.undo}} takes it back.
+The link holds the full path of what it points at, so it keeps working
+wherever you move it later. Rename it afterwards if you want another name.
+
 # Every transfer is a task
 
 A copy is not a frozen screen. It reports progress, it keeps going while you

@@ -87,6 +87,8 @@ keymap = [
     { on = ["backspace"], run = "nav.parent" },
     { on = ["alt+left"], run = "nav.back" },
     { on = ["ctrl+z"], run = "app.undo" },
+    # A link in the other panel: Far's `Alt+F6`, there being no desktop one.
+    { on = ["alt+f6"], run = "pane.link" },
     { on = ["alt+right"], run = "nav.forward" },
     # The desktop convention for history is only back/forward (and the
     # mouse's side buttons, which the window handles on its own). The jump

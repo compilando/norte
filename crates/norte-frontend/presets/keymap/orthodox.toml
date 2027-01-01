@@ -140,6 +140,10 @@ keymap = [
     { on = ["alt+left"], run = "nav.back" },
     # Undo the last operation, after its confirmation.
     { on = ["ctrl+z"], run = "app.undo" },
+    # A link in the other panel: Far's `Alt+F6`. Not mc's `Ctrl+X S`: that
+    # would make `ctrl+x` a prefix, and a reader's own `ctrl+x` would stop
+    # loading (`AmbiguousPrefix`).
+    { on = ["alt+f6"], run = "pane.link" },
     { on = ["alt+right"], run = "nav.forward" },
     # mc: `Alt+Y` is back in the directory history, and THAT one is bound.
     # Its partner `Alt+U` (forward) is not: here `alt+u` has been

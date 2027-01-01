@@ -4906,6 +4906,24 @@
       ],
       "type": "object"
     },
+    "FsSymlinkParams": {
+      "description": "Params of [`FS_SYMLINK`] (1.4.0).\n\n```\nuse norte_proto::methods::FsSymlinkParams;\nlet p: FsSymlinkParams = serde_json::from_str(\n    r#\"{\"link\":\"file:///home/enlace\",\"target\":\"file:///home/docs/a.txt\"}\"#,\n)\n.expect(\"params\");\nassert_eq!(p.link.file_name().expect(\"name\").as_bytes(), b\"enlace\");\n```",
+      "properties": {
+        "link": {
+          "$ref": "#/$defs/VPath",
+          "description": "The link to create, COMPLETE (the last segment is its name). The\nparent must exist."
+        },
+        "target": {
+          "$ref": "#/$defs/VPath",
+          "description": "What it points at, on the same provider. Written as its absolute\npath."
+        }
+      },
+      "required": [
+        "link",
+        "target"
+      ],
+      "type": "object"
+    },
     "FsTaskResult": {
       "description": "Result of [`FS_COPY`], [`FS_MOVE`], [`FS_DELETE`] and [`FS_MKDIR`]: the\ncreated Task. Progress arrives via [`TASK_PROGRESS`].",
       "properties": {
@@ -6942,7 +6960,7 @@
           "description": "What this op ADDS to the question (0.61.0, #314). Absent = the op\nand the paths answer it whole, which is the case for every other\nop."
         },
         "op": {
-          "description": "Op-kind (`copy|move|delete|mkdir|create`).\n\nDisplay ONLY: a client that does not recognize the value paints it\nas is and can still approve or deny, which is what the approval\nneeds.",
+          "description": "Op-kind (`copy|move|delete|mkdir|create|set-mode`, and `symlink`\nsince 1.4.0 — only under the human's own rules).\n\nDisplay ONLY: a client that does not recognize the value paints it\nas is and can still approve or deny, which is what the approval\nneeds.",
           "type": "string"
         },
         "paths": {
@@ -7301,7 +7319,7 @@
       "description": "Params of [`POLICY_REQUEST_SCOPE`] (M3-3b): an agent requests a scope.",
       "properties": {
         "ops": {
-          "description": "Requested op-kinds (`copy|move|delete|mkdir|create`).\n\n`create` enters in 0.57.0 with [`FS_CREATE`]. A name the daemon\ndoes not recognize is DISCARDED without error (fail-closed), so a\n0.57 client asking a 0.56 daemon for `create` gets a scope without\nthat op and its creations get denied — not granted by accident.",
+          "description": "Requested op-kinds (`copy|move|delete|mkdir|create|set-mode`).\n`symlink` is never granted (1.4.0, ADR 0207): dropped like an\nunknown name.\n\n`create` enters in 0.57.0 with [`FS_CREATE`]. A name the daemon\ndoes not recognize is DISCARDED without error (fail-closed), so a\n0.57 client asking a 0.56 daemon for `create` gets a scope without\nthat op and its creations get denied — not granted by accident.",
           "items": {
             "type": "string"
           },
@@ -8396,7 +8414,7 @@
         },
         {
           "const": "create",
-          "description": "Creating an EMPTY file (`fs.create`, #290). The same as\n[`TaskKind::Mkdir`] with the other node class: mutation, journal\n`Created` with its undo. Entered in 0.57.0; an N-1 client (0.56.x)\ndegrades it to [`TaskKind::Unknown`] via `serde(other)`.",
+          "description": "Creating an EMPTY file (`fs.create`, #290). The same as\n[`TaskKind::Mkdir`] with the other node class: mutation, journal\n`Created` with its undo. Entered in 0.57.0; an N-1 client (0.56.x)\ndegrades it to [`TaskKind::Unknown`] via `serde(other)`. Since 1.4.0\nalso a symbolic link (`fs.symlink`): the same shape, one node created.",
           "type": "string"
         },
         {
@@ -9234,6 +9252,9 @@
     "fs_stat_result": {
       "$ref": "#/$defs/FsStatResult"
     },
+    "fs_symlink_params": {
+      "$ref": "#/$defs/FsSymlinkParams"
+    },
     "fs_task_result": {
       "$ref": "#/$defs/FsTaskResult"
     },
@@ -9711,6 +9732,7 @@
     "fs_list_result",
     "fs_mkdir_params",
     "fs_create_params",
+    "fs_symlink_params",
     "fs_set_mode_params",
     "fs_move_params",
     "fs_read_params",

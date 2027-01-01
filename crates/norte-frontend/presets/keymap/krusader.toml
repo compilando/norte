@@ -103,6 +103,10 @@
 # krusader, far, norton and total-commander alike: none of them undoes a
 # file operation, and Krusader's `ctrl+z` is its popular URLs.
 #
+# `pane.link` (a symbolic link in the other panel) is left UNBOUND:
+# Krusader's "New Symlink" lives in its File menu with no default shortcut,
+# so there is nothing to transcribe. The menu and the palette reach it.
+#
 # `task.pause` (ADR 0147), `task.retry` (ADR 0148) and the three queue ones
 # (`task.queue`, `task.up`, `task.down`, ADR 0149) are left UNBOUND here,
 # just like `task.cancel`:

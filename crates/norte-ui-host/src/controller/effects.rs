@@ -177,6 +177,7 @@ impl State {
             Effect::SearchFast => self.search_fast(),
             Effect::CreateDirectory
             | Effect::CreateFile
+            | Effect::Link
             | Effect::Delete { .. }
             | Effect::Transferir { .. }
             | Effect::Rename
@@ -238,6 +239,7 @@ impl State {
                 Self::order_undo(self.gen_ir_a, 1, backend, mailbox);
                 (self.applied(), Vec::new())
             }
+            Effect::Link => self.link_in_other(backend, mailbox),
             Effect::Checksums { verify } => self.launch_checksums(verify, backend, mailbox),
             Effect::MarkPatron { mark } => self.request_patron(mark),
             Effect::OpenExternal => self.open_external(),

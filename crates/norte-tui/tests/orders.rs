@@ -322,6 +322,37 @@ async fn ctrl_z_is_undo_1() {
     assert_eq!(by_key.modal.is_some(), by_order.modal.is_some());
 }
 
+/// `pane.link` (`alt+f6` in orthodox): the entry under the cursor gets a
+/// link in the other pane, under its own name, holding its absolute path.
+#[tokio::test]
+async fn alt_f6_links_the_cursor_into_the_other_pane() {
+    use norte_vfs::Provider;
+    let mem = Arc::new(norte_testkit::MemProvider::new());
+    mem.mkdir(&vp("mem:///d")).await.expect("d");
+    mem.mkdir(&vp("mem:///o")).await.expect("o");
+    let engine = norte_core::Engine::new();
+    engine.register_provider(Arc::clone(&mem) as Arc<dyn Provider>);
+    let b = Backend::Embedded(Arc::new(engine));
+    let mut app = app_with("mem:///d", &["a"], "mem:///o");
+    chain_key_with(
+        &mut app,
+        &b,
+        crossterm::event::KeyCode::F(6),
+        crossterm::event::KeyModifiers::ALT,
+    )
+    .await;
+    assert_eq!(app.message, None, "nothing to complain about");
+    let mut held = None;
+    for _ in 0..10_000 {
+        if let Ok(raw) = mem.read_link(&vp("mem:///o/a")).await {
+            held = Some(raw);
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(held.as_deref(), Some(&b"/d/a"[..]));
+}
+
 /// One key through the whole chain, the way the loop sends it.
 async fn chain_key(app: &mut App, backend: &Backend, code: crossterm::event::KeyCode) {
     chain_key_with(app, backend, code, crossterm::event::KeyModifiers::NONE).await;

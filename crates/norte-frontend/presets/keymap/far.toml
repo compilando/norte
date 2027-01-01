@@ -213,6 +213,8 @@ keymap = [
     { on = ["ctrl+e"], run = "pane.sync-nav" },
     # norte's, not Far's: see the header.
     { on = ["alt+backspace"], run = "app.undo" },
+    # Far's `Alt+F6`, "create links", in its symbolic form.
+    { on = ["alt+f6"], run = "pane.link" },
     { on = ["up"], run = "cursor.up" },
     { on = ["down"], run = "cursor.down" },
     { on = ["pgup"], run = "cursor.page-up" },

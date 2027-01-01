@@ -161,6 +161,7 @@ rpc_catalog! {
     FS_DELETE, Request, Task, methods::FsDeleteParams, methods::FsTaskResult;
     FS_MKDIR, Request, Task, methods::FsMkdirParams, methods::FsTaskResult;
     FS_CREATE, Request, Task, methods::FsCreateParams, methods::FsTaskResult;
+    FS_SYMLINK, Request, Task, methods::FsSymlinkParams, methods::FsTaskResult;
     FS_SET_MODE, Request, Task, methods::FsSetModeParams, methods::FsTaskResult;
 
     // Search and compare: a Task that delivers by targeted notification.

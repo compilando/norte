@@ -84,6 +84,10 @@
 # NC could not undo a file operation, so there is nothing to transcribe.
 # Alt+Backspace is the old undo of DOS and Windows editors.
 #
+# `pane.link` (a symbolic link in the other panel) is left UNBOUND: DOS had
+# no symbolic links, so NC has no key to transcribe. The menu and the
+# palette reach it.
+#
 # `task.pause` (ADR 0147), `task.retry` (ADR 0148) and the three queue ones
 # (`task.queue`, `task.up`, `task.down`, ADR 0149) are left UNBOUND here,
 # just like `task.cancel`:

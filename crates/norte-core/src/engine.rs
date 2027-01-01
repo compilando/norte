@@ -4701,6 +4701,62 @@ impl Engine {
         ))
     }
 
+    /// Creates ONE symbolic link at `link` holding `target`'s absolute path
+    /// (1.4.0, ADR 0207). Journals `Created` with undo (rule 4).
+    ///
+    /// # Errors
+    /// [`Error::Unsupported`] if the scheme has no registered provider.
+    pub async fn symlink(&self, link: &VPath, target: &VPath) -> Result<TaskHandle, Error> {
+        self.symlink_as(link, target, crate::journal::Actor::User)
+            .await
+    }
+
+    /// [`Self::symlink`] with an explicit ACTOR, and only the HUMAN may
+    /// (ADR 0207): a link is a door out of wherever it sits, and no scope
+    /// can contain what a door leads to once it is moved. Any other actor is
+    /// `PolicyDenied`; the human's own rules gate
+    /// [`crate::policy::PolicyOp::Symlink`] over the link and the target, in
+    /// that order.
+    ///
+    /// # Errors
+    /// [`Error::Unsupported`] across providers and [`Error::Loop`] onto
+    /// itself, before any question is asked; [`Error::JournalUnavailable`]
+    /// if this session's journal cannot be opened (#178);
+    /// [`Error::PolicyDenied`] for any actor but the user, or if policy
+    /// denies; [`Error::Unsupported`] if the scheme has no provider.
+    #[tracing::instrument(skip(self, actor), fields(link = %span_path(link)))]
+    pub async fn symlink_as(
+        &self,
+        link: &VPath,
+        target: &VPath,
+        actor: crate::journal::Actor,
+    ) -> Result<TaskHandle, Error> {
+        if actor != crate::journal::Actor::User {
+            tracing::warn!("a link asked by an actor that is not the user: denied");
+            return Err(Error::PolicyDenied {
+                rule: crate::policy::DenyReason::OutOfScope.rule_id().to_owned(),
+            });
+        }
+        ops::link_target_bytes(link, target)?;
+        self.gate(&actor, crate::policy::PolicyOp::Symlink, &[link, target])
+            .await?;
+        let provider = self.provider_for(link).await?;
+        let observer = Arc::clone(&self.observer);
+        let (link, target) = (link.clone(), target.clone());
+        let key = link.scheme().to_owned();
+        Ok(self.sched.submit(
+            &key,
+            TaskKind::Create,
+            Priority::Normal,
+            actor,
+            Box::new(move |ctx| {
+                Box::pin(
+                    async move { ops::symlink_task(provider, link, target, observer, &ctx).await },
+                )
+            }),
+        ))
+    }
+
     /// Creates an EMPTY file (#290).
     ///
     /// # Errors

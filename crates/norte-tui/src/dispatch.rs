@@ -23,7 +23,7 @@ use crate::gestures::{
     mirror_target_plan, pull_plan, resolve_opener, run_pane_gesture, send_plan, shell_cwd,
 };
 use crate::keymap::Command;
-use crate::mutations::{combine_pieces, launch_size_count, test_archive, unpack};
+use crate::mutations::{combine_pieces, launch_size_count, link_in_other, test_archive, unpack};
 use crate::nav;
 use crate::navigate::{Cd, cd, cd_in};
 use crate::overlays::open_contextual_help;
@@ -1028,6 +1028,7 @@ pub async fn dispatch(
         }
         // `undo 1` on one key, through the order's own confirmation.
         Command::AppUndo => crate::orders::undo_last(app, backend).await,
+        Command::PaneLink => link_in_other(app, backend).await,
         // `F11` (S3): settings overlay — the rows are born from the CURRENT
         // `cfg` (same criterion as `help_lines`/`app.palette_rows`: rebuilt
         // on open, never a carried-over copy). Plugins section (G3c): a

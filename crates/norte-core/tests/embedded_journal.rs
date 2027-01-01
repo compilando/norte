@@ -933,6 +933,13 @@ async fn every_mutation_passes_through_the_journals_gate() {
         ("move", engine.move_(&from, &to).await.map(|_| ())),
         ("mkdir", engine.mkdir(&vp("mem:///new")).await.map(|_| ())),
         (
+            "symlink",
+            engine
+                .symlink(&vp("mem:///l"), &vp("mem:///d/a.txt"))
+                .await
+                .map(|_| ()),
+        ),
+        (
             "delete",
             engine.delete(&vp("mem:///d/a.txt")).await.map(|_| ()),
         ),
