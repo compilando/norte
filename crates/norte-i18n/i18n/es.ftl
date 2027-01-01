@@ -1350,6 +1350,10 @@ hotlist-title = Favoritos
 hotlist-empty = vacío — añade el directorio actual desde el popup
 hotlist-name-prompt = nombre:
 hotlist-invalid = ruta inválida
+hotlist-add-row = + Añadir esta carpeta…
+hotlist-remove-ask = ¿Quitar el favorito «{ $name }»? Intro cancela.
+hotlist-remove-title = Quitar favorito
+hotlist-remove-button = Quitar
 # 2026-08-10-volumes.md §D: el picker de unidades (`pane.select-drive*`), un
 # tercer `NavPopupKind` junto a historial y hotlist.
 volumes-title = Unidades

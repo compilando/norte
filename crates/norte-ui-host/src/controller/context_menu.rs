@@ -590,7 +590,7 @@ impl State {
                         _ => None,
                     });
                 match name {
-                    Some(name) => self.remove_favorite_named(name, mailbox),
+                    Some(name) => self.ask_remove_favorite(name),
                     None => (Self::stale(StaleAction::Generation), Vec::new()),
                 }
             }

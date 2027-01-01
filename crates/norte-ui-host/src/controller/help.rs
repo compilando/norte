@@ -218,6 +218,8 @@ impl State {
                     // Undoing up to a point is an accepted consequence: the
                     // same page as in the TUI.
                     | Pending::UndoUntil { .. }
+                    // Removing a favorite asks before something is lost.
+                    | Pending::RemoveFavorite { .. }
                     | Pending::Exit,
                 ) => "dialog.confirm",
                 // A user command's `confirm = true` (ADR 0177): its own page,

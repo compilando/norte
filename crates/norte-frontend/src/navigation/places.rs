@@ -410,6 +410,34 @@ fn dir_label(dir: &VPath) -> String {
     )
 }
 
+/// Where the favorites list (`pane.hotlist`) opens its cursor.
+///
+/// Both frontends paint an "add this folder" row FIRST, and the favorites
+/// after it, so favorite `i` is row `i + 1`. The cursor starts on the add
+/// row when `here` is not a favorite yet — `Ctrl+D`, Enter, Enter saves it,
+/// which is how Total Commander and Krusader do it — and on the favorite
+/// that already points at `here` otherwise, so the same keys only navigate.
+///
+/// ```
+/// use norte_frontend::places::hotlist_start_row;
+/// use norte_proto::VPath;
+///
+/// let here = VPath::parse("file:///home/o/src").expect("wire");
+/// let other = VPath::parse("file:///tmp").expect("wire");
+/// assert_eq!(hotlist_start_row(&here, [Some(&other)]), 0);
+/// assert_eq!(hotlist_start_row(&here, [Some(&other), None, Some(&here)]), 3);
+/// ```
+#[must_use]
+pub fn hotlist_start_row<'a>(
+    here: &VPath,
+    favorites: impl IntoIterator<Item = Option<&'a VPath>>,
+) -> usize {
+    favorites
+        .into_iter()
+        .position(|t| t == Some(here))
+        .map_or(0, |i| i + 1)
+}
+
 /// The name PROPOSED for a new favorite over `dir`, already clear of the
 /// `taken` ones the hotlist has set.
 ///

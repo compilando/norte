@@ -532,6 +532,10 @@ pub async fn on_nav_popup_key(
         return Cd::Cancelled;
     };
     let kind = popup.kind;
+    if popup.confirm_remove.is_some() {
+        confirm_remove_key(app, resolver, mods, code).await;
+        return Cd::Cancelled;
+    }
     // SHIFT passes through (uppercase arrives as Char+SHIFT); ctrl/alt do
     // not type.
     let plain = mods.is_empty() || mods == KeyModifiers::SHIFT;
@@ -575,11 +579,10 @@ pub async fn on_nav_popup_key(
         "dialog.add" if kind != NavPopupKind::Volumes => {
             app.nav_popup_open_name_input();
         }
-        "dialog.remove" if kind == NavPopupKind::Hotlist => {
-            if let Some(name) = app.nav_popup_selected_hotlist_name() {
-                hotlist_remove(app, &name).await;
-            }
-        }
+        "dialog.remove" if kind == NavPopupKind::Hotlist => app.nav_popup_ask_remove(),
+        // The favorites list's add row: Enter names the folder, it does not
+        // navigate.
+        "dialog.confirm" if app.nav_popup_on_add_row() => app.nav_popup_open_name_input(),
         // Spec 2026-09-15 D2: history and popular are also editable.
         "dialog.remove" if matches!(kind, NavPopupKind::History | NavPopupKind::Popular) => {
             app.nav_popup_remove_selected();
@@ -662,6 +665,26 @@ async fn confirm_nav_popup(
         }
     }
     outcome
+}
+
+/// The key answering "remove this favorite?": only `dialog.approve` removes
+/// it. Any other key — Enter included — drops the question and is spent
+/// there, so the rest of a name typed into the list does not go on acting
+/// on it.
+async fn confirm_remove_key(
+    app: &mut App,
+    resolver: &mut Resolver,
+    mods: KeyModifiers,
+    code: KeyCode,
+) {
+    let approve = chord_from_crossterm(mods, code).is_some_and(|c| {
+        matches!(resolver.push(c), Resolution::Run { command, .. } if command == "dialog.approve")
+    });
+    resolver.reset();
+    let name = app.nav_popup.as_mut().and_then(|p| p.confirm_remove.take());
+    if approve && let Some(name) = name {
+        hotlist_remove(app, &name).await;
+    }
 }
 
 /// TEXT keys while filtering a history or popular list (spec 2026-09-15

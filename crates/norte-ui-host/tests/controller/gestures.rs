@@ -896,13 +896,18 @@ async fn an_invalid_favorite_stays_and_says_so() {
     let picker = open.picker.expect("favorites are open");
     assert_eq!(
         picker.rows.len(),
-        2,
-        "the invalid one does NOT fall off the list"
+        3,
+        "the add row, and the invalid one does NOT fall off the list"
     );
-    assert_eq!(picker.rows[1].label, "roto");
+    assert_eq!(picker.rows[2].label, "roto");
     assert!(
-        !picker.rows[1].detail.is_empty(),
+        !picker.rows[2].detail.is_empty(),
         "and its detail says the path is invalid"
+    );
+    assert_eq!(
+        picker.cursor,
+        Some(1),
+        "this folder is already `casa`: the list opens on it, not on the add row"
     );
 
     // The cursor on the invalid one: choosing it cannot navigate anywhere,

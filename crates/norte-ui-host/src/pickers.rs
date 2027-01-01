@@ -430,6 +430,9 @@ struct Row {
     /// favorite is removed from `norte.toml` with, and it cannot come from
     /// the label, which is sanitized and clamped for painting.
     name: Option<String>,
+    /// The favorites list's "add this folder" row: choosing it asks for the
+    /// name instead of navigating.
+    adds: bool,
 }
 
 impl Selector {
@@ -524,6 +527,7 @@ impl Selector {
                     },
                     destination: VPath::parse(&c.url).ok(),
                     name: None,
+                    adds: false,
                 }
             })
             .chain(unusable.into_iter().map(|p| {
@@ -540,6 +544,7 @@ impl Selector {
                     },
                     destination: None,
                     name: None,
+                    adds: false,
                 }
             }))
             .collect();
@@ -585,6 +590,7 @@ impl Selector {
                     },
                     destination: Some(r.path.clone()),
                     name: None,
+                    adds: false,
                 }
             })
             .collect();
@@ -613,14 +619,33 @@ impl Selector {
     /// destination: the hotlist is user data, and one that disappears
     /// silently is a failure nobody can see (same criterion as the side
     /// panel).
+    ///
+    /// An "add this folder" row goes FIRST, and the cursor starts where the
+    /// shared rule says ([`norte_frontend::places::hotlist_start_row`]): on
+    /// it while `here` is not a favorite, on its favorite otherwise — the
+    /// terminal's list is the same.
     pub(crate) fn hotlist(
         slot: u32,
         favorites: &[(String, Result<VPath, String>)],
+        here: &VPath,
         lang: Lang,
     ) -> Self {
-        let rows = favorites
-            .iter()
-            .map(|(name, destination)| {
+        let add = Row {
+            view: PickerRowView {
+                label: clamp_display(norte_i18n::t_in(lang, "hotlist-add-row")),
+                hostile: false,
+                detail: String::new(),
+            },
+            destination: None,
+            name: None,
+            adds: true,
+        };
+        let cursor = norte_frontend::places::hotlist_start_row(
+            here,
+            favorites.iter().map(|(_, d)| d.as_ref().ok()),
+        );
+        let rows = std::iter::once(add)
+            .chain(favorites.iter().map(|(name, destination)| {
                 // A favorite's name is BYTES just as much as a path: a person
                 // wrote it into a file and it can carry bidi.
                 let (name_paintable, name_hostile) = norte_frontend::display_name(name.as_bytes());
@@ -641,12 +666,13 @@ impl Selector {
                     // The RAW name travels with the row: it is what the
                     // favorite gets removed from `norte.toml` with (#309).
                     name: Some(name.clone()),
+                    adds: false,
                 }
-            })
+            }))
             .collect();
         Self {
             rows,
-            cursor: 0,
+            cursor,
             empty_key: "picker-hotlist-empty",
             title: "picker-hotlist-title",
             slot,
@@ -669,6 +695,7 @@ impl Selector {
                 },
                 destination: None,
                 name: Some(format!("profile:{n}")),
+                adds: false,
             })
             .collect();
         Self {
@@ -693,6 +720,7 @@ impl Selector {
             },
             destination: None,
             name: Some(name),
+            adds: false,
         };
         let mut rows = vec![row(
             norte_i18n::t_in(lang, "terminal-icon-none"),
@@ -816,6 +844,7 @@ impl Selector {
                     },
                     destination: Some(v.mount.clone()),
                     name: None,
+                    adds: false,
                 }
             })
             .collect();
@@ -850,6 +879,11 @@ impl Selector {
     /// with silence.
     pub(crate) fn hay_row(&self) -> bool {
         self.rows.get(self.cursor).is_some()
+    }
+
+    /// Is the cursor on the favorites list's "add this folder" row?
+    pub(crate) fn on_add_row(&self) -> bool {
+        self.rows.get(self.cursor).is_some_and(|r| r.adds)
     }
 
     /// Where the cursor's row navigates to, if there is one.

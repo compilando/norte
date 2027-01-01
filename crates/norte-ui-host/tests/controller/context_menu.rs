@@ -1316,12 +1316,29 @@ async fn with_a_favorite(
 async fn removing_a_favorite_from_places() {
     let tmp = tempfile::tempdir().expect("tmp");
     let (h, mut sub, row, generation) = with_a_favorite(tmp.path(), false).await;
-    let m = open_on_place(&h, &mut sub, row, generation).await;
-    h.dispatch(UiAction::ContextMenuActivateRow {
-        row: row_labelled(&m, "ctx-remove-favorite"),
-    })
-    .await
-    .expect("host alive");
+    // It ASKS first, and Enter is the answer that keeps it: typing a name
+    // into the favorites list used to remove one on its `d`.
+    for (key, removes) in [("Enter", false), ("y", true)] {
+        let m = open_on_place(&h, &mut sub, row, generation).await;
+        h.dispatch(UiAction::ContextMenuActivateRow {
+            row: row_labelled(&m, "ctx-remove-favorite"),
+        })
+        .await
+        .expect("host alive");
+        snapshot_until(&h, &mut sub, "the question is up", |s| {
+            (s.dialogs.len() == 1).then_some(())
+        })
+        .await;
+        h.dispatch(press(key)).await.expect("host alive");
+        if !removes {
+            snapshot_until(&h, &mut sub, "Enter closed it", |s| {
+                s.dialogs.is_empty().then_some(())
+            })
+            .await;
+            let toml = std::fs::read_to_string(tmp.path().join("norte.toml")).expect("the file");
+            assert!(toml.contains("proyectos"), "Enter kept it: {toml}");
+        }
+    }
     snapshot_until(&h, &mut sub, "the favorite is gone", |s| {
         (!places(s)?
             .rows

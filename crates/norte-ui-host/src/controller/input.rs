@@ -93,6 +93,12 @@ impl State {
         // approval does not approve: an approval's affirmative is named
         // `approve` on purpose, so a renderer cannot mix them up.
         let chosen = match verb {
+            // Enter over "remove this favorite?" CANCELS (see the pending).
+            Some("dialog.confirm")
+                if matches!(d.on_confirm, Some(Pending::RemoveFavorite { .. })) =>
+            {
+                d.vista.choices.iter().find(|c| c.id == "cancel")
+            }
             Some("dialog.confirm") => d.vista.choices.iter().find(|c| c.id == "confirm"),
             Some("dialog.approve") => d.vista.choices.iter().find(|c| c.id == "approve"),
             Some("dialog.deny") => d.vista.choices.iter().find(|c| c.id == "deny"),
