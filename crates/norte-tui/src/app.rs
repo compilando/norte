@@ -193,6 +193,19 @@ pub struct DestCheck {
     /// question is the same — it does not depend on size, and it is exactly
     /// the recursive case that needs it most.
     pub total: Option<u64>,
+    /// What moves, to measure when `total` is `None`: the listing carries
+    /// no size for a folder, so `fs.dir_size` counts it while the dialog
+    /// is open.
+    pub items: Vec<VPath>,
+}
+
+/// The count a transfer's confirmation waits for (#149 over folders): the
+/// task, and the destination's free space it is compared with.
+pub struct SpaceCount {
+    /// The `fs.dir_size` task; cancelled if the dialog goes first.
+    pub task: norte_core::backend::TaskObserver,
+    /// What the destination said it had free when the dialog opened.
+    pub free: u64,
 }
 
 /// What the bar says about THIS session's journal.
@@ -1090,6 +1103,8 @@ pub struct App {
     /// and asking about volumes and capabilities is I/O, which belongs to the
     /// run loop. Same split as `pending_compare`.
     pub pending_dest_check: Option<DestCheck>,
+    /// The folder count the open transfer dialog waits for, if any.
+    pub space_count: Option<SpaceCount>,
     /// `fs.compare` params dispatch resolved and the run loop has not
     /// launched yet (`Shift+F2`). Same split as [`Self::pending_open`] and
     /// [`Self::pending_shell`]: `dispatch` decides WHAT, the run loop —owner
@@ -1566,6 +1581,7 @@ impl App {
             pending_organize: false,
             pending_results_rerun: None,
             pending_dest_check: None,
+            space_count: None,
             sync: None,
             pending_sync: None,
             pending_sync_apply: None,

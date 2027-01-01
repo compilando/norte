@@ -78,6 +78,16 @@ que viene después —la colisión, la papelera, el deshacer— también le apli
 
 > ⚠ Un nombre son bytes, y lo que se te enseña es una representación de ellos. Cuando el texto en pantalla no es lo que hay en disco —bytes que no decodifican, un override que reordena lo que lees— va MARCADO. Vuelve a teclear un nombre que traiga el carácter de reemplazo en vez de confirmarlo: confirmar llamaría al fichero como lo que viste, no como lo que había.
 
+## ¿Cabe?
+
+La confirmación lo dice cuando lo que copias o mueves ocupa más que el espacio
+libre del destino. Avisa y te deja seguir: los ficheros dispersos, las cuotas y
+la compresión hacen que «no cabe» se equivoque lo bastante a menudo como para
+que la decisión siga siendo tuya. El tamaño de una carpeta no viene en el
+listado, así que el diálogo la cuenta mientras lees y la línea aparece al
+terminar la cuenta; cerrar el diálogo la detiene. Un destino que no sabe decir
+su espacio libre no dice nada.
+
 # Toda transferencia es una tarea
 
 Una copia no es una pantalla congelada: informa del progreso, sigue trabajando

@@ -78,6 +78,15 @@ applies to it too.
 
 > ⚠ A name is bytes, and what you are shown is a rendering of them. When the text on screen is not what is on disk — bytes that did not decode, an override that reorders what you read — it is MARKED. Retype a name carrying the replacement character rather than confirming it: confirming would name the file after what you saw, not what was there.
 
+## Does it fit?
+
+The confirmation says so when what you copy or move is bigger than the free
+space at the destination. It warns and lets you go on: sparse files, quotas and
+compression make "does not fit" wrong often enough that the decision stays
+yours. A folder's size is not in the listing, so the dialog counts it while you
+read, and the line appears when the count ends; closing the dialog stops the
+count. A destination that cannot tell its free space says nothing.
+
 # Every transfer is a task
 
 A copy is not a frozen screen. It reports progress, it keeps going while you

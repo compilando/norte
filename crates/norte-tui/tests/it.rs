@@ -104,6 +104,8 @@ mod search_e2e;
 mod session;
 #[path = "settings_ai.rs"]
 mod settings_ai;
+#[path = "space_count.rs"]
+mod space_count;
 #[path = "splash_render.rs"]
 mod splash_render;
 #[path = "status_marks.rs"]

@@ -34,6 +34,75 @@ use crate::suspend::run_suspended;
 use crate::tty;
 use crate::ui;
 
+/// #149 and #164: does it fit at the destination, and can the destination
+/// hold what gets written to it? Both are I/O, so the modal opens WITHOUT
+/// the notices and the turn fills them in. The split is
+/// `pending_compare`'s: dispatch decides WHAT, the run loop asks it.
+///
+/// The two questions fail DIFFERENTLY, and that is deliberate.
+///
+/// Space swallows the failure: not being able to enumerate volumes must not
+/// block a copy nor paint an alarm, and "I don't know" is said by staying
+/// silent — that is `space::warning`'s contract.
+///
+/// Confinement does not. There, silence MEANS "this destination holds its
+/// own writes", so swallowing the failure would be asserting it without
+/// knowing: fail-open on a security line. If it is not known, it warns (W5
+/// B's security review).
+async fn probe_destination(app: &mut App, backend: &Backend, check: crate::app::DestCheck) {
+    // A new dialog: whatever the previous one was counting is moot.
+    if let Some(old) = app.space_count.take() {
+        old.task.cancel();
+    }
+    let free = if check.total.is_some() || !check.items.is_empty() {
+        backend
+            .volumes(false)
+            .await
+            .ok()
+            .and_then(|vols| norte_frontend::space::free_for(&check.to, &vols))
+    } else {
+        None
+    };
+    let space_notice = norte_frontend::space::warning(check.total, free, norte_i18n::active());
+    let confinement_notice = match backend.capabilities(&check.to).await {
+        Ok(caps) => norte_frontend::confine::warning(caps, norte_i18n::active()),
+        Err(_) => norte_frontend::confine::warning(
+            norte_proto::Capabilities {
+                flags: norte_proto::CapabilityFlags::empty(),
+                max_path: None,
+            },
+            norte_i18n::active(),
+        ),
+    };
+    // The TWO dialogs, which are a transfer's two paths: with several items
+    // it is confirmed, and with one the name is typed. Splitting the notice
+    // by which of the two came out is what left a lone file copying with
+    // nothing said (#343).
+    let Some(
+        Modal::ConfirmTransfer { space, confine, .. } | Modal::TransferName { space, confine, .. },
+    ) = app.modal.as_mut()
+    else {
+        return;
+    };
+    *space = space_notice;
+    *confine = confinement_notice;
+    // A folder carries no size in the listing: count it while the reader
+    // reads the dialog, and warn when the number lands
+    // (`App::poll_space_count`). Only when the destination said what it
+    // has free — without that there is nothing to compare with.
+    if check.total.is_none()
+        && let Some(free) = free
+    {
+        let params = norte_proto::methods::FsDirSizeParams { paths: check.items };
+        if let Ok(task) = backend.dir_size(params).await {
+            app.space_count = Some(crate::app::SpaceCount {
+                task: task.observer(),
+                free,
+            });
+        }
+    }
+}
+
 /// Launches what dispatch left REQUESTED: comparing, syncing, approving a
 /// plan, coming home after disconnecting, asking for a transfer's
 /// destination, and suspending the TUI for a user program.
@@ -82,56 +151,8 @@ pub async fn drain_pending(
     // An organize plan, and results tabs to re-run: their requests and
     // runs live in `work`, which belongs to the run loop. Same split.
     launch_requested_runs(app, backend, work).await;
-    // #149 and #164: does it fit at the destination, and can the
-    // destination hold what gets written to it? Both are I/O, so the modal
-    // opens WITHOUT the notices and this turn fills them in. The split is
-    // `pending_compare`'s: dispatch decides WHAT, the run loop asks it.
-    //
-    // The two questions fail DIFFERENTLY, and that is deliberate.
-    //
-    // Space swallows the failure: not being able to enumerate volumes must
-    // not block a copy nor paint an alarm, and "I don't know" is said by
-    // staying silent — that is `space::warning`'s contract.
-    //
-    // Confinement does not. There, silence MEANS "this destination holds
-    // its own writes", so swallowing the failure would be asserting it
-    // without knowing: fail-open on a security line. If it is not known, it
-    // warns (W5 B's security review).
     if let Some(check) = app.pending_dest_check.take() {
-        let free = match check.total {
-            // With no total there is no space question to ask, and
-            // enumerating volumes to throw away the answer is I/O for
-            // nothing.
-            None => None,
-            Some(_) => backend
-                .volumes(false)
-                .await
-                .ok()
-                .and_then(|vols| norte_frontend::space::free_for(&check.to, &vols)),
-        };
-        let space_notice = norte_frontend::space::warning(check.total, free, norte_i18n::active());
-        let confinement_notice = match backend.capabilities(&check.to).await {
-            Ok(caps) => norte_frontend::confine::warning(caps, norte_i18n::active()),
-            Err(_) => norte_frontend::confine::warning(
-                norte_proto::Capabilities {
-                    flags: norte_proto::CapabilityFlags::empty(),
-                    max_path: None,
-                },
-                norte_i18n::active(),
-            ),
-        };
-        // The TWO dialogs, which are a transfer's two paths: with several
-        // items it is confirmed, and with one the name is typed. Splitting
-        // the notice by which of the two came out is what left a lone file
-        // copying with nothing said (#343).
-        if let Some(
-            Modal::ConfirmTransfer { space, confine, .. }
-            | Modal::TransferName { space, confine, .. },
-        ) = app.modal.as_mut()
-        {
-            *space = space_notice;
-            *confine = confinement_notice;
-        }
+        probe_destination(app, backend, check).await;
     }
     // `Ctrl+Y` / `s` / `m`: dispatch resolved WHAT to sync, and it launches
     // here — same split as the comparison, in the same turn header and for

@@ -407,7 +407,7 @@ impl State {
         // same way. With no total: dropped files are in no listing, so only
         // the confinement one can come out, which is the one that matters
         // here.
-        self.probe_dest(id, dest, None, backend, mailbox);
+        self.probe_dest(id, dest, None, Vec::new(), backend, mailbox);
         let change = ViewChange::Dialogs {
             dialogs: self.dialog_views(),
         };
@@ -446,11 +446,18 @@ impl State {
     /// "checking" forever, and then "I asked and it's clean" would become
     /// indistinguishable from "I haven't asked yet" again — exactly what
     /// [`crate::dto::DestCheckView`] exists to keep apart.
+    ///
+    /// With no total (a folder carries no size in the listing) and `paths`
+    /// to measure, it then counts them with `fs.dir_size` and sends the
+    /// notices again with the space warning, if the count says it does
+    /// not fit. The count stops when its dialog goes
+    /// ([`Self::drop_orphan_space_count`]).
     fn probe_dest(
         &self,
         id: ModalId,
         dest: VPath,
         total: Option<u64>,
+        paths: Vec<VPath>,
         backend: &Arc<dyn HostBackend>,
         mailbox: &mpsc::Sender<Message>,
     ) {
@@ -459,16 +466,16 @@ impl State {
         let lang = self.lang;
         let known = self.path_caps(&dest);
         tokio::spawn(async move {
-            let free = match total {
-                // With no total there is no space question to ask, and
-                // enumerating volumes only to throw away the answer is I/O
-                // for nothing.
-                None => None,
-                Some(_) => backend
+            // Nothing to ask about space without a total or something to
+            // count: enumerating volumes then is I/O for nothing.
+            let free = if total.is_some() || !paths.is_empty() {
+                backend
                     .volumes()
                     .await
                     .ok()
-                    .and_then(|vols| norte_frontend::space::free_for(&dest, &vols)),
+                    .and_then(|vols| norte_frontend::space::free_for(&dest, &vols))
+            } else {
+                None
             };
             let caps =
                 match known {
@@ -480,16 +487,82 @@ impl State {
                         },
                     ),
                 };
+            let confine: Vec<String> = norte_frontend::confine::warning(caps, lang)
+                .into_iter()
+                .collect();
             let notices: Vec<String> = norte_frontend::space::warning(total, free, lang)
                 .into_iter()
-                .chain(norte_frontend::confine::warning(caps, lang))
+                .chain(confine.iter().cloned())
                 .collect();
             let _ = mailbox
                 .send(Message::Background(Box::new(
                     Background::DestinationNotices(id, notices),
                 )))
                 .await;
+            let (None, Some(free)) = (total, free) else {
+                return;
+            };
+            if paths.is_empty() {
+                return;
+            }
+            let Ok(task) = backend.dir_size(paths).await else {
+                return;
+            };
+            let _ = mailbox
+                .send(Message::Background(Box::new(Background::SpaceCounting(
+                    id,
+                    Arc::clone(&task.cancel),
+                ))))
+                .await;
+            let mut rx = task.progress;
+            loop {
+                let p = rx.borrow_and_update().clone();
+                if p.state.is_terminal() {
+                    if p.state != norte_proto::TaskState::Completed {
+                        return;
+                    }
+                    // A short count (unreadable branches) is a floor: it
+                    // only speaks when even the floor does not fit.
+                    let Some(space) =
+                        norte_frontend::space::warning(Some(p.bytes_done), Some(free), lang)
+                    else {
+                        return;
+                    };
+                    let notices = std::iter::once(space).chain(confine).collect();
+                    let _ = mailbox
+                        .send(Message::Background(Box::new(
+                            Background::DestinationNotices(id, notices),
+                        )))
+                        .await;
+                    return;
+                }
+                if rx.changed().await.is_err() {
+                    return;
+                }
+            }
         });
+    }
+
+    /// Keeps how to stop the count of dialog `id`; if the dialog is already
+    /// gone, stops it now.
+    pub(super) fn space_counting(&mut self, id: ModalId, cancel: Arc<dyn Fn() + Send + Sync>) {
+        if let Some((_, old)) = self.space_count.take() {
+            old();
+        }
+        self.space_count = Some((id, cancel));
+        self.drop_orphan_space_count();
+    }
+
+    /// Stops the folder count whose dialog is no longer open: Esc,
+    /// confirming, or any other way a dialog leaves. No I/O, so it runs
+    /// every turn of the actor.
+    pub(super) fn drop_orphan_space_count(&mut self) {
+        if let Some((id, _)) = &self.space_count
+            && !self.dialogs.iter().any(|d| d.id == *id)
+            && let Some((_, cancel)) = self.space_count.take()
+        {
+            cancel();
+        }
     }
 
     /// Attaches the warnings to the dialog they belong to, if it is still
@@ -597,6 +670,12 @@ impl State {
         // adding up only what does would warn with a number smaller than
         // the real one.
         let total = norte_frontend::space::total_to_write(self.slot().pane.entries(), &paths);
+        // Without a total, the folders get counted while the dialog is read.
+        let to_count = if total.is_none() {
+            paths.clone()
+        } else {
+            Vec::new()
+        };
         self.dialogs.push(Dialog {
             id,
             vista: vista.clone(),
@@ -610,7 +689,7 @@ impl State {
                 mover,
             }),
         });
-        self.probe_dest(id, dest, total, backend, mailbox);
+        self.probe_dest(id, dest, total, to_count, backend, mailbox);
         let change = ViewChange::Dialogs {
             dialogs: self.dialog_views(),
         };
