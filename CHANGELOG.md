@@ -27,6 +27,12 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **A saved password no longer hides behind an older one in a locked
+  keyring, and forgetting one no longer claims success when it failed.**
+  With the keyring locked and an older copy in it, saving used to write
+  the file while the keyring's old copy kept being used; now norte says
+  the keyring is locked. A keyring error on delete after finding the key
+  used to answer "was not there"; now it reports the failure.
 - **Favorites are no longer removed by accident, and adding one takes
   only the keyboard.** The favorites list (`Ctrl+D` in most presets) removed the
   highlighted favorite the moment you pressed `d`, so typing a name into
