@@ -9,6 +9,10 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **The panel you were working in has the keys again after a restart.**
+  The saved session now remembers which listing had the focus, in the
+  terminal and in the window (each its own); before, the keys always came
+  back to the first panel.
 - **Agents organize a folder in one step.** The MCP server has a new
   `organize` tool: an agent moves up to 512 files into subfolders of one
   directory as a single operation, undone with a single undo. When your
