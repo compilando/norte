@@ -41,6 +41,7 @@ commands = [
     "layout.log",
     "layout.disk-map",
     "layout.timeline",
+    "app.undo",
     "layout.terminal",
     "terminal.new",
     "terminal.new-profile",
@@ -389,6 +390,10 @@ It has no keyboard shortcut in any preset, deliberately: the `alt+letter` space
 for panels is taken and none is free across all seven, so binding it in some and
 not others would be a feature half the readers do not have. It is in the panel
 bar — which carries them all — and in the View menu.
+
+{{cmd:app.undo}} undoes your **last** operation without opening the timeline:
+the same question, with the same three numbers, over the newest thing you did.
+Nothing changes until you answer it.
 
 {{cmd:layout.metadata}} opens a details panel on the right that also follows
 the cursor: name, kind, size, when it was last modified, and whatever the

@@ -41,6 +41,7 @@ commands = [
     "layout.log",
     "layout.disk-map",
     "layout.timeline",
+    "app.undo",
     "layout.terminal",
     "terminal.new",
     "terminal.new-profile",
@@ -386,6 +387,10 @@ No tiene atajo de teclado en ningún preset, y es a propósito: los `alt+letra`
 de paneles están ocupados y no queda ninguno libre en los siete, así que atarlo
 en unos sí y en otros no sería una función que la mitad de los lectores no
 tendría. Está en la barra de paneles —que los lleva todos— y en el menú Ver.
+
+{{cmd:app.undo}} deshace tu **última** operación sin abrir el historial: la
+misma pregunta, con los mismos tres números, sobre lo más reciente que hiciste.
+Nada cambia hasta que respondes.
 
 {{cmd:layout.metadata}} abre a la derecha un panel de detalles que también
 sigue al cursor: nombre, clase, tamaño, cuándo se modificó y lo que el provider

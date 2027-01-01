@@ -138,6 +138,8 @@ keymap = [
     { on = ["enter"], run = "nav.enter" },
     { on = ["backspace"], run = "nav.parent" },
     { on = ["alt+left"], run = "nav.back" },
+    # Undo the last operation, after its confirmation.
+    { on = ["ctrl+z"], run = "app.undo" },
     { on = ["alt+right"], run = "nav.forward" },
     # mc: `Alt+Y` is back in the directory history, and THAT one is bound.
     # Its partner `Alt+U` (forward) is not: here `alt+u` has been

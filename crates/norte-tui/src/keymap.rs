@@ -213,6 +213,7 @@ commands! {
     "app.palette" => AppPalette,
     "app.goto" => AppGoto,
     "app.orders" => AppOrders,
+    "app.undo" => AppUndo,
     "layout.timeline" => LayoutTimeline,
     "layout.search" => LayoutSearch,
     "layout.terminal" => LayoutTerminal,

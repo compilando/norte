@@ -284,7 +284,7 @@ impl State {
 
     /// `undo N`: asks for the reader's newest page; the answer opens the
     /// timeline's own confirmation ([`Self::order_undo_landed`]).
-    fn order_undo(
+    pub(super) fn order_undo(
         generation: u64,
         n: u32,
         backend: &Arc<dyn HostBackend>,

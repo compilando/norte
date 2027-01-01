@@ -186,6 +186,33 @@ async fn a_click_or_space_opens_a_rows_details() {
     );
 }
 
+/// `app.undo` is `undo 1` without the timeline: the same question over the
+/// newest row, and confirming cuts right below it.
+#[tokio::test]
+async fn app_undo_asks_and_cuts_below_the_newest() {
+    let backend = with_history();
+    let (h, _snap) = host_tree(Arc::clone(&backend) as Arc<Fake>).await;
+    let mut sub = h.subscribe();
+    super::search::run_by_palette(&h, &mut sub, "app.undo").await;
+    let snap = snapshot_where(&h, &mut sub, "the question", |f| !f.dialogs.is_empty()).await;
+    let d = snap.dialogs.last().expect("asks before undoing");
+    assert_eq!(d.title_key, "timeline-undo-title");
+    h.dispatch(UiAction::Dialog {
+        id: d.id,
+        choice: "confirm".to_owned(),
+        secret: None,
+    })
+    .await
+    .expect("host alive");
+    let cuts = backend
+        .until("the cut that was sent", |f| {
+            let c = f.undone_until.lock().expect("cortes").clone();
+            (!c.is_empty()).then_some(c)
+        })
+        .await;
+    assert_eq!(cuts, vec![(2, Some(3))], "only the newest goes");
+}
+
 /// Down, `Enter`: it asks with the COUNT; confirming sends the cut at the
 /// pointed-to row, which stays.
 #[tokio::test]

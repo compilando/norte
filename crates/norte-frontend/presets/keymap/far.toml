@@ -126,6 +126,11 @@
 # not attest: its command line is the shell's and takes every printable
 # key, and its fast find is Alt+letter, which `:` is not.
 #
+# `app.undo` (undo the last operation) is `alt+backspace`, a norte chord:
+# Far cannot undo a file operation, so there is nothing to transcribe, and
+# its panel `ctrl+z` describes files. Alt+Backspace is the old undo of
+# Windows, and Far's own input lines take it as undo too.
+#
 # `task.pause` (ADR 0147), `task.retry` (ADR 0148) and the three queue ones
 # (`task.queue`, `task.up`, `task.down`, ADR 0149) are left UNBOUND here,
 # just like `task.cancel`:
@@ -206,6 +211,8 @@ keymap = [
     # Far has no synchronized navigation, so there is no chord to
     # transcribe: ours goes here, the same in all seven (see `orthodox`).
     { on = ["ctrl+e"], run = "pane.sync-nav" },
+    # norte's, not Far's: see the header.
+    { on = ["alt+backspace"], run = "app.undo" },
     { on = ["up"], run = "cursor.up" },
     { on = ["down"], run = "cursor.down" },
     { on = ["pgup"], run = "cursor.page-up" },

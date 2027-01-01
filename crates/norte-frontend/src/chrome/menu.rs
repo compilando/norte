@@ -168,6 +168,9 @@ pub const MENUS: &[Menu] = &[
                     "pane.organize",
                 ],
             ),
+            // Undoing what this menu did: right after it, where it is
+            // looked for.
+            sec(None, &["app.undo"]),
             sec(None, &["pane.mkdir", "pane.chmod"]),
             sec(None, &["pane.delete", "pane.delete-permanent"]),
             sec(

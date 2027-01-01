@@ -234,6 +234,10 @@ impl State {
             // name.
             Effect::CopyPath => self.copy_paths(),
             Effect::EditPath => self.open_path_edit(),
+            Effect::Undo => {
+                Self::order_undo(self.gen_ir_a, 1, backend, mailbox);
+                (self.applied(), Vec::new())
+            }
             Effect::Checksums { verify } => self.launch_checksums(verify, backend, mailbox),
             Effect::MarkPatron { mark } => self.request_patron(mark),
             Effect::OpenExternal => self.open_external(),

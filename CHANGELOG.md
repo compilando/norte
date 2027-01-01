@@ -9,6 +9,12 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **Undo your last operation with one key.** `app.undo` asks the same
+  question as `undo 1` in the order line, with the count, and changes
+  nothing until you answer: `Ctrl+Z` in orthodox and cua, `u` in vim,
+  `Alt+Backspace` in krusader, far, norton and total-commander (none of
+  them can undo a file operation, so the chord is norte's). Also in the
+  Operate menu and the palette; a read-only window does not offer it.
 - **The panel you were working in has the keys again after a restart.**
   The saved session now remembers which listing had the focus, in the
   terminal and in the window (each its own); before, the keys always came
