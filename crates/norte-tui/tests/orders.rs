@@ -301,8 +301,39 @@ async fn undo_with_an_empty_journal_says_so_and_asks_nothing() {
     assert!(app.message.is_some());
 }
 
+/// `app.undo` (Ctrl+Z in orthodox) is `undo 1`: through the key chain it
+/// ends exactly where the order does (this backend has no journal, so both
+/// say that), and never in "not available".
+#[tokio::test]
+async fn ctrl_z_is_undo_1() {
+    let b = backend();
+    let mut by_order = app_with("mem:///d", &["a"], "mem:///o");
+    run(&mut by_order, &b, &order("undo 1")).await;
+    let mut by_key = app_with("mem:///d", &["a"], "mem:///o");
+    chain_key_with(
+        &mut by_key,
+        &b,
+        crossterm::event::KeyCode::Char('z'),
+        crossterm::event::KeyModifiers::CONTROL,
+    )
+    .await;
+    assert!(by_order.message.is_some());
+    assert_eq!(by_key.message, by_order.message);
+    assert_eq!(by_key.modal.is_some(), by_order.modal.is_some());
+}
+
 /// One key through the whole chain, the way the loop sends it.
 async fn chain_key(app: &mut App, backend: &Backend, code: crossterm::event::KeyCode) {
+    chain_key_with(app, backend, code, crossterm::event::KeyModifiers::NONE).await;
+}
+
+/// [`chain_key`] with modifiers.
+async fn chain_key_with(
+    app: &mut App,
+    backend: &Backend,
+    code: crossterm::event::KeyCode,
+    mods: crossterm::event::KeyModifiers,
+) {
     use norte_frontend::keymap::{CATALOGUE, Effective, Resolver, Screen, presets};
     let src = presets::source("orthodox").expect("the preset exists");
     let kf = norte_frontend::keymap::parse_keymap(src).expect("the preset parses");
@@ -334,7 +365,7 @@ async fn chain_key(app: &mut App, backend: &Backend, code: crossterm::event::Key
         None,
         None,
         &mut work,
-        crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE),
+        crossterm::event::KeyEvent::new(code, mods),
     )
     .await;
 }

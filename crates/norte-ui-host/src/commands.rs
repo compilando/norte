@@ -132,6 +132,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "app.palette",
     "app.goto",
     "app.orders",
+    "app.undo",
     "app.help",
     "app.settings",
     "app.extensions",
@@ -494,6 +495,9 @@ pub enum Effect {
     IrA,
     /// Opens the same box on its order line, `:` (ADR 0185).
     Orders,
+    /// `undo 1` on one key: asks the journal, then the order's own
+    /// confirmation.
+    Undo,
     /// Opens settings: they are read, cycled and written.
     Settings,
     /// Opens the extension manager, read-only.
@@ -996,6 +1000,7 @@ pub fn effect_of(command: &str, times: u32) -> Option<Effect> {
         "app.palette" => Effect::Palette,
         "app.goto" => Effect::IrA,
         "app.orders" => Effect::Orders,
+        "app.undo" => Effect::Undo,
         "app.help" => Effect::Help,
         "app.settings" => Effect::Settings,
         "app.quit" => Effect::Exit,
@@ -1171,6 +1176,8 @@ mod tests {
             [
                 "app.handoff",
                 "app.terminal",
+                // Its approval undoes through the journal.
+                "app.undo",
                 // #362: opens a SHELL, so in read-only it goes the way of
                 // its two neighbors above. A terminal panel in a window
                 // that promises not to write would be the widest possible

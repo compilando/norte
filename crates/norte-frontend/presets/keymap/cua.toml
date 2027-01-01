@@ -86,6 +86,7 @@ keymap = [
     { on = ["enter"], run = "nav.enter" },
     { on = ["backspace"], run = "nav.parent" },
     { on = ["alt+left"], run = "nav.back" },
+    { on = ["ctrl+z"], run = "app.undo" },
     { on = ["alt+right"], run = "nav.forward" },
     # The desktop convention for history is only back/forward (and the
     # mouse's side buttons, which the window handles on its own). The jump

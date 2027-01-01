@@ -99,6 +99,10 @@
 # `:` would be typed into the incremental name search (ADR 0155), and
 # Krusader's command line runs the shell, which is norte's command bar here.
 #
+# `app.undo` (undo the last operation) is `alt+backspace`, a norte chord, in
+# krusader, far, norton and total-commander alike: none of them undoes a
+# file operation, and Krusader's `ctrl+z` is its popular URLs.
+#
 # `task.pause` (ADR 0147), `task.retry` (ADR 0148) and the three queue ones
 # (`task.queue`, `task.up`, `task.down`, ADR 0149) are left UNBOUND here,
 # just like `task.cancel`:
@@ -220,6 +224,8 @@ keymap = [
     { on = ["enter"], run = "nav.enter" },
     { on = ["backspace"], run = "nav.parent" },
     { on = ["ctrl+pgup"], run = "nav.parent" },
+    # norte's, not Krusader's: see the header.
+    { on = ["alt+backspace"], run = "app.undo" },
     { on = ["ctrl+="], run = "pane.pull" },
     { on = ["f2"], run = "pane.rename" },
     # `Shift+F2` is Krename, the source's batch rename. It was among the

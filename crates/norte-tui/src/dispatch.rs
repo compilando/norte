@@ -1026,6 +1026,8 @@ pub async fn dispatch(
         Command::AppOrders => {
             open_omnibox(app, backend, norte_frontend::goto::PREFIX_ORDER).await;
         }
+        // `undo 1` on one key, through the order's own confirmation.
+        Command::AppUndo => crate::orders::undo_last(app, backend).await,
         // `F11` (S3): settings overlay — the rows are born from the CURRENT
         // `cfg` (same criterion as `help_lines`/`app.palette_rows`: rebuilt
         // on open, never a carried-over copy). Plugins section (G3c): a

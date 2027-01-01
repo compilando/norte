@@ -278,6 +278,11 @@ async fn measure(backend: Backend, paths: Vec<VPath>) -> OrderStats {
         .await
 }
 
+/// `app.undo`: `undo 1` without typing it.
+pub(crate) async fn undo_last(app: &mut App, backend: &Backend) {
+    undo(app, backend, 1).await;
+}
+
 /// `undo N`: the timeline's own confirmation, over the reader's newest N
 /// operations, with the ceiling frozen at what was counted.
 async fn undo(app: &mut App, backend: &Backend, n: u32) {

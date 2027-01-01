@@ -843,6 +843,7 @@ modal-undo-session-scope = reverts ALL of its operations, newest first; whatever
 help-cmd-app-palette = command palette
 help-cmd-app-goto = go anywhere
 help-cmd-app-orders = type an order (sel … | cp >other)
+help-cmd-app-undo = undo my last operation (asks first)
 # Section titles for "go anywhere" (phase 6). The order they appear in is
 # fixed by `norte_frontend::goto::ORDEN`, not by this file.
 goto-title = Go to
@@ -1715,6 +1716,7 @@ menu-item-mark-dirs = Mark the directories
 menu-item-app-goto = Go to…
 menu-item-pane-edit-path = Edit the path
 menu-item-app-orders = Order line…
+menu-item-app-undo = Undo last operation…
 menu-item-nav-parent = Up
 menu-item-nav-back = Back
 menu-item-nav-jump-back = Jump back

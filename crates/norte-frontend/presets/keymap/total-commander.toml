@@ -91,6 +91,11 @@
 # not attest: its command line runs programs, and a printable key starts
 # the quick search.
 #
+# `app.undo` (undo the last operation) is `alt+backspace`, a norte chord:
+# TC cannot undo a file operation, so there is nothing to transcribe, and
+# its `ctrl+z` edits the file comment. Alt+Backspace is the old undo of
+# Windows.
+#
 # `task.pause` (ADR 0147), `task.retry` (ADR 0148) and the three queue ones
 # (`task.queue`, `task.up`, `task.down`, ADR 0149) are left UNBOUND here,
 # just like `task.cancel`:
@@ -186,6 +191,8 @@ keymap = [
     { on = ["ctrl+pgdn"], run = "nav.enter" },
     { on = ["backspace"], run = "nav.parent" },
     { on = ["ctrl+pgup"], run = "nav.parent" },
+    # norte's, not TC's: see the header.
+    { on = ["alt+backspace"], run = "app.undo" },
     { on = ["alt+left"], run = "nav.back" },
     { on = ["alt+right"], run = "nav.forward" },
     { on = ["ctrl+i"], run = "pane.pull" },

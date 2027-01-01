@@ -846,6 +846,7 @@ modal-undo-session-scope = revierte TODAS sus operaciones, en orden inverso; lo 
 help-cmd-app-palette = paleta de comandos
 help-cmd-app-goto = ir a cualquier sitio
 help-cmd-app-orders = escribir una orden (sel … | cp >other)
+help-cmd-app-undo = deshacer mi última operación (pregunta antes)
 # Los títulos de las secciones de «ir a» (fase 6). El orden en que salen lo
 # fija `norte_frontend::goto::ORDEN`, no este fichero.
 goto-title = Ir a
@@ -1646,6 +1647,7 @@ menu-item-mark-dirs = Marcar los directorios
 menu-item-app-goto = Ir a…
 menu-item-pane-edit-path = Editar la ruta
 menu-item-app-orders = Línea de órdenes…
+menu-item-app-undo = Deshacer la última operación…
 menu-item-nav-parent = Subir
 menu-item-nav-back = Atrás
 menu-item-nav-jump-back = Volver al punto de salto

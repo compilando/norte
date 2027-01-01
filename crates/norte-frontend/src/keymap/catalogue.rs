@@ -160,6 +160,10 @@ pub const CATALOGUE: &[CommandDef] = &[
     // The same box on its order line (`:`, ADR 0185). Opening it changes
     // nothing: an order that writes asks through its own door.
     live("app.orders", false, Inert),
+    // `undo 1` on one key: the same confirmation the order opens. It is
+    // classed by what the approval does, not by the question, so a
+    // read-only window does not offer it.
+    live("app.undo", false, Writes),
     live("app.menu", false, Inert),
     // `--pick` (S2): being in this table only means the NAME is known to the
     // vocabulary (help, palette, rebind checks). No preset binds it — the
@@ -817,6 +821,8 @@ mod tests {
                 ("app.handoff", Launches),
                 ("app.terminal", Launches),
                 ("app.toggle-panels", Launches),
+                // Reverts through the journal, after its confirmation.
+                ("app.undo", Writes),
                 // Opens a shell inside a panel: the same as `app.terminal`
                 // in another form, and therefore the same effect.
                 ("layout.terminal", Launches),

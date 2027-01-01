@@ -80,6 +80,10 @@
 # not attest: its command line is the shell's and takes every printable
 # key, and its speed search is Alt+letter, which `:` is not.
 #
+# `app.undo` (undo the last operation) is `alt+backspace`, a norte chord:
+# NC could not undo a file operation, so there is nothing to transcribe.
+# Alt+Backspace is the old undo of DOS and Windows editors.
+#
 # `task.pause` (ADR 0147), `task.retry` (ADR 0148) and the three queue ones
 # (`task.queue`, `task.up`, `task.down`, ADR 0149) are left UNBOUND here,
 # just like `task.cancel`:
@@ -167,6 +171,8 @@ keymap = [
     # Norton Commander has no synchronized navigation: there is no chord to
     # transcribe and ours goes here, the same in all seven (see `orthodox`).
     { on = ["ctrl+e"], run = "pane.sync-nav" },
+    # norte's, not NC's: see the header.
+    { on = ["alt+backspace"], run = "app.undo" },
     { on = ["up"], run = "cursor.up" },
     { on = ["down"], run = "cursor.down" },
     { on = ["pgup"], run = "cursor.page-up" },
