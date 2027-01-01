@@ -220,6 +220,7 @@ impl State {
                     | Pending::UndoUntil { .. }
                     // Removing a favorite asks before something is lost.
                     | Pending::RemoveFavorite { .. }
+                    | Pending::Eject { .. }
                     | Pending::Exit,
                 ) => "dialog.confirm",
                 // A user command's `confirm = true` (ADR 0177): its own page,

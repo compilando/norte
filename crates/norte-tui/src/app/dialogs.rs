@@ -428,6 +428,8 @@ pub const ALLOW_NAV_VOLUMES: &[&str] = &[
     "dialog.down",
     "dialog.confirm",
     "dialog.toggle-enabled",
+    // ADR 0208: removing a volume from this list ejects it, after asking.
+    "dialog.remove",
     "dialog.cancel",
 ];
 

@@ -208,6 +208,15 @@ pub struct SpaceCount {
     pub free: u64,
 }
 
+/// An ejection in flight (`host.eject`, ADR 0208): the system may take
+/// minutes to flush, so it runs apart and the tick harvests it.
+pub struct Eject {
+    /// The mount point asked for.
+    pub mount: norte_proto::VPath,
+    /// The request itself.
+    pub handle: tokio::task::JoinHandle<Result<bool, norte_proto::Error>>,
+}
+
 /// What the bar says about THIS session's journal.
 ///
 /// An enum, not an `Option<NoJournal>` plus a bool: they are mutually
@@ -1105,6 +1114,8 @@ pub struct App {
     pub pending_dest_check: Option<DestCheck>,
     /// The folder count the open transfer dialog waits for, if any.
     pub space_count: Option<SpaceCount>,
+    /// The volume being ejected, if any: one at a time.
+    pub eject: Option<Eject>,
     /// `fs.compare` params dispatch resolved and the run loop has not
     /// launched yet (`Shift+F2`). Same split as [`Self::pending_open`] and
     /// [`Self::pending_shell`]: `dispatch` decides WHAT, the run loop —owner
@@ -1582,6 +1593,7 @@ impl App {
             pending_results_rerun: None,
             pending_dest_check: None,
             space_count: None,
+            eject: None,
             sync: None,
             pending_sync: None,
             pending_sync_apply: None,

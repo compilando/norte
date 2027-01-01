@@ -185,6 +185,19 @@ espacio libre mientras la miras, el mismo contrato que ya cumplen
 alterna entre la lista de cada día y todos los montajes del host, sistemas de
 archivos de sistema incluidos, y el pie dice en cuál de los dos estás.
 
+## Expulsar una unidad
+
+En Linux, la tecla que quita un favorito de su lista expulsa en esta el
+volumen resaltado: primero pregunta, e Intro cancela — solo la tecla de aprobar
+(`y`) expulsa. Expulsar desmonta la unidad y la apaga a través de UDisks, como
+hace el escritorio, y tarda unos segundos o, con mucho pendiente de escribir,
+minutos: sigue trabajando mientras tanto, y sácala cuando la línea de estado
+diga que puedes. Un panel que estaba dentro pasa a la carpeta que la contenía.
+Si otra parte de la misma unidad sigue montada, el volumen se desmonta pero la
+unidad sigue encendida, y la línea de estado dice que aún no la saques.
+Solo se expulsan unidades extraíbles; un disco fijo, un montaje de red o una
+unidad que algo aún tiene abierta lo dice y se queda como estaba.
+
 # Repartir la pantalla
 
 Los paneles se pueden redimensionar y cerrar. {{cmd:layout.grow}} y

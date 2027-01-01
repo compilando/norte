@@ -943,6 +943,8 @@ enum Message {
     ProfileSaved(Box<(String, Option<&'static str>)>),
     /// A favorite was removed, in the same shape.
     FavoriteRemoved(Box<(String, Option<&'static str>)>),
+    /// An ejection ended (ADR 0208): the mount point and how it went.
+    Ejected(Box<(VPath, Result<bool, Error>)>),
     TurnOff(oneshot::Sender<ShutdownReport>),
 }
 
@@ -1857,6 +1859,12 @@ async fn actor(
                     let _ = updates.send(u);
                 }
             }
+            Message::Ejected(done) => {
+                let (mount, res) = *done;
+                for u in state.ejected(&mount, &res, &backend, &mailbox) {
+                    let _ = updates.send(u);
+                }
+            }
             Message::ProfileSaved(done) => {
                 let (name, failure) = *done;
                 for u in state.profile_saved(&name, failure) {
@@ -2624,6 +2632,12 @@ enum Pending {
     RemoveFavorite {
         /// The RAW name, frozen when asked.
         name: String,
+    },
+    /// Eject this volume, already asked (ADR 0208). Enter cancels it too,
+    /// for the same reason as a favorite's removal.
+    Eject {
+        /// The mount point, frozen when asked.
+        mount: VPath,
     },
     /// Save the workspace as a profile (#318, ADR 0079).
     ///

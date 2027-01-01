@@ -1091,7 +1091,7 @@ fn draw_nav_popup(
         Some(Line::styled(
             format!(
                 " {} {} ",
-                norte_i18n::ta("hotlist-remove-ask", &[("name", &masked)]),
+                norte_i18n::ta(popup.remove_question(), &[("name", &masked)]),
                 hints.nav_remove
             ),
             theme.role(Role::Warning),

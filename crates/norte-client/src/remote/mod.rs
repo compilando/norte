@@ -2416,6 +2416,38 @@ impl RemoteBackend {
         Ok(result.volumes)
     }
 
+    /// `host.eject` (1.4.0): unmount and power off a removable volume;
+    /// `true` if the drive was powered off.
+    ///
+    /// # Errors
+    /// Protocol taxonomy; see [`methods::HOST_EJECT`].
+    pub async fn eject(&self, mount: &VPath) -> Result<bool, Error> {
+        // On a connection of its OWN (ADR 0208): the daemon serves each
+        // connection in order, and a flush of minutes on the shared one
+        // would time out every listing queued behind it. Dropping it — the
+        // timeout, or the caller giving up — is what cancels the request.
+        let mut client = Client::connect(&self.inner.socket)
+            .await
+            .map_err(to_taxonomy)?;
+        let info = self.inner.client_info.clone();
+        match self.inner.agent_session.clone() {
+            Some(session) => client.initialize_as_agent(info, session).await,
+            None => client.initialize(info).await,
+        }
+        .map_err(to_taxonomy)?;
+        let params = methods::HostEjectParams::new(mount.clone());
+        let call = client.call::<_, methods::HostEjectResult>(methods::HOST_EJECT, &params);
+        match tokio::time::timeout(
+            Duration::from_secs(methods::HOST_EJECT_TIMEOUT_SECS + 10),
+            call,
+        )
+        .await
+        {
+            Ok(res) => res.map(|r| r.powered_off).map_err(to_taxonomy),
+            Err(_) => Err(Error::ProviderUnavailable { retryable: true }),
+        }
+    }
+
     /// `connection.list` (0.56.0, #264): the named connections the DAEMON
     /// has configured.
     ///

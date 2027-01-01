@@ -94,11 +94,23 @@ pub struct NavPopup {
     /// A removal waiting for its answer: the favorite's RAW name, frozen
     /// when asked. Only `dialog.approve` removes it; any other key —
     /// Enter included — drops the question. Typing a name into this list
-    /// used to delete favorites on its `d`.
+    /// used to delete favorites on its `d`. In the volumes list the same
+    /// question ejects (ADR 0208), and this holds the row's display.
     pub confirm_remove: Option<String>,
 }
 
 impl NavPopup {
+    /// The Fluent key of [`Self::confirm_remove`]'s question: a volume is
+    /// ejected, a favorite removed.
+    #[must_use]
+    pub fn remove_question(&self) -> &'static str {
+        if self.kind == NavPopupKind::Volumes {
+            "volume-eject-ask"
+        } else {
+            "hotlist-remove-ask"
+        }
+    }
+
     /// Moves the cursor up (clamped at the top).
     pub fn up(&mut self) {
         self.cursor = self.cursor.saturating_sub(1);

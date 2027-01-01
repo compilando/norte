@@ -309,6 +309,149 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| Error::MountTable(std::io::Error::other("volumes: blocking task panicked")))?
 }
 
+/// The device `host.eject` may act on: the source of the LAST mount at
+/// `mount` in `table` (a later mount shadows an earlier one on the same
+/// point), if `kind_of` calls it removable and it is a `/dev/` node.
+///
+/// FUSE is refused whatever it claims: any user picks a FUSE mount's
+/// `fsname`, so a `/dev/sdb1` there names somebody else's stick.
+fn eject_source(
+    table: &[u8],
+    mount: &[u8],
+    kind_of: impl Fn(&[u8], &str) -> VolumeKind,
+) -> Result<Vec<u8>, norte_proto::Error> {
+    let rec = table
+        .split(|&b| b == b'\n')
+        .rev()
+        .filter_map(parse_line)
+        .find(|r| r.mount == mount)
+        .ok_or(norte_proto::Error::NotFound)?;
+    if rec.fs_type == "fuse"
+        || rec.fs_type.starts_with("fuse.")
+        || kind_of(&rec.source, &rec.fs_type) != VolumeKind::Removable
+        || !rec.source.starts_with(b"/dev/")
+    {
+        return Err(norte_proto::Error::Unsupported);
+    }
+    Ok(rec.source)
+}
+
+/// Whether `table` still mounts `dev` at `mount`.
+fn still_mounted(table: &[u8], dev: &[u8], mount: &[u8]) -> bool {
+    table
+        .split(|&b| b == b'\n')
+        .filter_map(parse_line)
+        .any(|r| r.source == dev && r.mount == mount)
+}
+
+/// Whether `table` still mounts anything of `dev`'s whole disk: another
+/// partition, or the same one somewhere else. Powering the drive off then
+/// would pull it from under that mount.
+fn disk_in_use(table: &[u8], dev: &[u8]) -> bool {
+    let disk = |src: &[u8]| {
+        block_device_basename(src).map(|b| strip_partition_suffix(b).unwrap_or_else(|| b.to_vec()))
+    };
+    let Some(ours) = disk(dev) else {
+        return true;
+    };
+    table
+        .split(|&b| b == b'\n')
+        .filter_map(parse_line)
+        .any(|r| disk(&r.source).as_ref() == Some(&ours))
+}
+
+/// `udisksctl` at a fixed place: the daemon's `PATH` may start in a folder
+/// the user's own programs can write.
+fn udisksctl_path() -> Option<&'static str> {
+    ["/usr/bin/udisksctl", "/bin/udisksctl"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).is_file())
+}
+
+/// How long powering off may take once the volume is unmounted: the data is
+/// already safe, so a reader that hangs does not hold the answer.
+const POWER_OFF_LIMIT: Duration = Duration::from_secs(30);
+
+/// One `udisksctl <verb> --block-device <dev>`, never prompting, by
+/// `deadline`. Its text only names the FAILURE: it may quote the mount
+/// point, which a label chooses, so success is read from the mount table
+/// (`eject`), never from here.
+async fn udisksctl(
+    tool: &str,
+    verb: &str,
+    dev: &[u8],
+    deadline: tokio::time::Instant,
+) -> Result<(), norte_proto::Error> {
+    use norte_proto::Error as E;
+    let run = tokio::process::Command::new(tool)
+        .arg(verb)
+        .arg("--block-device")
+        .arg(OsStr::from_bytes(dev))
+        .arg("--no-user-interaction")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .output();
+    let out = match tokio::time::timeout_at(deadline, run).await {
+        Err(_) => return Err(E::ProviderUnavailable { retryable: true }),
+        Ok(Err(_)) => return Err(E::Io { retryable: false }),
+        Ok(Ok(out)) => out,
+    };
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr).to_ascii_lowercase();
+    tracing::debug!(verb, status = ?out.status.code(), "udisksctl refused");
+    if said.contains("notauthorized") || said.contains("not authorized") {
+        Err(E::PermissionDenied)
+    } else if said.contains("busy") {
+        Err(E::Busy)
+    } else {
+        Err(E::Io { retryable: false })
+    }
+}
+
+/// The mount table, read off the async threads.
+async fn read_table() -> Result<Vec<u8>, norte_proto::Error> {
+    blocking(|| Ok(std::fs::read(PROC_MOUNTS)?))
+        .await
+        .map_err(|_| norte_proto::Error::Io { retryable: false })
+}
+
+/// The Linux implementation of [`super::eject`]: unmount, check in the
+/// mount table that it is gone, then power the drive off unless something
+/// else of it is still mounted. `Ok(false)`: unmounted, not powered off.
+pub(super) async fn eject(mount: &norte_proto::VPath) -> Result<bool, norte_proto::Error> {
+    use norte_proto::Error as E;
+    let deadline = tokio::time::Instant::now()
+        + Duration::from_secs(norte_proto::methods::HOST_EJECT_TIMEOUT_SECS);
+    let native = norte_vfs::native::vpath_to_native(mount)?;
+    let mount = native.as_os_str().as_bytes().to_vec();
+    let asked = mount.clone();
+    let (dev, tool) = blocking(move || {
+        let table = std::fs::read(PROC_MOUNTS)?;
+        Ok((
+            eject_source(&table, &asked, classify_kind),
+            udisksctl_path(),
+        ))
+    })
+    .await
+    .map_err(|_| E::Io { retryable: false })?;
+    let dev = dev?;
+    let tool = tool.ok_or(E::Unsupported)?;
+    let unmounted = udisksctl(tool, "unmount", &dev, deadline).await;
+    let table = read_table().await?;
+    if still_mounted(&table, &dev, &mount) {
+        return Err(unmounted.err().unwrap_or(E::Busy));
+    }
+    if disk_in_use(&table, &dev) {
+        return Ok(false);
+    }
+    let by = deadline.min(tokio::time::Instant::now() + POWER_OFF_LIMIT);
+    Ok(udisksctl(tool, "power-off", &dev, by).await.is_ok())
+}
+
 /// The Linux implementation of [`super::enumerate`].
 pub(super) async fn enumerate(include_pseudo: bool) -> Result<Vec<Volume>, Error> {
     let prepared = blocking(move || read_and_classify(include_pseudo)).await?;
@@ -337,6 +480,69 @@ pub(super) async fn enumerate(include_pseudo: bool) -> Result<Vec<Volume>, Error
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `host.eject` (ADR 0208) finds its device by the mount point's BYTES,
+    /// takes the last mount on a point, and refuses anything that is not a
+    /// removable `/dev/` node.
+    #[test]
+    fn eject_acts_only_on_a_removable_device_and_the_last_mount_wins() {
+        let table = b"/dev/sda2 / ext4 rw 0 0\n\
+            /dev/sdb1 /run/media/u/USB\\040de\\040\xd1ico vfat rw 0 0\n\
+            srv:/x /mnt/nfs nfs4 rw 0 0\n\
+            /dev/sdc1 /mnt/twice ext4 rw 0 0\n\
+            /dev/sdd1 /mnt/twice vfat rw 0 0\n";
+        let removable = |src: &[u8], _: &str| {
+            if src.starts_with(b"/dev/sda") {
+                VolumeKind::Fixed
+            } else if src.starts_with(b"/dev/") {
+                VolumeKind::Removable
+            } else {
+                VolumeKind::Network
+            }
+        };
+        assert_eq!(
+            eject_source(table, b"/run/media/u/USB de \xd1ico", removable),
+            Ok(b"/dev/sdb1".to_vec()),
+            "the mount point is compared as BYTES, escapes undone"
+        );
+        assert_eq!(
+            eject_source(table, b"/mnt/twice", removable),
+            Ok(b"/dev/sdd1".to_vec())
+        );
+        assert_eq!(
+            eject_source(table, b"/", removable),
+            Err(norte_proto::Error::Unsupported),
+            "a fixed disk is not ejected"
+        );
+        assert_eq!(
+            eject_source(table, b"/mnt/nfs", |_, _| VolumeKind::Removable),
+            Err(norte_proto::Error::Unsupported),
+            "not a device node, whatever the classifier says"
+        );
+        assert_eq!(
+            eject_source(table, b"/nowhere", removable),
+            Err(norte_proto::Error::NotFound)
+        );
+        let fake = b"/dev/sdb1 /tmp/x fuse.sshfs rw 0 0\n";
+        assert_eq!(
+            eject_source(fake, b"/tmp/x", removable),
+            Err(norte_proto::Error::Unsupported),
+            "a FUSE mount names its source freely"
+        );
+    }
+
+    /// Success is read from the table, and the drive stays on while any
+    /// other part of it is mounted (security review of ADR 0208).
+    #[test]
+    fn the_table_decides_whether_it_left_and_whether_to_power_off() {
+        let table = b"/dev/sdb2 /run/media/u/B vfat rw 0 0\n\
+            /dev/sdc1 /mnt/elsewhere ext4 rw 0 0\n";
+        assert!(!still_mounted(table, b"/dev/sdb1", b"/run/media/u/A"));
+        assert!(still_mounted(table, b"/dev/sdb2", b"/run/media/u/B"));
+        assert!(disk_in_use(table, b"/dev/sdb1"), "sdb2 is the same disk");
+        assert!(!disk_in_use(table, b"/dev/sdd1"));
+        assert!(disk_in_use(table, b"/dev/mapper/x"), "unknown: keep it on");
+    }
 
     /// `/proc/mounts` escapes four characters in octal, and the unescape
     /// produces BYTES. A mount at `/media/USB de Ñico` — or at a name that is

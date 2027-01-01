@@ -1324,10 +1324,11 @@ fn golden_methods() {
     // file a line runs, each script language and writes mode, the import.
     // 319 → 322: panes and mentions (ADR 0204) — each mention kind and a
     // run carrying both. 322 → 323: an approval showing an organize plan
-    // (#432). 323 → 324: `fs.symlink`'s params (1.4.0).
+    // (#432). 323 → 324: `fs.symlink`'s params (1.4.0). 324 → 326:
+    // `host.eject`'s params and result.
     assert_eq!(
         fixtures.len(),
-        324,
+        326,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -5744,6 +5745,8 @@ fn method_names_frozen() {
     // 0.37.0 (#131): host.volumes — enumerating the host's volumes, ONLY for
     // a User connection (design §C of `2026-08-10-volumes-design.md`).
     assert_eq!(methods::HOST_VOLUMES, "host.volumes");
+    // 1.4.0 (ADR 0208): host.eject, User only like the listing.
+    assert_eq!(methods::HOST_EJECT, "host.eject");
     // 0.56.0 (#264): connection.list — the daemon's named connections, so a
     // frontend can offer a selector without reading `connections.toml`
     // itself. ONLY `User`, for the same reason as `host.volumes`.
@@ -7079,6 +7082,17 @@ fn check_methods_host(fixtures: &BTreeMap<String, Value>) {
         &HostVolumesParams {
             include_pseudo: true,
         },
+    );
+    // 1.4.0: host.eject. A mount point is bytes like any path (rule 1).
+    check_one(
+        fixtures,
+        "host_eject_params",
+        &norte_proto::methods::HostEjectParams::new(vpath("file:///media/USB-%FF")),
+    );
+    check_one(
+        fixtures,
+        "host_eject_result",
+        &norte_proto::methods::HostEjectResult { powered_off: true },
     );
 
     let removable = Volume {

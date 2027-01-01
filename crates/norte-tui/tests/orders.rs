@@ -353,6 +353,53 @@ async fn alt_f6_links_the_cursor_into_the_other_pane() {
     assert_eq!(held.as_deref(), Some(&b"/d/a"[..]));
 }
 
+/// In the volumes list `d` asks before ejecting (ADR 0208), Enter drops
+/// the question like in favorites, and only the approval starts it.
+#[tokio::test]
+async fn ejecting_a_volume_asks_first_and_enter_cancels() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let b = backend();
+    let mut app = app_with("mem:///d", &["a"], "mem:///o");
+    app.open_volumes_popup(
+        0,
+        false,
+        vec![norte_tui::app::NavItem {
+            display: "USB".into(),
+            target: Some(vp("file:///nowhere-norte-mounted")),
+            hotlist_name: None,
+            mark: None,
+            adds: false,
+        }],
+    );
+    let asked = |app: &App| {
+        app.nav_popup
+            .as_ref()
+            .and_then(|p| p.confirm_remove.clone())
+    };
+    chain_key(&mut app, &b, KeyCode::Char('d')).await;
+    assert_eq!(asked(&app).as_deref(), Some("USB"));
+    chain_key(&mut app, &b, KeyCode::Enter).await;
+    assert_eq!(asked(&app), None, "Enter drops the question");
+    assert!(
+        app.nav_popup.is_some() && app.eject.is_none(),
+        "and ejects nothing"
+    );
+    chain_key(&mut app, &b, KeyCode::Char('d')).await;
+    chain_key_with(&mut app, &b, KeyCode::Char('y'), KeyModifiers::NONE).await;
+    assert!(app.nav_popup.is_none(), "approving closes the list");
+    let mut done = None;
+    for _ in 0..10_000 {
+        done = app.take_finished_eject();
+        if done.is_some() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let (mount, res) = done.expect("the request ends");
+    assert_eq!(mount, vp("file:///nowhere-norte-mounted"));
+    assert!(res.is_err(), "nothing is mounted there: {res:?}");
+}
+
 /// One key through the whole chain, the way the loop sends it.
 async fn chain_key(app: &mut App, backend: &Backend, code: crossterm::event::KeyCode) {
     chain_key_with(app, backend, code, crossterm::event::KeyModifiers::NONE).await;

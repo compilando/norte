@@ -974,6 +974,60 @@ async fn per_side_volumes_do_not_follow_focus() {
     }
 }
 
+/// `dialog.remove` over a volume asks to eject it (ADR 0208): Enter keeps
+/// it, the approval ejects, and a panel that was inside goes to the folder
+/// that held the mount.
+#[tokio::test]
+async fn ejecting_a_volume_asks_and_takes_the_panel_out() {
+    let mut f = Fake::default();
+    f.put("mem:///", vec![(b"casa".to_vec(), true)]);
+    f.put("mem:///casa", vec![(b"notas.txt".to_vec(), false)]);
+    f.volumes = vec![volume("mem:///casa", "vfat", false)];
+    let f = Arc::new(f);
+    let (h, _snap) = host_con_layout(f.clone(), "orthodox", (200, 60)).await;
+    h.dispatch(UiAction::FocusSlot { slot_id: 1 })
+        .await
+        .expect("host alive");
+    let mut sub = h.subscribe();
+    for (answer, ejects) in [("Enter", false), ("y", true)] {
+        run_by_palette(&h, &mut sub, "pane.select-drive-left").await;
+        snapshot_until(&h, &mut sub, "the mount table", |s| {
+            s.picker
+                .as_ref()
+                .is_some_and(|p| !p.rows.is_empty())
+                .then_some(())
+        })
+        .await;
+        h.dispatch(press("d")).await.expect("host alive");
+        let d = next_dialogs(&mut sub).await;
+        assert_eq!(d[0].title_key, "volume-eject-title");
+        h.dispatch(press(answer)).await.expect("host alive");
+        if !ejects {
+            snapshot_until(&h, &mut sub, "Enter closed the question", |s| {
+                s.dialogs.is_empty().then_some(())
+            })
+            .await;
+            assert!(
+                f.ejected.lock().expect("ejected").is_empty(),
+                "Enter ejects nothing"
+            );
+        }
+    }
+    let out = snapshot_until(&h, &mut sub, "the panel left the volume", |s| {
+        (!listing_of(s, 1).path_display.ends_with("casa")).then(|| s.clone())
+    })
+    .await;
+    assert_eq!(
+        *f.ejected.lock().expect("ejected"),
+        vec![VPath::parse("mem:///casa").expect("wire")]
+    );
+    assert!(
+        out.status.message.is_some(),
+        "it says how it went: {:?}",
+        out.status
+    );
+}
+
 /// This window's properties are the `metadata` slot, which already shows the
 /// name, class, size and date of what is pointed at. The window does it
 /// differently, just like it sorts by pressing the header.

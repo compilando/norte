@@ -1357,6 +1357,15 @@ volumes-empty = no volumes found
 # which one is showing, so the toggle is never silent about what it did.
 volumes-mode-filtered = system filesystems hidden
 volumes-mode-all = showing everything
+volume-eject-ask = Eject “{ $name }”? Enter cancels.
+volume-eject-title = Eject
+volume-eject-button = Eject
+volume-ejecting = ejecting… wait before pulling it out
+volume-ejected = ejected: you can pull it out now
+volume-unmounted-still-on = unmounted, but the drive is still on (another part of it is mounted, or it refused): do not pull it out yet
+volume-eject-running = another volume is still being ejected
+volume-eject-busy = it is still in use (an open file, a terminal inside it): close that and try again
+volume-eject-unsupported = this volume cannot be ejected from here (only removable drives, on Linux with UDisks)
 # A size the filesystem did not answer in time (design §A): never a bare `0`,
 # which would read as "full" — the opposite of "unknown".
 volumes-size-unknown = unknown

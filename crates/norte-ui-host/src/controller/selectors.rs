@@ -933,6 +933,120 @@ impl State {
         (self.applied(), vec![self.parche(changes)])
     }
 
+    /// "Eject this volume?" over the volumes list's cursor row (ADR 0208).
+    /// Enter cancels, as in a favorite's removal.
+    pub(super) fn ask_eject(&mut self) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let Some((mount, shown, hostile)) = self
+            .selector
+            .as_ref()
+            .and_then(crate::pickers::Selector::volume_under_cursor)
+        else {
+            return (Self::stale(StaleAction::Generation), Vec::new());
+        };
+        let question = norte_i18n::ta_in(self.lang, "volume-eject-ask", &[("name", &shown)]);
+        let id = ModalId(self.next_modal);
+        self.next_modal += 1;
+        let vista = DialogView {
+            id,
+            title_key: "volume-eject-title".to_owned(),
+            destination: None,
+            subject: None,
+            asker: None,
+            deadline: None,
+            deadline_at_ms: None,
+            body: vec![crate::dto::DialogLine {
+                text: clamp_display(question),
+                hostile,
+            }],
+            overflow_note: String::new(),
+            overflow_hostile: false,
+            choices: vec![
+                DialogChoice {
+                    id: "approve".to_owned(),
+                    label_key: "volume-eject-button".to_owned(),
+                    destructive: true,
+                },
+                DialogChoice {
+                    id: "cancel".to_owned(),
+                    label_key: "dialog-cancel".to_owned(),
+                    destructive: false,
+                },
+            ],
+            input: None,
+            input_hostile: false,
+            input_secret: false,
+            fields: Vec::new(),
+            dest_check: crate::dto::DestCheckView::NotAsked,
+        };
+        self.dialogs.push(Dialog {
+            id,
+            vista,
+            typed: Typed::Text(String::new()),
+            recognized: true,
+            on_confirm: Some(Pending::Eject { mount }),
+        });
+        self.selector = None;
+        let changes = vec![
+            ViewChange::Picker { picker: None },
+            ViewChange::Dialogs {
+                dialogs: self.dialog_views(),
+            },
+        ];
+        (self.applied(), vec![self.parche(changes)])
+    }
+
+    /// Asks the host to eject `mount`; the answer comes back as
+    /// `Message::Ejected`.
+    pub(super) fn start_eject(
+        &mut self,
+        mount: VPath,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> Vec<BridgeEnvelope<UiUpdate>> {
+        let b = Arc::clone(backend);
+        let tx = mailbox.clone();
+        tokio::spawn(async move {
+            let res = b.eject(mount.clone()).await;
+            let _ = tx.send(Message::Ejected(Box::new((mount, res)))).await;
+        });
+        self.say("volume-ejecting")
+    }
+
+    /// An ejection ended: say how, and take every slot that was inside the
+    /// volume to the folder that held it.
+    pub(super) fn ejected(
+        &mut self,
+        mount: &VPath,
+        res: &Result<bool, Error>,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> Vec<BridgeEnvelope<UiUpdate>> {
+        let key = match res {
+            Ok(true) => "volume-ejected",
+            Ok(false) => "volume-unmounted-still-on",
+            Err(Error::Busy) => "volume-eject-busy",
+            Err(Error::Unsupported) => "volume-eject-unsupported",
+            Err(e) => return self.task_failed(e),
+        };
+        let mut out = Vec::new();
+        if res.is_ok() {
+            let up = mount.parent().unwrap_or_else(|| mount.clone());
+            let inside: Vec<u32> = self
+                .slots
+                .iter()
+                .filter(|(_, s)| {
+                    norte_proto::methods::RelPath::under(mount, s.pane.dir()).is_some()
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            for id in inside {
+                out.extend(self.navigate_slot(id, &up, Trail::Record, backend, mailbox));
+            }
+        }
+        out.extend(self.say(key));
+        out
+    }
+
     /// Removes the favorite called `name` from the user layer, off the
     /// actor; the answer comes back as `FavoriteRemoved`, which reseeds the
     /// places bar and the selector.
@@ -1095,6 +1209,11 @@ impl State {
                 // and are ignored, like any key that selector does not bind.
                 Some("dialog.add") if s.es_hotlist() => return self.request_favorite(),
                 Some("dialog.remove") if s.es_hotlist() => return self.remove_favorite(),
+                // ADR 0208: removing a volume from its list ejects it, after
+                // the same question a favorite gets.
+                Some("dialog.remove") if s.volume_under_cursor().is_some() => {
+                    return self.ask_eject();
+                }
                 // History and frequent are also edited (spec 2026-09-15 D2),
                 // and opening in the other slot works for any navigating
                 // list.

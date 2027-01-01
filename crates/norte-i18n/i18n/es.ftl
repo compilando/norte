@@ -1363,6 +1363,15 @@ volumes-empty = no se encontraron volúmenes
 # footer dice en cuál está, para que el toggle nunca calle qué hizo.
 volumes-mode-filtered = sistemas de archivos de sistema ocultos
 volumes-mode-all = mostrando todo
+volume-eject-ask = ¿Expulsar «{ $name }»? Intro cancela.
+volume-eject-title = Expulsar
+volume-eject-button = Expulsar
+volume-ejecting = expulsando… espera antes de sacarlo
+volume-ejected = expulsado: ya puedes sacarlo
+volume-unmounted-still-on = desmontado, pero la unidad sigue encendida (otra parte está montada, o se negó): no la saques todavía
+volume-eject-running = aún se está expulsando otro volumen
+volume-eject-busy = aún está en uso (un fichero abierto, una terminal dentro): ciérralo y vuelve a probar
+volume-eject-unsupported = este volumen no se puede expulsar desde aquí (solo unidades extraíbles, en Linux con UDisks)
 # Un tamaño que el filesystem no respondió a tiempo (diseño §A): nunca un `0`
 # pelado, que se leería como «lleno» — justo lo contrario de «desconocido».
 volumes-size-unknown = desconocido

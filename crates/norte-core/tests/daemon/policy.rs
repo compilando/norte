@@ -162,6 +162,35 @@ async fn connection_list_does_not_fail_over_one_bad_entry() {
     );
 }
 
+/// `host.eject` takes a disk away from the machine: an agent is refused
+/// before anything is parsed, well-formed params or not (ADR 0208).
+#[tokio::test]
+async fn an_agent_cannot_eject_a_volume() {
+    let d = spawn_daemon(None).await;
+    let agent = connected_agent(&d, "s1").await;
+    let good = serde_json::to_value(methods::HostEjectParams::new(
+        norte_proto::VPath::parse("file:///run/media/u/USB").expect("wire"),
+    ))
+    .expect("json");
+    for params in [good, serde_json::json!({"mount": 7})] {
+        let err = agent
+            .call::<_, methods::HostEjectResult>(methods::HOST_EJECT, &params)
+            .await
+            .expect_err("agent: host.eject forbidden");
+        match err {
+            ClientError::Rpc(rpc) => assert!(
+                matches!(
+                    rpc.data,
+                    Some(norte_proto::Error::PolicyDenied { ref rule }) if rule == "not-approved"
+                ),
+                "PolicyDenied not-approved for {params}, was {:?}",
+                rpc.data
+            ),
+            other => panic!("expected Rpc, got {other:?}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_agent_sees_policy_denied_on_host_volumes_a_human_lists_it() {
     let d = spawn_daemon(None).await;

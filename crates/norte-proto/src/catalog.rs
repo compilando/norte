@@ -222,6 +222,7 @@ rpc_catalog! {
 
     // Connections.
     HOST_VOLUMES, Request, Direct, methods::HostVolumesParams, methods::HostVolumesResult;
+    HOST_EJECT, Request, Direct, methods::HostEjectParams, methods::HostEjectResult;
     CONNECTION_LIST, Request, Direct, (), methods::ConnectionListResult;
     CONNECTION_CLOSE, Request, Direct, methods::ConnectionCloseParams, methods::ConnectionCloseResult;
     CONNECTION_TRUST_HOST_KEY, Request, Direct, methods::ConnectionTrustHostKeyParams, methods::ConnectionTrustHostKeyResult;
