@@ -847,6 +847,14 @@ help-cmd-app-palette = paleta de comandos
 help-cmd-app-goto = ir a cualquier sitio
 help-cmd-app-orders = escribir una orden (sel … | cp >other)
 help-cmd-app-undo = deshacer mi última operación (pregunta antes)
+help-cmd-app-setup = repetir la bienvenida del primer arranque
+help-cmd-app-setup-reset = restablecer ajustes conservando favoritos, y la bienvenida (pregunta antes)
+setup-reset-title = Restablecer ajustes
+setup-reset-ask = ¿Empezar norte.toml de cero? Los favoritos se conservan; todo lo demás vuelve a lo de serie. Antes se guarda una copia del fichero actual a su lado.
+setup-reset-button = Restablecer
+setup-reset-done = Ajustes restablecidos. El fichero anterior está en { $backup }
+setup-reset-none = No había ajustes que restablecer.
+setup-reset-failed = No se pudieron restablecer los ajustes: { $error }
 # Los títulos de las secciones de «ir a» (fase 6). El orden en que salen lo
 # fija `norte_frontend::goto::ORDEN`, no este fichero.
 goto-title = Ir a
@@ -1541,27 +1549,56 @@ timeline-detail-undo-irreversible = no: no tiene vuelta atrás
 timeline-detail-undo-not-yours = no: no es tuya, deshacer no la toca
 msg-timeline-undo-running = deshaciendo hasta el punto elegido…
 
-# El asistente de primer arranque (spec 2026-09-10): tres preguntas cuando
-# aún no hay norte.toml de usuario. Esc en cualquier paso = «no volver a
-# preguntar».
+# La bienvenida del primer arranque (spec 2027-01-01, ADR 0209): pantalla
+# completa, pasos a la izquierda y vista previa en vivo a la derecha.
 wizard-title = Bienvenido a norte
-wizard-step-language = idioma
-wizard-ask-language = ¿En qué idioma te habla norte? Se cambia luego en Ajustes.
-wizard-step-preset = teclas
-wizard-step-theme = tema
-wizard-step-icons = iconos
-wizard-ask-preset = ¿Qué gestor de ficheros tienes en los dedos? Las teclas lo siguen.
-wizard-ask-theme = Elige un tema. Lo que ves mientras te mueves es lo que eliges.
-wizard-ask-icons = ¿Ves aquí tres iconos: 📁 🖼 ⚙ ? Si salen como cuadros, la fuente del terminal no tiene emoji.
-wizard-icons-yes = Sí, los veo — usar iconos
-wizard-icons-no = No — insignias ASCII
-wizard-step-updates = versiones nuevas
-wizard-ask-updates = ¿Pregunta norte a GitHub, una vez al día al arrancar, si hay una versión más nueva? No instala nada, y es lo único que manda por la red sin que lo pidas. Puedes cambiarlo en Ajustes.
+wizard-step-welcome = Bienvenida
+wizard-step-language = Idioma
+wizard-step-look = Aspecto
+wizard-step-panels = Paneles
+wizard-step-keys = Teclas
+wizard-step-assistant = Asistente
+wizard-step-privacy = Privacidad
+wizard-step-done = Listo
+wizard-lead-welcome = norte es un gestor de ficheros de dos paneles para el terminal y el escritorio, con deshacer para todo y un asistente que pregunta antes de tocar un fichero. Un minuto aquí y lo sentirás tuyo.
+wizard-lead-language = ¿En qué idioma te habla norte? Se cambia luego en Ajustes.
+wizard-lead-look = Elige un tema: la vista previa cambia mientras te mueves. Luego mira los iconos: si en la vista previa salen cuadros en vez de dibujos, elige ASCII.
+wizard-lead-panels = ¿Cuántos paneles, y qué a su lado? La vista previa toma cada forma. Todo se puede recolocar después.
+wizard-lead-keys = ¿Qué gestor de ficheros tienes en los dedos? Cada juego enseña sus teclas para las cuatro de cada día.
+wizard-lead-assistant = El asistente (escribe @ en cualquier sitio) organiza, renombra y explica ficheros — solo con tu aprobación. Elige un proveedor y pega su clave, o déjalo para luego: Ajustes → IA lo guarda.
+wizard-lead-privacy = ¿Pregunta norte a GitHub, una vez al día al arrancar, si hay una versión más nueva? No instala nada, y es lo único que manda por la red sin que lo pidas.
+wizard-lead-done = Eso es todo. Esto es lo que elegiste; todo se cambia en Ajustes.
+wizard-welcome-start = Configurarlo (un minuto)
+wizard-welcome-skip = Saltar, usar lo de serie
+wizard-icons-label = Iconos
+wizard-icons-yes = Dibujos
+wizard-icons-no = ASCII
+wizard-layout-keep = Mantener mis paneles
+wizard-layout-simple = un listado, nada más
+wizard-layout-orthodox = dos listados lado a lado — el clásico
+wizard-layout-krusader = barra de lugares y dos listados
+wizard-layout-explorer = lugares, un listado y una vista previa
+wizard-layout-full = lugares, dos listados, vista previa y detalles
+wizard-key-copy = copiar
+wizard-key-rename = renombrar
+wizard-key-down = bajar
+wizard-key-palette = todas las órdenes
+wizard-preview-readme = Notas sobre esta carpeta.
+wizard-preview-task = copia terminada
+wizard-ai-not-now = Ahora no
+wizard-ai-key = Clave de la API
+wizard-ai-testing = Probando la clave…
+wizard-ai-passed = Funciona. Elige un modelo, o sigue con el primero.
+wizard-ai-failed = El proveedor la rechazó. Revisa la clave, o elige Ahora no.
 wizard-updates-no = No — nunca por su cuenta
 wizard-updates-yes = Sí — una vez al día, y avisa en la barra de estado
-# Cabe ENTERO en la caja del asistente (66 celdas): recortado por la mitad se
-# perdía justo `[Esc]`, la única tecla que dice cómo no contestar.
-wizard-hint = [Intro] siguiente · [Retroceso] atrás · [Esc] no preguntar más
+wizard-button-back = Atrás
+wizard-button-next = Siguiente
+wizard-button-skip = Saltar
+wizard-button-test = Probar
+wizard-button-start = Empezar a usar norte
+# `[Esc]` primero: una pantalla estrecha quita grupos por el final.
+wizard-hint = [Esc] terminar aquí [Intro] siguiente [Tab] botones [Retroceso] atrás
 wizard-preset-orthodox = estilo mc: teclas F, Tab entre paneles. El de serie.
 wizard-preset-vim = hjkl, contadores, : para la paleta.
 wizard-preset-cua = Ctrl+C/X/V y teclas al estilo Windows.
@@ -1658,6 +1695,8 @@ menu-item-app-goto = Ir a…
 menu-item-pane-edit-path = Editar la ruta
 menu-item-app-orders = Línea de órdenes…
 menu-item-app-undo = Deshacer la última operación…
+menu-item-app-setup = Repetir la bienvenida
+menu-item-app-setup-reset = Restablecer ajustes y empezar de cero…
 menu-item-nav-parent = Subir
 menu-item-nav-back = Atrás
 menu-item-nav-jump-back = Volver al punto de salto

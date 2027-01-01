@@ -383,7 +383,10 @@ pub const MENUS: &[Menu] = &[
     },
     Menu {
         title: "menu-help",
-        sections: &[sec(None, &["app.help"])],
+        sections: &[
+            sec(None, &["app.help"]),
+            sec(None, &["app.setup", "app.setup-reset"]),
+        ],
     },
 ];
 

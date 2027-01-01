@@ -274,3 +274,38 @@ fn the_key_is_never_painted() {
     assert!(!screen.contains("77"), "not even its tail");
     assert!(screen.contains("••••"), "dots say something was typed");
 }
+
+/// The welcome's provider goes through the SAME job as Settings → AI
+/// (ADR 0209): the status it is checked against, the key, the file, the
+/// reload. (A FIRST provider also writes `enabled = true`; this status
+/// already has one, so it must not.)
+#[tokio::test]
+async fn the_welcomes_provider_is_saved_through_the_same_job() {
+    use norte_frontend::ai_settings::{Preset, ProviderDialog};
+    let root = tempfile::tempdir().expect("temp");
+    let mut d = ProviderDialog::new(Preset::OpenAi);
+    d.model = "gpt-x".to_owned();
+    for c in "sk-welcome".chars() {
+        d.push_key_char(c);
+    }
+    let rec = Arc::new(Recorder::default());
+    *rec.dir.lock().expect("lock") = Some(root.path().to_path_buf());
+    let applied = norte_tui::ai_screen::save_dialog(
+        Arc::clone(&rec) as Arc<dyn AiOps>,
+        d,
+        root.path().to_path_buf(),
+    )
+    .await;
+    assert!(applied.result.is_ok(), "{:?}", applied.result.err());
+    assert_eq!(
+        *rec.calls.lock().expect("lock"),
+        ["status", "secret_set:openai", "reload", "status"],
+    );
+    let toml = std::fs::read_to_string(root.path().join("norte.toml")).expect("written");
+    assert!(toml.contains("[ai.providers.openai]"), "{toml}");
+    assert!(!toml.contains("enabled"), "{toml}");
+    assert!(
+        !toml.contains("sk-welcome"),
+        "the key never goes to the file"
+    );
+}

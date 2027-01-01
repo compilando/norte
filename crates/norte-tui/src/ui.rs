@@ -31,6 +31,7 @@ mod status;
 mod sync;
 pub(crate) mod terminal_tabs;
 mod text;
+mod welcome;
 
 // `tests/`, `mouse.rs` and `event_loop.rs` name all of this via `ui::..`, so
 // it is this module's API and does not drop to `pub(crate)`.
@@ -58,6 +59,7 @@ pub(crate) use panels::{search_panel_header, search_panel_window, timeline_windo
 pub use pickers::draw_theme_picker;
 pub use status::{SessionZone, StatusItemZone, session_zone, status_item_zones, status_zones};
 pub use text::fit_hint_groups;
+pub use welcome::{WelcomeZones, welcome_zones};
 
 pub(crate) use chrome::{TARGET_BADGE, TabStrip, draw_tab_strip};
 // Only for tests, which is why it carries its own `cfg`: outside them this
@@ -79,7 +81,7 @@ pub(crate) use modals::report_text;
 pub use modals::{ModalZone, modal_zones};
 use overlays::{
     EXTENSIONS_WIDE_MIN, draw_extensions, draw_goto, draw_plugin_config_panel, draw_settings,
-    draw_splash, draw_wizard,
+    draw_splash,
 };
 use pane::draw_pane;
 use panels::{
@@ -490,6 +492,26 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
     app.painted_popup.set(POPUP_BOX.with(std::cell::Cell::get));
 }
 
+/// The welcome is a SCREEN (ADR 0209): nothing of the body under it — the
+/// old popup over empty listings read like an error. A modal still goes on
+/// top: it asks something. `true` = painted, the frame is done.
+fn draw_welcome_screen(frame: &mut Frame<'_>, app: &App) -> bool {
+    let Some(wizard) = &app.wizard else {
+        return false;
+    };
+    welcome::draw_welcome(frame, wizard, app);
+    if let Some(modal) = &app.modal {
+        draw_modal(
+            frame,
+            modal,
+            &app.theme,
+            app.focused().name_encoding(),
+            &app.dialog_hints,
+        );
+    }
+    true
+}
+
 fn draw_frame(frame: &mut Frame<'_>, app: &App) {
     // The theme's BASE background (ADR 0020): painted first; text styles
     // (fg only) keep it. No `background` in the theme = the terminal's
@@ -507,6 +529,9 @@ fn draw_frame(frame: &mut Frame<'_>, app: &App) {
     // `background` also paints no base foreground (it keeps the terminal's,
     // which is the one that matches).
     frame.render_widget(Block::default().style(base_style(&app.theme)), frame.area());
+    if draw_welcome_screen(frame, app) {
+        return;
+    }
     // The viewer replaces the panes, NEVER the overlays: this arm used to
     // `return` and ANY overlay open with the viewer over it became
     // invisible even though the run loop had already given it the key (its
@@ -596,9 +621,6 @@ fn draw_frame(frame: &mut Frame<'_>, app: &App) {
     // remember.
     if let Some(splash) = &app.splash {
         draw_splash(frame, splash, &app.theme);
-    }
-    if let Some(wizard) = &app.wizard {
-        draw_wizard(frame, wizard, &app.theme);
     }
     if let Some(settings) = &app.settings {
         draw_settings(frame, settings, &app.theme);

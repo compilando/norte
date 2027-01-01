@@ -164,6 +164,13 @@ pub const CATALOGUE: &[CommandDef] = &[
     // classed by what the approval does, not by the question, so a
     // read-only window does not offer it.
     live("app.undo", false, Writes),
+    // The first-run welcome again (ADR 0209). Opening it writes nothing;
+    // what it writes is what the reader chooses in it, each through its own
+    // setting.
+    live("app.setup", false, Inert),
+    // Starts norte.toml over keeping the favorites, after a question and a
+    // backup, then opens the welcome.
+    live("app.setup-reset", false, Writes),
     live("app.menu", false, Inert),
     // `--pick` (S2): being in this table only means the NAME is known to the
     // vocabulary (help, palette, rebind checks). No preset binds it — the
@@ -820,6 +827,8 @@ mod tests {
             acting,
             [
                 ("app.handoff", Launches),
+                // Rewrites norte.toml (after a backup and a question).
+                ("app.setup-reset", Writes),
                 ("app.terminal", Launches),
                 ("app.toggle-panels", Launches),
                 // Reverts through the journal, after its confirmation.

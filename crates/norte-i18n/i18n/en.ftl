@@ -844,6 +844,14 @@ help-cmd-app-palette = command palette
 help-cmd-app-goto = go anywhere
 help-cmd-app-orders = type an order (sel … | cp >other)
 help-cmd-app-undo = undo my last operation (asks first)
+help-cmd-app-setup = run the first-run welcome again
+help-cmd-app-setup-reset = reset settings keeping favorites, then the welcome (asks first)
+setup-reset-title = Reset settings
+setup-reset-ask = Start norte.toml over? Favorites are kept; everything else goes back to the defaults. A copy of the current file is saved next to it first.
+setup-reset-button = Reset
+setup-reset-done = Settings reset. The old file is at { $backup }
+setup-reset-none = There were no settings to reset.
+setup-reset-failed = Could not reset the settings: { $error }
 # Section titles for "go anywhere" (phase 6). The order they appear in is
 # fixed by `norte_frontend::goto::ORDEN`, not by this file.
 goto-title = Go to
@@ -1611,26 +1619,56 @@ timeline-detail-undo-irreversible = no: it has no way back
 timeline-detail-undo-not-yours = no: it is not yours, undo leaves it alone
 msg-timeline-undo-running = undoing back to the chosen point…
 
-# The first-run wizard (spec 2026-09-10): three questions when there is no
-# user norte.toml yet. Esc at any step means "do not ask again".
+# The first-run welcome (spec 2027-01-01, ADR 0209): a full screen, steps on
+# the left, a live preview on the right.
 wizard-title = Welcome to norte
-wizard-step-language = language
-wizard-ask-language = Which language should norte use? Settings can change it later.
-wizard-step-preset = keys
-wizard-step-theme = theme
-wizard-step-icons = icons
-wizard-ask-preset = Which file manager do you have in your fingers? The keys follow it.
-wizard-ask-theme = Pick a theme. What you see while you move is what you are choosing.
-wizard-ask-icons = Can you see three icons here: 📁 🖼 ⚙ ? If they show as boxes, your terminal font has no emoji.
-wizard-icons-yes = Yes, I see them — use icons
-wizard-icons-no = No — plain ASCII badges
-wizard-step-updates = new releases
-wizard-ask-updates = Should norte ask GitHub, once a day at start, whether a newer release exists? It installs nothing, and it is the only thing it sends over the network without you asking. You can change it in Settings.
+wizard-step-welcome = Welcome
+wizard-step-language = Language
+wizard-step-look = Look
+wizard-step-panels = Panels
+wizard-step-keys = Keys
+wizard-step-assistant = Assistant
+wizard-step-privacy = Privacy
+wizard-step-done = Ready
+wizard-lead-welcome = norte is a two-panel file manager for the terminal and the desktop, with undo for everything and an assistant that asks before it touches a file. A minute here and it will feel like yours.
+wizard-lead-language = Which language should norte speak? Settings can change it later.
+wizard-lead-look = Pick a theme: the preview changes as you move. Then check the icons: if the preview shows boxes instead of pictures, choose ASCII.
+wizard-lead-panels = How many panels, and what beside them? The preview takes each shape. Any of it can be rearranged later.
+wizard-lead-keys = Which file manager do you have in your fingers? Each set shows its keys for the everyday four.
+wizard-lead-assistant = The assistant (type @ anywhere) can organise, rename and explain files — only with your approval. Pick a provider and paste its key, or leave it for later: Settings → AI keeps it.
+wizard-lead-privacy = Should norte ask GitHub, once a day at start, whether a newer release exists? It installs nothing, and it is the only thing it sends over the network without you asking.
+wizard-lead-done = That is all. Here is what you chose; everything can be changed in Settings.
+wizard-welcome-start = Set it up (about a minute)
+wizard-welcome-skip = Skip, use the defaults
+wizard-icons-label = Icons
+wizard-icons-yes = Pictures
+wizard-icons-no = ASCII
+wizard-layout-keep = Keep my current panels
+wizard-layout-simple = one listing, nothing else
+wizard-layout-orthodox = two listings side by side — the classic
+wizard-layout-krusader = places sidebar and two listings
+wizard-layout-explorer = places, one listing and a preview
+wizard-layout-full = places, two listings, preview and details
+wizard-key-copy = copy
+wizard-key-rename = rename
+wizard-key-down = down
+wizard-key-palette = all commands
+wizard-preview-readme = Notes about this folder.
+wizard-preview-task = copy finished
+wizard-ai-not-now = Not now
+wizard-ai-key = API key
+wizard-ai-testing = Testing the key…
+wizard-ai-passed = It works. Pick a model, or go on with the first.
+wizard-ai-failed = The provider refused it. Check the key, or choose Not now.
 wizard-updates-no = No — never check by itself
 wizard-updates-yes = Yes — once a day, and say so in the status bar
-# Fits WHOLE in the wizard box (66 cells): cut in the middle, it lost exactly
-# `[Esc]`, the one key that says how not to answer.
-wizard-hint = [Enter] next · [Backspace] back · [Esc] keep defaults, never ask
+wizard-button-back = Back
+wizard-button-next = Next
+wizard-button-skip = Skip
+wizard-button-test = Test
+wizard-button-start = Start using norte
+# `[Esc]` first: a narrow screen drops groups from the end.
+wizard-hint = [Esc] finish here [Enter] next [Tab] buttons [Backspace] back
 wizard-preset-orthodox = mc-style: F-keys, Tab between panes. The default.
 wizard-preset-vim = hjkl, counts, : for the palette.
 wizard-preset-cua = Ctrl+C/X/V and Windows-style keys.
@@ -1727,6 +1765,8 @@ menu-item-app-goto = Go to…
 menu-item-pane-edit-path = Edit the path
 menu-item-app-orders = Order line…
 menu-item-app-undo = Undo last operation…
+menu-item-app-setup = Run the welcome again
+menu-item-app-setup-reset = Reset settings and start over…
 menu-item-nav-parent = Up
 menu-item-nav-back = Back
 menu-item-nav-jump-back = Jump back

@@ -75,7 +75,12 @@ pub fn route_paste(app: &mut App, text: &str) {
     let first_line = first_line.as_str();
 
     let line_keys = crate::path_edit::has_keys(app);
-    let outcome = if let Some(edit) = app.path_edit.as_mut().filter(|_| line_keys) {
+    let outcome = if app.wizard.is_some() && !modal_wins(app) {
+        // The welcome owns the screen; a paste fills its key field, if that
+        // has the keys, and does nothing otherwise.
+        crate::wizard::paste(app, first_line);
+        PasteOutcome::Inserted
+    } else if let Some(edit) = app.path_edit.as_mut().filter(|_| line_keys) {
         // The path line owns the keys first (see `keys.rs`), and its model
         // drops control characters itself.
         edit.insert(first_line);

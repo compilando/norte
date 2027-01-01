@@ -1349,10 +1349,14 @@ pub struct App {
     /// the effective maps move into the `Resolver`. Opening the search box
     /// (`crate::goto::sources`) only clones this snapshot.
     pub palette_rows: Vec<crate::palette::Row>,
-    /// The first-run wizard (spec 2026-09-10), while open. Just another
-    /// overlay: it keeps the keys, and the model is the one shared with the
-    /// window.
+    /// The first-run welcome (ADR 0209), while open: a full screen that
+    /// keeps the keys; the model is the one shared with the window.
     pub wizard: Option<norte_frontend::wizard::Wizard>,
+    /// What a click on the welcome asked for, for the run loop to act on
+    /// (writing and testing are async; the mouse module is not).
+    /// Boxed: an `Outcome` carries a whole provider form, and `App` lives
+    /// inside every future the run loop awaits (`clippy::large_futures`).
+    pub pending_wizard: Option<Box<norte_frontend::wizard::Outcome>>,
     /// The splash screen (spec 2026-09-15, phase 2), while up. It is a
     /// LAYER, not an overlay with its own keys: any key removes it, and the
     /// wizard wins over it —if both wanted to leave, the one asking something
@@ -1634,6 +1638,7 @@ impl App {
             popular: norte_frontend::history::Popular::default(),
             palette_rows: Vec::new(),
             wizard: None,
+            pending_wizard: None,
             splash: None,
             splash_until_ms: None,
             needs_frame: false,
