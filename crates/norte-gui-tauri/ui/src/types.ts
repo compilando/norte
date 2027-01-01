@@ -1150,14 +1150,80 @@ export interface ImageView {
   height: number;
 }
 
-/** The first-run wizard (bridge 63): a step, its rows and the cursor, all
- *  already translated. A click on a row chooses it and confirms it. */
+/** The first-run welcome, full screen (ADR 0209, bridge 135): the step
+ *  list, the current step and a miniature of what is being chosen, all
+ *  already translated and laid out by the host. */
 export interface WizardView {
   title: string;
-  question: string;
-  rows: string[];
+  /** A click on a `done` one sends `wizard_jump` with its index. */
+  steps: WizardStepView[];
+  heading: string;
+  lead: string;
+  /** A click sends `wizard_activate_row` with the index. */
+  rows: WizardRowView[];
   cursor: number;
+  rows_focused: boolean;
+  toggle: WizardToggleView | null;
+  /** Bullets only: the key never crosses the bridge back. */
+  field: WizardFieldView | null;
+  status: string;
+  buttons: WizardButtonView[];
+  focused_button: number | null;
+  /** Slots on a `preview_w`×`preview_h` grid, to be scaled. */
+  preview: WizardSlotView[];
+  preview_w: number;
+  preview_h: number;
+  icons: boolean;
   hint: string;
+}
+
+export interface WizardStepView {
+  name: string;
+  state: "done" | "current" | "pending";
+}
+
+export interface WizardRowView {
+  label: string;
+  detail: string;
+  /** `[what, chord]` samples (the Keys step). */
+  keys: [string, string][];
+}
+
+export interface WizardToggleView {
+  label: string;
+  options: string[];
+  on: number;
+}
+
+export interface WizardFieldView {
+  label: string;
+  masked: string;
+  focused: boolean;
+}
+
+export interface WizardButtonView {
+  /** What `wizard_button` sends back. */
+  id: string;
+  label: string;
+}
+
+export interface WizardSlotView {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  kind: string;
+  active: boolean;
+  rows: WizardPreviewRowView[];
+}
+
+export interface WizardPreviewRowView {
+  icon: string;
+  badge: string;
+  name: string;
+  right: string;
+  dir: boolean;
+  selected: boolean;
 }
 
 /** A "go to" line (bridge 77): a section header or a row. */
@@ -2396,6 +2462,10 @@ export type UiAction =
   | { action: "menu_toggle" }
   | { action: "wizard_open" }
   | { action: "wizard_activate_row"; row: number }
+  | { action: "wizard_jump"; step: number }
+  | { action: "wizard_button"; button: string }
+  | { action: "wizard_type"; secret: string }
+  | { action: "wizard_toggle"; option: number }
   | { action: "splash_open" }
   | { action: "splash_close" }
   | { action: "splash_activate_row"; number: number }

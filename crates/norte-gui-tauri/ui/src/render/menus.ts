@@ -146,12 +146,32 @@ export function paintPanelBar(this: Screen, bar: PanelBarView): void {
   this.panelBarRoot.replaceChildren(row);
 }
 
+/** The paste listener of an open welcome, by its root: ONE while it is up,
+ *  and a root painted by another screen gets its own. */
+const welcomePastes = new WeakMap<HTMLElement, (e: ClipboardEvent) => void>();
+
+/** An element with a class and, optionally, its text. */
+function el<K extends keyof HTMLElementTagNameMap>(
+  doc: Document,
+  tag: K,
+  cls: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const e = doc.createElement(tag);
+  e.className = cls;
+  if (text !== undefined) {
+    e.textContent = text;
+  }
+  return e;
+}
+
 /**
- * The first-run wizard (bridge 63): the step's title, the question, the rows
- * with the cursor, and the key line. Everything arrives already translated;
- * a click on a row chooses it and confirms it. Its root is looked up by id
- * and, if the document does not have it, created at the end of the body: it
- * is a full-screen veil, and document order does not matter to it.
+ * The first-run welcome, full screen (ADR 0209): the steps on the left, the
+ * step in the middle and a miniature of norte on the right, all laid out by
+ * the host. Clicks go back as indices and button ids. The key field has no
+ * `<input>`: keys reach the host like any other and a paste is sent as
+ * `wizard_type`, so the key is never held in this document — what comes
+ * back is bullets.
  */
 export function paintWizard(this: Screen, wizard: WizardView | null): void {
   const doc = this.root.ownerDocument;
@@ -161,44 +181,183 @@ export function paintWizard(this: Screen, wizard: WizardView | null): void {
     root.id = "wizard";
     doc.body.append(root);
   }
+  const onPaste = welcomePastes.get(root);
   if (wizard === null) {
     root.replaceChildren();
     root.dataset["open"] = "false";
+    if (onPaste !== undefined) {
+      doc.removeEventListener("paste", onPaste, true);
+      doc.removeEventListener("beforepaste", enablePaste, true);
+      welcomePastes.delete(root);
+    }
     return;
   }
+  if (onPaste === undefined) {
+    const paste = (e: ClipboardEvent): void => {
+      e.preventDefault();
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      if (text !== "") {
+        this.send({ action: "wizard_type", secret: text });
+      }
+    };
+    doc.addEventListener("paste", paste, true);
+    doc.addEventListener("beforepaste", enablePaste, true);
+    welcomePastes.set(root, paste);
+  }
   root.dataset["open"] = "true";
-  const box = doc.createElement("section");
-  box.className = "wizard";
+  const box = el(doc, "section", "welcome");
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-modal", "true");
   box.setAttribute("aria-label", wizard.title);
-  const title = doc.createElement("h2");
-  title.className = "wizard-title";
-  title.textContent = wizard.title;
-  const question = doc.createElement("p");
-  question.className = "wizard-question";
-  question.textContent = wizard.question;
-  const list = doc.createElement("ul");
-  list.className = "wizard-rows";
+  box.append(
+    welcomeSteps.call(this, doc, wizard),
+    welcomeMain.call(this, doc, wizard),
+    welcomePreview(doc, wizard),
+  );
+  root.replaceChildren(box);
+}
+
+/** The logo and the step list; an answered step is a button back to it. */
+function welcomeSteps(this: Screen, doc: Document, w: WizardView): HTMLElement {
+  const nav = el(doc, "nav", "welcome-steps");
+  nav.setAttribute("aria-label", w.title);
+  const logo = el(doc, "div", "welcome-logo", "n o r t e");
+  logo.setAttribute("aria-hidden", "true");
+  const list = el(doc, "ol", "welcome-step-list");
+  for (const [i, s] of w.steps.entries()) {
+    const li = el(doc, "li", "welcome-step");
+    li.dataset["state"] = s.state;
+    if (s.state === "current") {
+      li.setAttribute("aria-current", "step");
+    }
+    if (s.state === "done") {
+      const b = el(doc, "button", "welcome-step-back", s.name);
+      b.type = "button";
+      b.addEventListener("click", () => {
+        this.send({ action: "wizard_jump", step: i });
+      });
+      li.append(b);
+    } else {
+      li.textContent = s.name;
+    }
+    list.append(li);
+  }
+  nav.append(logo, list);
+  return nav;
+}
+
+/** The step: heading, lead, the toggle or field, rows, keys, status,
+ *  buttons and the keys line. */
+function welcomeMain(this: Screen, doc: Document, w: WizardView): HTMLElement {
+  const main = el(doc, "div", "welcome-main");
+  main.append(el(doc, "h1", "welcome-heading", w.heading));
+  main.append(el(doc, "p", "welcome-lead", w.lead));
+  if (w.toggle !== null) {
+    const group = el(doc, "div", "welcome-toggle");
+    group.setAttribute("role", "radiogroup");
+    group.setAttribute("aria-label", w.toggle.label);
+    group.append(el(doc, "span", "welcome-toggle-label", w.toggle.label));
+    for (const [i, option] of w.toggle.options.entries()) {
+      const b = el(doc, "button", "welcome-toggle-option", option);
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(w.toggle.on === i));
+      b.addEventListener("click", () => {
+        this.send({ action: "wizard_toggle", option: i });
+      });
+      group.append(b);
+    }
+    main.append(group);
+  }
+  if (w.field !== null) {
+    const field = el(doc, "div", "welcome-field");
+    field.append(el(doc, "span", "welcome-field-label", w.field.label));
+    const shown = el(doc, "span", "welcome-field-box", w.field.masked);
+    shown.setAttribute("role", "textbox");
+    shown.setAttribute("aria-label", w.field.label);
+    shown.dataset["focused"] = String(w.field.focused);
+    field.append(shown);
+    main.append(field);
+  }
+  const list = el(doc, "ul", "welcome-rows");
   list.setAttribute("role", "listbox");
-  for (const [i, text] of wizard.rows.entries()) {
-    const row = doc.createElement("li");
-    row.className = "wizard-row";
-    row.id = `wizard-row-${String(i)}`;
-    row.setAttribute("role", "option");
-    row.setAttribute("aria-selected", String(wizard.cursor === i));
-    row.textContent = text;
-    row.addEventListener("click", () => {
+  list.setAttribute("aria-label", w.heading);
+  list.dataset["focused"] = String(w.rows_focused);
+  for (const [i, r] of w.rows.entries()) {
+    const li = el(doc, "li", "welcome-row");
+    li.id = `welcome-row-${String(i)}`;
+    li.setAttribute("role", "option");
+    li.setAttribute("aria-selected", String(w.cursor === i));
+    li.append(el(doc, "span", "welcome-row-label", r.label));
+    if (r.detail !== "") {
+      li.append(el(doc, "span", "welcome-row-detail", r.detail));
+    }
+    li.addEventListener("click", () => {
       this.send({ action: "wizard_activate_row", row: i });
     });
-    list.append(row);
+    list.append(li);
   }
-  list.setAttribute("aria-activedescendant", `wizard-row-${String(wizard.cursor)}`);
-  const hint = doc.createElement("p");
-  hint.className = "wizard-hint";
-  hint.textContent = wizard.hint;
-  box.append(title, question, list, hint);
-  root.replaceChildren(box);
+  if (w.rows.length > 0) {
+    list.setAttribute("aria-activedescendant", `welcome-row-${String(w.cursor)}`);
+  }
+  main.append(list);
+  const keys = w.rows[w.cursor]?.keys ?? [];
+  if (keys.length > 0) {
+    const line = el(doc, "p", "welcome-keys");
+    for (const [what, chord] of keys) {
+      const pair = el(doc, "span", "welcome-key");
+      pair.append(el(doc, "kbd", "welcome-chord", chord), ` ${what}`);
+      line.append(pair);
+    }
+    main.append(line);
+  }
+  const status = el(doc, "p", "welcome-status", w.status);
+  status.setAttribute("role", "status");
+  main.append(status);
+  const buttons = el(doc, "div", "welcome-buttons");
+  for (const [i, b] of w.buttons.entries()) {
+    const button = el(doc, "button", "welcome-button", b.label);
+    button.type = "button";
+    button.dataset["id"] = b.id;
+    button.dataset["focused"] = String(w.focused_button === i);
+    button.addEventListener("click", () => {
+      this.send({ action: "wizard_button", button: b.id });
+    });
+    buttons.append(button);
+  }
+  main.append(buttons, el(doc, "p", "welcome-hint", w.hint));
+  return main;
+}
+
+/** The miniature: each slot placed by its share of the host's grid. */
+function welcomePreview(doc: Document, w: WizardView): HTMLElement {
+  const box = el(doc, "div", "welcome-preview");
+  // It shows what the step describes; a screen reader has the step.
+  box.setAttribute("aria-hidden", "true");
+  const pct = (n: number, of: number): string =>
+    `${String((n / Math.max(of, 1)) * 100)}%`;
+  for (const s of w.preview) {
+    const slot = el(doc, "div", "welcome-slot");
+    slot.dataset["kind"] = s.kind;
+    slot.dataset["active"] = String(s.active);
+    slot.style.left = pct(s.x, w.preview_w);
+    slot.style.top = pct(s.y, w.preview_h);
+    slot.style.width = pct(s.w, w.preview_w);
+    slot.style.height = pct(s.h, w.preview_h);
+    for (const r of s.rows) {
+      const row = el(doc, "div", "welcome-prow");
+      row.dataset["selected"] = String(r.selected);
+      row.dataset["dir"] = String(r.dir);
+      row.append(
+        el(doc, "span", "welcome-picon", w.icons ? r.icon : r.badge),
+        el(doc, "span", "welcome-pname", r.name),
+        el(doc, "span", "welcome-pright", r.right),
+      );
+      slot.append(row);
+    }
+    box.append(slot);
+  }
+  return box;
 }
 
 /** The window's three buttons, in desktop order. */

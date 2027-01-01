@@ -8172,3 +8172,105 @@ describe("pane numbers", () => {
     expect(number(1), "not a listing in reach of a number").toBeNull();
   });
 });
+
+describe("the first-run welcome", () => {
+  /** On Assistant, with a provider chosen and two characters typed. */
+  function withWelcome(): ViewSnapshot {
+    const v = view({});
+    v.wizard = {
+      title: "Bienvenido a norte",
+      steps: [
+        { name: "Bienvenida", state: "done" },
+        { name: "Asistente", state: "current" },
+        { name: "Listo", state: "pending" },
+      ],
+      heading: "Asistente",
+      lead: "Elige un proveedor.",
+      rows: [
+        { label: "Ahora no", detail: "", keys: [] },
+        { label: "OpenAI", detail: "api.openai.com", keys: [["copiar", "F5"]] },
+      ],
+      cursor: 1,
+      rows_focused: false,
+      toggle: null,
+      field: { label: "Clave", masked: "••", focused: true },
+      status: "",
+      buttons: [
+        { id: "back", label: "Atrás" },
+        { id: "test", label: "Probar" },
+        { id: "next", label: "Siguiente" },
+      ],
+      focused_button: null,
+      preview: [
+        {
+          x: 0,
+          y: 0,
+          w: 60,
+          h: 36,
+          kind: "browser",
+          active: true,
+          rows: [
+            {
+              icon: "📁",
+              badge: "[d]",
+              name: "fotos",
+              right: "",
+              dir: true,
+              selected: true,
+            },
+          ],
+        },
+      ],
+      preview_w: 120,
+      preview_h: 36,
+      icons: true,
+      hint: "[Esc] terminar aquí",
+    };
+    return v;
+  }
+
+  it("covers the whole window and places the miniature by its grid", () => {
+    const { screen } = mount();
+    screen.paint(withWelcome());
+    const root = document.getElementById("wizard");
+    expect(root?.dataset["open"]).toBe("true");
+    expect(document.querySelector(".welcome-heading")?.textContent).toBe("Asistente");
+    const slot = document.querySelector<HTMLElement>(".welcome-slot");
+    expect(slot?.style.width).toBe("50%");
+    expect(slot?.style.height).toBe("100%");
+    expect(document.querySelector(".welcome-picon")?.textContent).toBe("📁");
+  });
+
+  it("sends an answered step, a button and a row back by index or id", () => {
+    const { screen, sent } = mount();
+    screen.paint(withWelcome());
+    document.querySelector<HTMLElement>(".welcome-step-back")?.click();
+    document.querySelector<HTMLElement>('.welcome-button[data-id="test"]')?.click();
+    document.querySelectorAll<HTMLElement>(".welcome-row")[1]?.click();
+    expect(sent).toEqual([
+      { action: "wizard_jump", step: 0 },
+      { action: "wizard_button", button: "test" },
+      { action: "wizard_activate_row", row: 1 },
+    ]);
+    // A step ahead is plain text: nothing to click.
+    expect(document.querySelectorAll(".welcome-step-back")).toHaveLength(1);
+  });
+
+  it("holds no key: the field is bullets and a paste goes to the host", () => {
+    const { screen, sent } = mount();
+    screen.paint(withWelcome());
+    expect(document.querySelector("#wizard input")).toBeNull();
+    expect(document.querySelector(".welcome-field-box")?.textContent).toBe("••");
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", {
+      value: { getData: () => "sk-abc" },
+    });
+    document.body.dispatchEvent(paste);
+    expect(sent).toContainEqual({ action: "wizard_type", secret: "sk-abc" });
+    // Closed, a paste is nobody's business here.
+    screen.paint({ ...withWelcome(), wizard: null });
+    sent.length = 0;
+    document.body.dispatchEvent(paste);
+    expect(sent).toEqual([]);
+  });
+});
