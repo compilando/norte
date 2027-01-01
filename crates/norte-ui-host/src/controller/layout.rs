@@ -11,6 +11,18 @@
 use super::*;
 
 impl State {
+    /// The tree a layout NAME stands for: the user's `layouts/<name>.toml`
+    /// (read at startup) before the factory preset, as the terminal's
+    /// startup loader does — so what is applied now is what the next start
+    /// applies.
+    pub(super) fn named_tree(&self, name: &str) -> Option<Node> {
+        self.layouts
+            .iter()
+            .find(|l| l.name.as_os_str() == std::ffi::OsStr::new(name))
+            .and_then(|l| l.tree.clone().ok())
+            .or_else(|| norte_frontend::layout::presets::tree(name).ok())
+    }
+
     /// Opens the layout selector.
     ///
     /// The user's are already read at startup: the selector paints each

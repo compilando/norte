@@ -246,7 +246,9 @@ pub struct Choices {
 }
 
 /// What a key or a click asks the frontend to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Its `Debug` is by hand: [`Outcome::Test`] carries the typed key.
+#[derive(Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// Nothing beyond repainting.
     Continue,
@@ -263,6 +265,25 @@ pub enum Outcome {
         /// The theme it was opened with.
         keep_theme: String,
     },
+}
+
+impl std::fmt::Debug for Outcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Continue => f.write_str("Continue"),
+            Self::Language(l) => f.debug_tuple("Language").field(l).finish(),
+            Self::Test(spec, key) => f
+                .debug_tuple("Test")
+                .field(spec)
+                .field(&key.as_ref().map(|_| "<redacted>"))
+                .finish(),
+            Self::Done(c) => f.debug_tuple("Done").field(c).finish(),
+            Self::Dismissed { keep_theme } => f
+                .debug_struct("Dismissed")
+                .field("keep_theme", keep_theme)
+                .finish(),
+        }
+    }
 }
 
 /// What a frontend knows when it opens the welcome.
@@ -283,6 +304,9 @@ pub struct WizardInit {
     /// `[ui] layout`, if set. A value that is not one of [`LAYOUTS`] (or a
     /// saved tree, passed as any non-preset name) adds "keep my panels".
     pub current_layout: Option<String>,
+    /// The live tree is no longer the named preset's (split, a panel
+    /// added): Panels then also offers "keep my panels", and starts there.
+    pub layout_customised: bool,
     /// Whether icons are shown now.
     pub icons: bool,
 }
@@ -314,6 +338,8 @@ pub struct Wizard {
     current_layout: String,
     /// The Panels row the step opened on: confirming it changes nothing.
     panels_start: usize,
+    /// The Keys row of the preset in use.
+    keys_start: usize,
 }
 
 fn idx(step: Step) -> usize {
@@ -340,10 +366,11 @@ impl Wizard {
             .iter()
             .position(|p| *p == init.current_preset)
             .unwrap_or(0);
-        let keep_row = init
-            .current_layout
-            .as_deref()
-            .is_some_and(|l| !LAYOUTS.contains(&l));
+        let keep_row = init.layout_customised
+            || init
+                .current_layout
+                .as_deref()
+                .is_some_and(|l| !LAYOUTS.contains(&l));
         cursor[idx(Step::Panels)] = match init.current_layout.as_deref() {
             _ if keep_row => 0,
             Some(l) => LAYOUTS.iter().position(|x| *x == l).unwrap_or(1),
@@ -371,6 +398,7 @@ impl Wizard {
             current_theme: init.current_theme,
             current_layout,
             panels_start: cursor[idx(Step::Panels)],
+            keys_start: cursor[idx(Step::Keys)],
         }
     }
 
@@ -887,12 +915,14 @@ impl Wizard {
                 self.choices.layout =
                     (!l.is_empty() && cur != self.panels_start).then(|| l.to_owned());
                 // A layout named after a manager brings its keys along —
-                // only when it was CHOSEN: walking past the default must not
-                // take a vim reader's keys away.
-                if l != self.current_layout
-                    && let Some(p) = self.presets.iter().position(|p| p == l)
-                {
-                    self.cursor[idx(Step::Keys)] = p;
+                // only when it was CHOSEN (walking past the default must not
+                // take a vim reader's keys away), and only while Keys has no
+                // answer yet. Another layout puts the keys in use back.
+                if self.choices.preset.is_none() {
+                    self.cursor[idx(Step::Keys)] = (l != self.current_layout)
+                        .then(|| self.presets.iter().position(|p| p == l))
+                        .flatten()
+                        .unwrap_or(self.keys_start);
                 }
             }
             Step::Keys => self.choices.preset = self.presets.get(cur).cloned(),
@@ -1025,6 +1055,7 @@ mod tests {
             current_preset: "vim".into(),
             current_theme: "default".into(),
             current_layout: None,
+            layout_customised: false,
             icons: true,
         }
     }
@@ -1128,6 +1159,57 @@ mod tests {
         walk_to(&mut w, Step::Panels);
         let _ = w.activate_row(2); // keep, simple, orthodox
         assert_eq!(w.choices.layout.as_deref(), Some("orthodox"));
+    }
+
+    /// The keys follow the LAST layout chosen, and never override a Keys
+    /// answer already given.
+    #[test]
+    fn preselection_follows_the_last_layout_and_respects_keys() {
+        let mut w = Wizard::new(init()); // keys in use: vim
+        walk_to(&mut w, Step::Panels);
+        let _ = w.activate_row(2); // krusader → krusader keys
+        assert_eq!(w.cursor(), 2);
+        w.back(); // to Panels
+        let _ = w.activate_row(0); // simple: no preset of that name
+        assert_eq!(w.step(), Step::Keys);
+        assert_eq!(w.cursor(), 1, "back to the preset in use (vim)");
+        let _ = w.activate_row(0); // orthodox keys, answered
+        w.jump(Step::Panels);
+        let _ = w.activate_row(2); // krusader again
+        assert_eq!(w.step(), Step::Keys);
+        assert_eq!(w.cursor(), 0, "the Keys answer stands");
+    }
+
+    /// A tree rearranged since (split, a panel added) is not the named
+    /// preset any more: Panels offers to keep it, and starts there.
+    #[test]
+    fn a_customised_tree_offers_keep() {
+        let mut w = Wizard::new(WizardInit {
+            current_layout: Some("krusader".into()),
+            layout_customised: true,
+            ..init()
+        });
+        walk_to(&mut w, Step::Panels);
+        assert_eq!(w.cursor(), 0);
+        assert_eq!(
+            w.body(Lang::En).rows[0].label,
+            t_in(Lang::En, "wizard-layout-keep")
+        );
+        let _ = w.confirm();
+        assert_eq!(w.choices.layout, None);
+    }
+
+    /// `Outcome::Test` carries the typed key to the frontend; its `Debug`
+    /// (a log line, a panic, a test failure) must never print it.
+    #[test]
+    fn outcome_debug_never_shows_the_key() {
+        let mut w = Wizard::new(init());
+        walk_to(&mut w, Step::Assistant);
+        let _ = w.activate_row(1);
+        w.paste("sk-live-SECRET");
+        let o = w.press(Button::Test);
+        assert!(matches!(o, Outcome::Test(..)));
+        assert!(!format!("{o:?}").contains("SECRET"), "{o:?}");
     }
 
     /// Test pressed again while one runs starts nothing: each press is a

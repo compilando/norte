@@ -60,6 +60,16 @@ impl State {
                 .clone()
                 .unwrap_or_else(|| "default".to_owned()),
             current_layout: self.config.common.ui_layout.clone(),
+            // Against the FACTORY tree (see the terminal's): a mismatch only
+            // costs an extra "keep" row.
+            layout_customised: norte_frontend::layout::presets::tree(
+                self.config
+                    .common
+                    .ui_layout
+                    .as_deref()
+                    .unwrap_or("orthodox"),
+            )
+            .map_or(true, |factory| factory != self.tree),
             icons: true,
         }
     }
@@ -126,7 +136,8 @@ impl State {
         tokio::task::spawn_blocking(move || {
             let res = norte_config::reset_keeping_favorites(&dir, &stamp)
                 .map(|backup| (backup, norte_frontend::config::load(&layers).ok()))
-                .map_err(|e| e.to_string());
+                // The Fluent key, never the OS's translated text (#73).
+                .map_err(|e| io_key(&e).to_owned());
             let _ = mailbox.blocking_send(Message::Background(Box::new(Background::SetupReset(
                 Box::new(res),
             ))));
@@ -144,13 +155,18 @@ impl State {
     ) -> Vec<BridgeEnvelope<UiUpdate>> {
         let (backup, cfg) = match res {
             Ok(done) => done,
-            Err(error) => {
+            Err(key) => {
+                let error = norte_i18n::t_in(self.lang, &key);
                 return self.say_with("setup-reset-failed", &[("error", &error)]);
             }
         };
         let mut outgoing = Vec::new();
         if let Some(cfg) = cfg {
             let _ = self.apply_config(cfg, backend, mailbox);
+            // `apply_config` leaves the snapshot to its caller: the key
+            // bar, the menus and the columns change with the file.
+            let snap = self.snapshot();
+            outgoing.push(self.over(UiUpdate::Snapshot(Box::new(snap))));
         }
         outgoing.extend(match backup {
             Some(p) => {
@@ -773,7 +789,7 @@ impl State {
         let mut outgoing = Vec::new();
         // Seen at once, not at the next start: the reader just chose it
         // looking at its miniature.
-        if let Some(Ok(tree)) = layout.as_deref().map(norte_frontend::layout::presets::tree) {
+        if let Some(tree) = layout.as_deref().and_then(|l| self.named_tree(l)) {
             outgoing.extend(self.apply_layout(tree, backend, mailbox).1);
         }
         if let Some(dialog) = ai {

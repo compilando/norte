@@ -36,6 +36,7 @@ fn app(lang: norte_i18n::Lang) -> App {
         current_preset: "orthodox".into(),
         current_theme: "default".into(),
         current_layout: None,
+        layout_customised: false,
         icons: true,
     }));
     app
@@ -116,6 +117,66 @@ fn a_wide_screen_shows_the_preview_and_a_narrow_one_the_position() {
     let narrow = painted(&mut app, 60, 20).join("\n");
     assert!(narrow.contains("/8 · Panels"), "{narrow}");
     assert!(!narrow.contains("README.md"), "no preview at 60:\n{narrow}");
+}
+
+/// Wide but short: a side miniature squeezed into a few rows reads as
+/// broken, so below 20 rows there is none.
+#[test]
+fn a_short_wide_screen_has_no_side_preview() {
+    let mut app = app(norte_i18n::Lang::En);
+    walk_to(&mut app, Step::Panels);
+    let screen = painted(&mut app, 130, 15).join("\n");
+    assert!(!screen.contains("README.md"), "{screen}");
+}
+
+/// The step list never silently drops the step you are on.
+#[test]
+fn the_current_step_is_always_listed() {
+    let mut app = app(norte_i18n::Lang::En);
+    walk_to(&mut app, Step::Done);
+    let screen = painted(&mut app, 100, 13).join("\n");
+    assert!(screen.contains("▸ Ready"), "{screen}");
+}
+
+/// On Look at 80×13, the themes win over the lead: what you are choosing
+/// must be on screen.
+#[test]
+fn the_rows_win_over_the_lead() {
+    let mut app = app(norte_i18n::Lang::En);
+    walk_to(&mut app, Step::Look);
+    let screen = painted(&mut app, 80, 13).join("\n");
+    assert!(screen.contains("nord"), "{screen}");
+}
+
+/// A row's detail that does not fit is cut at a word, with `…`.
+#[test]
+fn a_detail_is_cut_at_a_word() {
+    let mut app = app(norte_i18n::Lang::Es);
+    walk_to(&mut app, Step::Panels);
+    let rows = norte_frontend::wizard::LAYOUTS;
+    let details: Vec<String> = rows
+        .iter()
+        .map(|l| norte_i18n::t_in(norte_i18n::Lang::Es, &format!("wizard-layout-{l}")))
+        .collect();
+    let screen = painted(&mut app, 50, 24);
+    let mut seen = 0;
+    for line in screen.iter().filter(|l| rows.iter().any(|r| l.contains(r))) {
+        // After the label: the row starts with the cursor marker's spaces.
+        let body = line.trim_start_matches([' ', '▸']);
+        let Some(at) = body.find("   ") else {
+            continue;
+        };
+        let detail = body[at..].trim();
+        if detail.is_empty() {
+            continue;
+        }
+        seen += 1;
+        assert!(
+            details.iter().any(|d| d == detail) || detail.ends_with('…'),
+            "cut mid-word: «{line}»"
+        );
+    }
+    assert!(seen > 0, "no detail painted at 50 columns");
 }
 
 #[test]

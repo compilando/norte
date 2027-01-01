@@ -50,6 +50,25 @@ const EDITING = new Set([
 ]);
 
 /**
+ * A character typed into the first-run welcome's API key field, or `null`.
+ *
+ * It goes out as `wizard_type { secret }`, not as a plain `key`: the
+ * window's trace redacts a secret by name and records keys as they are, so
+ * a key typed letter by letter used to be rebuildable from the trace. A
+ * dialog on top owns the keys instead (its `y` is an answer, not a letter).
+ */
+export function welcomeSecretOf(
+  k: KeyInput,
+  fieldFocused: boolean,
+  dialogUp: boolean,
+): string | null {
+  if (!fieldFocused || dialogUp || k.ctrl || k.alt || k.meta) {
+    return null;
+  }
+  return [...k.key].length === 1 ? k.key : null;
+}
+
+/**
  * Is this key the focused text FIELD's, and not the host's?
  *
  * An open field owns the text keys and the editing keys. It already owned

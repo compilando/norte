@@ -26,6 +26,8 @@ const FULL_MIN_W: u16 = 70;
 /// Below this (either way) the welcome is a plain list.
 const TINY_W: u16 = 40;
 const TINY_H: u16 = 12;
+/// Below this height, no side miniature.
+const PREVIEW_MIN_H: u16 = 20;
 
 /// Where a click lands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -94,6 +96,32 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     out
 }
 
+/// `text` in `width` cells: whole, or the words that fit and `…` — never a
+/// word cut in half. Nothing at all if not even one word fits.
+fn cut_at_word(text: &str, width: usize) -> String {
+    if cells(text) <= width {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    for word in text.split(' ') {
+        let next = if out.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{out} {word}")
+        };
+        if cells(&next) + 1 > width {
+            break;
+        }
+        out = next;
+    }
+    if out.is_empty() {
+        return String::new();
+    }
+    // A dangling dash reads as a cut too.
+    let out = out.trim_end_matches([' ', '—', '-', ',']);
+    format!("{out}…")
+}
+
 fn rect(x: u16, y: u16, w: u16, h: u16) -> Rect {
     Rect::new(x, y, w, h)
 }
@@ -132,11 +160,18 @@ fn plan(w: &Wizard, lang: Lang, area: Rect) -> Plan {
     let mut steps = Vec::new();
     let mut top = None;
     let right = if full {
-        for (i, (step, name, state)) in w.steps(lang).into_iter().enumerate() {
+        // Scrolled so the step you are on is always listed: a short screen
+        // drops steps from the far end, never the current one.
+        let all = w.steps(lang);
+        let room = usize::from(buttons_y.saturating_sub(area.y + 3));
+        let here = all
+            .iter()
+            .position(|(_, _, s)| *s == norte_frontend::wizard::StepState::Current)
+            .unwrap_or(0);
+        let skip = (here + 1).saturating_sub(room);
+        for (i, (step, name, state)) in all.into_iter().skip(skip).take(room).enumerate() {
             let y = area.y + 3 + u16::try_from(i).unwrap_or(0);
-            if y < buttons_y {
-                steps.push((rect(area.x + 2, y, STEPS_W - 3, 1), step, name, state));
-            }
+            steps.push((rect(area.x + 2, y, STEPS_W - 3, 1), step, name, state));
         }
         rect(
             area.x + STEPS_W + 2,
@@ -159,8 +194,10 @@ fn plan(w: &Wizard, lang: Lang, area: Rect) -> Plan {
         )
     };
 
-    // Side-by-side preview when there is room for both; else under.
-    let side = full && right.width >= 90;
+    // Side-by-side preview when there is room for both; else under. Short
+    // screens get none: a miniature squeezed into a few rows reads as
+    // broken.
+    let side = full && right.width >= 90 && area.height >= PREVIEW_MIN_H;
     let text_w = if side {
         right.width - right.width * 45 / 100 - 2
     } else {
@@ -177,9 +214,18 @@ fn plan(w: &Wizard, lang: Lang, area: Rect) -> Plan {
     } else {
         wrap(&body.lead, usize::from(text_w))
     };
+    // What is being CHOSEN wins over the explanation: the toggle, the
+    // field and up to three rows (plus the keys and status lines) are
+    // reserved first, and the lead gets what is left — whole lines.
+    let below = u16::from(body.toggle.is_some()) * 2
+        + u16::from(body.field.is_some()) * 2
+        + u16::try_from(body.rows.len()).unwrap_or(u16::MAX).min(3)
+        + u16::from(!body.status.is_empty())
+        + u16::from(has_keys(&body));
+    let lead_room = end.saturating_sub(y).saturating_sub(below);
     let lead_h = u16::try_from(lead_lines.len())
         .unwrap_or(u16::MAX)
-        .min(end.saturating_sub(y));
+        .min(lead_room.saturating_sub(1).max(u16::from(lead_room == 1)));
     let lead = (rect(right.x, y, text_w, lead_h), lead_lines);
     y += lead_h + u16::from(lead_h > 0);
 
@@ -393,7 +439,7 @@ fn draw_rows(frame: &mut Frame<'_>, p: &Plan, theme: &TuiTheme, with_cursor: boo
         let used = cells(&left);
         if !row.detail.is_empty() && used + 3 < width {
             spans.push(Span::styled(
-                take_width(&format!("   {}", row.detail), width - used),
+                format!("   {}", cut_at_word(&row.detail, width - used - 3)),
                 muted,
             ));
         }

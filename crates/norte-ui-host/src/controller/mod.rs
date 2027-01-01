@@ -2809,7 +2809,8 @@ impl FollowUp {
 }
 
 /// What `app.setup-reset` comes back with: where the old file went (none =
-/// there was no file) and the configuration reread, or the error's text.
+/// there was no file) and the configuration reread, or the error's Fluent
+/// key.
 type SetupResetResult = Result<
     (
         Option<std::path::PathBuf>,
