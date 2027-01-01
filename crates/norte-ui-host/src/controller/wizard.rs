@@ -7,7 +7,11 @@
 // other `controller` modules (ADR 0086).
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use norte_frontend::wizard::{Outcome, Wizard};
+use norte_frontend::wizard::{Button, Outcome, Step, Wizard, WizardInit};
+
+/// The miniature's grid: the renderer scales it to the room it has.
+const PREVIEW_W: u16 = 120;
+const PREVIEW_H: u16 = 36;
 
 impl State {
     /// Opens the wizard with the presets and themes there are, starting on
@@ -20,33 +24,144 @@ impl State {
         if self.wizard_seen {
             return (self.applied(), vec![self.parche_wizard()]);
         }
+        self.open_wizard_again()
+    }
+
+    /// `app.setup` (ADR 0209): the welcome on what is in use now. Also
+    /// what the first run ends up in.
+    pub(super) fn open_wizard_again(&mut self) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         self.wizard_seen = true;
-        let names = norte_frontend::theme::theme_names(&self.config.user_themes);
-        let themes: Vec<&str> = names.iter().map(String::as_str).collect();
-        let theme = self
-            .config
-            .common
-            .ui_theme
-            .clone()
-            .unwrap_or_else(|| "default".to_owned());
-        self.wizard = Some(
-            Wizard::new(
-                norte_frontend::keymap::presets::NAMES,
-                &themes,
-                &self.config.common.preset,
-                &theme,
-            )
+        self.wizard = Some(Box::new(Wizard::new(self.wizard_init())));
+        let mut outgoing = self.close_splash();
+        outgoing.push(self.parche_wizard());
+        (self.applied(), outgoing)
+    }
+
+    /// What the welcome opens with, like the terminal's `wizard::init`.
+    fn wizard_init(&self) -> WizardInit {
+        WizardInit {
+            presets: norte_frontend::keymap::presets::NAMES
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            themes: norte_frontend::theme::theme_names(&self.config.user_themes),
             // No language step when the run pinned one (see the terminal's).
-            .with_languages(
-                &if norte_i18n::pinned_lang().is_some() {
-                    Vec::new()
-                } else {
-                    norte_i18n::Lang::all()
+            languages: if norte_i18n::pinned_lang().is_some() {
+                Vec::new()
+            } else {
+                norte_i18n::Lang::all()
+            },
+            current_lang: Some(self.lang),
+            current_preset: self.config.common.preset.clone(),
+            current_theme: self
+                .config
+                .common
+                .ui_theme
+                .clone()
+                .unwrap_or_else(|| "default".to_owned()),
+            current_layout: self.config.common.ui_layout.clone(),
+            icons: true,
+        }
+    }
+
+    /// `app.setup-reset`: the question. Only `approve` resets; Enter
+    /// answers `cancel` (`controller/input.rs`).
+    pub(super) fn ask_setup_reset(&mut self) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let id = ModalId(self.next_modal);
+        self.next_modal += 1;
+        let vista = DialogView {
+            id,
+            title_key: "setup-reset-title".to_owned(),
+            destination: None,
+            subject: None,
+            asker: None,
+            deadline: None,
+            deadline_at_ms: None,
+            body: vec![crate::dto::DialogLine {
+                text: clamp_display(norte_i18n::t_in(self.lang, "setup-reset-ask")),
+                hostile: false,
+            }],
+            overflow_note: String::new(),
+            overflow_hostile: false,
+            choices: vec![
+                DialogChoice {
+                    id: "approve".to_owned(),
+                    label_key: "setup-reset-button".to_owned(),
+                    destructive: true,
                 },
-                self.lang,
-            ),
-        );
-        (self.applied(), vec![self.parche_wizard()])
+                DialogChoice {
+                    id: "cancel".to_owned(),
+                    label_key: "dialog-cancel".to_owned(),
+                    destructive: false,
+                },
+            ],
+            input: None,
+            input_hostile: false,
+            input_secret: false,
+            fields: Vec::new(),
+            dest_check: crate::dto::DestCheckView::NotAsked,
+        };
+        self.dialogs.push(Dialog {
+            id,
+            vista,
+            typed: Typed::Text(String::new()),
+            recognized: true,
+            on_confirm: Some(Pending::SetupReset),
+        });
+        let change = ViewChange::Dialogs {
+            dialogs: self.dialog_views(),
+        };
+        (self.applied(), vec![self.parche(vec![change])])
+    }
+
+    /// The reset, approved: off the actor, then [`Self::setup_reset_done`].
+    pub(super) fn reset_setup(
+        &mut self,
+        dir: std::path::PathBuf,
+        stamp: String,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> Vec<BridgeEnvelope<UiUpdate>> {
+        let layers = self.layers_actuales();
+        let mailbox = mailbox.clone();
+        tokio::task::spawn_blocking(move || {
+            let res = norte_config::reset_keeping_favorites(&dir, &stamp)
+                .map(|backup| (backup, norte_frontend::config::load(&layers).ok()))
+                .map_err(|e| e.to_string());
+            let _ = mailbox.blocking_send(Message::Background(Box::new(Background::SetupReset(
+                Box::new(res),
+            ))));
+        });
+        Vec::new()
+    }
+
+    /// The reset landed: the configuration is reread, it is said where the
+    /// old file went, and the welcome opens on the defaults.
+    pub(super) fn setup_reset_done(
+        &mut self,
+        res: SetupResetResult,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> Vec<BridgeEnvelope<UiUpdate>> {
+        let (backup, cfg) = match res {
+            Ok(done) => done,
+            Err(error) => {
+                return self.say_with("setup-reset-failed", &[("error", &error)]);
+            }
+        };
+        let mut outgoing = Vec::new();
+        if let Some(cfg) = cfg {
+            let _ = self.apply_config(cfg, backend, mailbox);
+        }
+        outgoing.extend(match backup {
+            Some(p) => {
+                // Lossy for display only (rule 1), masked like any path.
+                let shown = norte_encoding::mask_terminal_hazards(&p.to_string_lossy());
+                self.say_with("setup-reset-done", &[("backup", &shown)])
+            }
+            None => self.say("setup-reset-none"),
+        });
+        outgoing.extend(self.open_wizard_again().1);
+        outgoing
     }
 
     /// Sets up the splash screen (spec 2026-09-15, ADR 0115).
@@ -264,13 +379,97 @@ impl State {
 
     /// The wizard, for the snapshot and for the patch.
     pub(super) fn vista_wizard(&self) -> Option<crate::dto::WizardView> {
+        use crate::dto::{
+            WizardButtonView, WizardFieldView, WizardPreviewRowView, WizardRowView, WizardSlotView,
+            WizardStepView, WizardToggleView,
+        };
+        use norte_frontend::wizard::StepState;
         let w = self.wizard.as_ref()?;
+        let lang = self.lang;
+        let body = w.body(lang);
+        let spec = w.preview();
+        let (pw, ph) = (PREVIEW_W, PREVIEW_H);
+        let slots = norte_frontend::wizard_preview::preview(
+            &spec,
+            norte_frontend::layout::Rect::new(0, 0, pw, ph),
+            lang,
+        );
         Some(crate::dto::WizardView {
-            title: clamp_display(w.title(self.lang)),
-            question: clamp_display(w.question(self.lang)),
-            rows: w.rows(self.lang).into_iter().map(clamp_display).collect(),
-            cursor: w.cursor() as u64,
-            hint: clamp_display(norte_i18n::t_in(self.lang, "wizard-hint")),
+            title: clamp_display(norte_i18n::t_in(lang, "wizard-title")),
+            steps: w
+                .steps(lang)
+                .into_iter()
+                .map(|(_, name, state)| WizardStepView {
+                    name: clamp_display(name),
+                    state: match state {
+                        StepState::Done => "done",
+                        StepState::Current => "current",
+                        StepState::Pending => "pending",
+                    }
+                    .to_owned(),
+                })
+                .collect(),
+            heading: clamp_display(body.heading),
+            lead: clamp_display(body.lead),
+            rows: body
+                .rows
+                .into_iter()
+                .map(|r| WizardRowView {
+                    label: clamp_display(r.label),
+                    detail: clamp_display(r.detail),
+                    keys: r.keys,
+                })
+                .collect(),
+            cursor: body.cursor as u64,
+            rows_focused: body.rows_focused,
+            toggle: body.toggle.map(|t| WizardToggleView {
+                label: t.label,
+                options: t.options.into(),
+                on: t.on as u64,
+            }),
+            // `masked` is bullets: the model never hands out the key.
+            field: body.field.map(|f| WizardFieldView {
+                label: f.label,
+                masked: f.masked,
+                focused: f.focused,
+            }),
+            status: clamp_display(body.status),
+            buttons: body
+                .buttons
+                .iter()
+                .map(|b| WizardButtonView {
+                    id: b.id().to_owned(),
+                    label: b.label(lang),
+                })
+                .collect(),
+            focused_button: body.focused_button.map(|i| i as u64),
+            preview: slots
+                .into_iter()
+                .map(|s| WizardSlotView {
+                    x: s.rect.x,
+                    y: s.rect.y,
+                    w: s.rect.width,
+                    h: s.rect.height,
+                    kind: s.kind,
+                    active: s.active,
+                    rows: s
+                        .rows
+                        .into_iter()
+                        .map(|r| WizardPreviewRowView {
+                            icon: r.icon.to_owned(),
+                            badge: r.badge.to_owned(),
+                            name: r.name,
+                            right: r.right,
+                            dir: r.dir,
+                            selected: r.selected,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            preview_w: pw,
+            preview_h: ph,
+            icons: spec.icons,
+            hint: clamp_display(body.hint),
         })
     }
 
@@ -281,8 +480,8 @@ impl State {
         self.parche(vec![change])
     }
 
-    /// A click on a row: it selects it AND confirms it, which is what a click
-    /// means in a list of three.
+    /// A click on a row: what the model does with it (choose, and on a
+    /// list step, go on).
     pub(super) fn activate_wizard_row(
         &mut self,
         row: u32,
@@ -292,14 +491,66 @@ impl State {
         let Some(w) = self.wizard.as_mut() else {
             return (Self::stale(StaleAction::Modal), Vec::new());
         };
-        w.select(row as usize);
-        let outcome = w.confirm();
+        let outcome = w.activate_row(row as usize);
         self.after_the_step(outcome, backend, mailbox)
     }
 
-    /// A key with the wizard open: up, down, confirm, back, or leave. FIXED
-    /// keys, like the palette: there is no preset yet, that is exactly what
-    /// is being asked.
+    /// A click on a step of the list: back to it, if it was answered.
+    pub(super) fn wizard_jump(&mut self, step: u64) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let Some(w) = self.wizard.as_mut() else {
+            return (Self::stale(StaleAction::Modal), Vec::new());
+        };
+        if let Some(s) = usize::try_from(step).ok().and_then(|i| Step::ALL.get(i)) {
+            w.jump(*s);
+        }
+        (self.applied(), vec![self.parche_wizard()])
+    }
+
+    /// A click on a button, by the id the view gave it.
+    pub(super) fn wizard_button(
+        &mut self,
+        id: &str,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let Some(w) = self.wizard.as_mut() else {
+            return (Self::stale(StaleAction::Modal), Vec::new());
+        };
+        // A button this step does not show is not pressed: the renderer
+        // may be a patch behind.
+        let Some(b) = Button::from_id(id).filter(|b| w.body(self.lang).buttons.contains(b)) else {
+            return (self.applied(), Vec::new());
+        };
+        let outcome = w.press(b);
+        self.after_the_step(outcome, backend, mailbox)
+    }
+
+    /// Text into the key field (typed or pasted).
+    pub(super) fn wizard_type(&mut self, text: &str) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let Some(w) = self.wizard.as_mut() else {
+            return (Self::stale(StaleAction::Modal), Vec::new());
+        };
+        w.paste(text);
+        (self.applied(), vec![self.parche_wizard()])
+    }
+
+    /// A click on one side of Look's toggle: seen at once.
+    pub(super) fn wizard_toggle(
+        &mut self,
+        option: u64,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let Some(w) = self.wizard.as_mut() else {
+            return (Self::stale(StaleAction::Modal), Vec::new());
+        };
+        w.set_toggle(usize::from(option != 0));
+        self.preview_the_theme(mailbox);
+        (self.applied(), vec![self.parche_wizard()])
+    }
+
+    /// A key with the welcome open. FIXED keys, like the palette: there is
+    /// no preset yet, that is exactly what is being asked. A printable key
+    /// goes to the field, when the step has one.
     pub(super) fn key_in_wizard(
         &mut self,
         k: &crate::keys::KeyInput,
@@ -318,15 +569,40 @@ impl State {
                 w.down();
                 Outcome::Continue
             }
+            "ArrowLeft" | "left" | "Left" => {
+                w.left();
+                Outcome::Continue
+            }
+            "ArrowRight" | "right" | "Right" => {
+                w.right();
+                Outcome::Continue
+            }
+            "Tab" | "tab" => {
+                w.tab();
+                Outcome::Continue
+            }
             "Backspace" | "backspace" => {
                 w.back();
                 Outcome::Continue
             }
             "Enter" | "enter" => w.confirm(),
             "Escape" | "esc" => w.dismiss(),
+            text if !k.ctrl && !k.alt && !k.meta && text.chars().count() == 1 => {
+                if let Some(c) = text.chars().next() {
+                    w.type_char(c);
+                }
+                Outcome::Continue
+            }
             _ => return (self.applied(), Vec::new()),
         };
         self.after_the_step(outcome, backend, mailbox)
+    }
+
+    /// Look's theme, seen live while it is the step.
+    fn preview_the_theme(&mut self, mailbox: &mpsc::Sender<Message>) {
+        if let Some(name) = self.wizard.as_deref().and_then(Wizard::preview_theme) {
+            self.apply_theme(&name, mailbox);
+        }
     }
 
     /// What follows moving or confirming: the theme preview if it applies,
@@ -339,14 +615,23 @@ impl State {
     ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         match outcome {
             Outcome::Continue => {
-                if let Some(name) = self
-                    .wizard
-                    .as_ref()
-                    .and_then(Wizard::preview_theme)
-                    .map(str::to_owned)
-                {
-                    self.apply_theme(&name, mailbox);
-                }
+                self.preview_the_theme(mailbox);
+                (self.applied(), vec![self.parche_wizard()])
+            }
+            // The same call as Settings → AI's test, off the actor.
+            Outcome::Test(spec, key) => {
+                self.wizard_test_seq += 1;
+                let seq = self.wizard_test_seq;
+                let backend = Arc::clone(backend);
+                let mailbox = mailbox.clone();
+                tokio::spawn(async move {
+                    let res = backend.ai_provider_test(spec, key).await;
+                    let _ = mailbox
+                        .send(Message::Background(Box::new(Background::WizardTested(
+                            seq, res,
+                        ))))
+                        .await;
+                });
                 (self.applied(), vec![self.parche_wizard()])
             }
             // Written NOW (ADR 0188): rereading it is what switches the
@@ -367,6 +652,89 @@ impl State {
         }
     }
 
+    /// The welcome's provider test answered. One for a test since replaced,
+    /// or for a welcome since closed, is dropped.
+    pub(super) fn wizard_tested(
+        &mut self,
+        seq: u64,
+        res: Result<norte_proto::methods::AiProviderTestResult, Error>,
+    ) -> Vec<BridgeEnvelope<UiUpdate>> {
+        if seq != self.wizard_test_seq {
+            return Vec::new();
+        }
+        let Some(w) = self.wizard.as_mut() else {
+            return Vec::new();
+        };
+        let r = res.unwrap_or_else(|e| {
+            tracing::debug!(error = %e, "ai.provider_test failed");
+            norte_proto::methods::AiProviderTestResult::Unknown
+        });
+        w.apply_test(&r);
+        vec![self.parche_wizard()]
+    }
+
+    /// The provider the welcome chose, saved like Settings → AI saves one:
+    /// the status first (the plan needs the section), then key, table,
+    /// reload. The answer lands in `ai_applied`, which says it.
+    fn wizard_save_provider(
+        &mut self,
+        dialog: norte_frontend::ai_settings::ProviderDialog,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> Vec<BridgeEnvelope<UiUpdate>> {
+        use norte_frontend::ai_settings::{AiSection, AiWrite};
+        let Some(dir) = self.user_write_dir() else {
+            return self.say("host-no-config-dir");
+        };
+        let backend = Arc::clone(backend);
+        let mailbox = mailbox.clone();
+        tokio::spawn(async move {
+            let err = |e: Error| norte_frontend::error::error_key(&e);
+            let result = async {
+                let status = backend.ai_status().await.map_err(err)?;
+                let section = AiSection::from_status(&status);
+                let mut plan = dialog
+                    .save_plan(&section)
+                    .map_err(norte_frontend::ai_settings::DialogError::key)?;
+                if plan.ask_enable {
+                    plan.writes.push(AiWrite::Set {
+                        table: vec!["ai".to_owned()],
+                        key: "enabled",
+                        value: true.into(),
+                    });
+                }
+                if let Some(key) = plan.secret {
+                    let name = dialog.test_request().0.name;
+                    backend
+                        .ai_secret_set(name, key)
+                        .await
+                        .map_err(|e| norte_frontend::ai_settings::key_store_error_key(&e))?;
+                }
+                let writes = plan.writes;
+                tokio::task::spawn_blocking(move || writes.iter().try_for_each(|w| w.apply(&dir)))
+                    .await
+                    .map_err(|_| err(Error::Internal { panic: true }))?
+                    .map_err(|e| io_key(&e))?;
+                backend.ai_reload().await.map_err(err)
+            }
+            .await;
+            let status = backend.ai_status().await.ok();
+            let done = super::settings_ai::AiApplied {
+                result,
+                status,
+                done_key: "ai-saved",
+                ask_enable: false,
+                from_dialog: false,
+            };
+            let _ = mailbox
+                .send(Message::Background(Box::new(Background::AiApplied(
+                    Box::new(done),
+                ))))
+                .await;
+        });
+        Vec::new()
+    }
+
     /// Writes what was chosen through the settings screen's path. With
     /// `Dismissed` it writes ONLY the current theme, so the file exists and
     /// it is not asked again. Icons go to the `file-icons` plugin through the
@@ -380,20 +748,36 @@ impl State {
         // With `Dismissed`, the theme the wizard OPENED with is written: the
         // model carries it, so the terminal and the window write the same
         // thing (ADR 0077, revision B1).
-        let (preset, theme, icons, updates) = match outcome {
+        let (preset, theme, layout, icons, updates, ai) = match outcome {
             Outcome::Done(c) => (
                 c.preset,
                 c.theme.or_else(|| Some("default".to_owned())),
+                c.layout,
                 c.icons,
                 c.updates,
+                c.ai,
             ),
-            Outcome::Dismissed { keep_theme } => (None, Some(keep_theme), None, None),
-            Outcome::Continue | Outcome::Language(_) => (None, None, None, None),
+            Outcome::Dismissed { keep_theme } => (None, Some(keep_theme), None, None, None, None),
+            Outcome::Continue | Outcome::Language(_) | Outcome::Test(..) => {
+                (None, None, None, None, None, None)
+            }
         };
         let mut outgoing = Vec::new();
+        // Seen at once, not at the next start: the reader just chose it
+        // looking at its miniature.
+        if let Some(Ok(tree)) = layout.as_deref().map(norte_frontend::layout::presets::tree) {
+            outgoing.extend(self.apply_layout(tree, backend, mailbox).1);
+        }
+        if let Some(dialog) = ai {
+            outgoing.extend(self.wizard_save_provider(dialog, backend, mailbox));
+        }
         let name = norte_i18n::t_in(self.lang, "wizard-title");
         let mut writes = Vec::new();
-        for (section, key, value) in [("keymap", "preset", preset), ("ui", "theme", theme)] {
+        for (section, key, value) in [
+            ("keymap", "preset", preset),
+            ("ui", "theme", theme),
+            ("ui", "layout", layout),
+        ] {
             if let Some(v) = value {
                 writes.push(norte_frontend::settings::PendingWrite::text(
                     section,

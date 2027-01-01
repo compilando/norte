@@ -39,7 +39,8 @@ pub enum Step {
 }
 
 impl Step {
-    const ALL: [Self; 8] = [
+    /// In order: an index into it is what a renderer sends back.
+    pub const ALL: [Self; 8] = [
         Self::Welcome,
         Self::Language,
         Self::Look,

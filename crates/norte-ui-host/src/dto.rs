@@ -779,23 +779,139 @@ pub enum GotoLineView {
     },
 }
 
-/// The first-launch wizard (spec 2026-09-10, bridge 63): a step, its rows
-/// and the cursor. Everything already translated: the renderer paints and
-/// returns rows or keys, and the host writes what was chosen through its
-/// settings path.
+/// The first-run welcome, full screen (ADR 0209, bridge 135): the step list,
+/// the current step and a miniature of what is being chosen. Everything
+/// already translated and laid out by the shared model; the renderer paints
+/// and sends back indices and button ids.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WizardView {
-    /// `Welcome to norte · 1/3 · keys`.
+    /// `Welcome to norte`.
     pub title: String,
-    /// The step's question.
-    pub question: String,
-    /// The step's rows, in order. A click comes back as the INDEX
+    /// Every step, in order. A click on a `done` one comes back as
+    /// `UiAction::WizardJump` with its index.
+    pub steps: Vec<WizardStepView>,
+    /// The current step's heading.
+    pub heading: String,
+    /// One or two sentences under it.
+    pub lead: String,
+    /// The step's rows. A click comes back as the INDEX
     /// (`UiAction::WizardActivateRow`).
-    pub rows: Vec<String>,
-    /// Which one is chosen.
+    pub rows: Vec<WizardRowView>,
+    /// The row under the cursor.
     pub cursor: u64,
+    /// The keyboard is on the rows (not on a field or a button).
+    pub rows_focused: bool,
+    /// Look's two-way choice (icons), if the step has one.
+    pub toggle: Option<WizardToggleView>,
+    /// Assistant's key field, if the step has one. Masked: the key itself
+    /// never crosses the bridge.
+    pub field: Option<WizardFieldView>,
+    /// A line of state (testing, passed, refused); empty when none.
+    pub status: String,
+    /// The buttons, left to right. A click sends `UiAction::WizardButton`
+    /// with the `id`.
+    pub buttons: Vec<WizardButtonView>,
+    /// The button with the keyboard, if any.
+    pub focused_button: Option<u64>,
+    /// The miniature, in cells of a `preview_w`×`preview_h` grid; the
+    /// renderer scales it.
+    pub preview: Vec<WizardSlotView>,
+    /// The grid's width.
+    pub preview_w: u16,
+    /// The grid's height.
+    pub preview_h: u16,
+    /// Pictures or ASCII badges in the miniature.
+    pub icons: bool,
     /// The keys line.
     pub hint: String,
+}
+
+/// One entry of the welcome's step list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WizardStepView {
+    /// Translated name.
+    pub name: String,
+    /// `done`, `current` or `pending`.
+    pub state: String,
+}
+
+/// One row of a welcome step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WizardRowView {
+    /// What is chosen.
+    pub label: String,
+    /// A muted line beside it; may be empty.
+    pub detail: String,
+    /// `(what, chord)` samples (the Keys step), in order.
+    pub keys: Vec<(String, String)>,
+}
+
+/// Look's icons choice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WizardToggleView {
+    /// The question.
+    pub label: String,
+    /// The two answers. A click sends `UiAction::WizardToggle` with the index.
+    pub options: Vec<String>,
+    /// Which is on.
+    pub on: u64,
+}
+
+/// The assistant's key field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WizardFieldView {
+    /// Its label.
+    pub label: String,
+    /// One bullet per character typed: never the key.
+    pub masked: String,
+    /// The keyboard is on it.
+    pub focused: bool,
+}
+
+/// A welcome button.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WizardButtonView {
+    /// What `UiAction::WizardButton` sends back: `back`, `next`, `skip`,
+    /// `test`, `start`.
+    pub id: String,
+    /// Translated.
+    pub label: String,
+}
+
+/// One slot of the welcome's miniature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WizardSlotView {
+    /// Column in the grid.
+    pub x: u16,
+    /// Row in the grid.
+    pub y: u16,
+    /// Width in cells.
+    pub w: u16,
+    /// Height in cells.
+    pub h: u16,
+    /// `browser`, `places`, `viewer`, …
+    pub kind: String,
+    /// The focused one.
+    pub active: bool,
+    /// Sample content.
+    pub rows: Vec<WizardPreviewRowView>,
+}
+
+/// A sample line inside a miniature slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WizardPreviewRowView {
+    /// The picture, when icons are on.
+    pub icon: String,
+    /// The ASCII badge, when they are off.
+    pub badge: String,
+    /// The name.
+    pub name: String,
+    /// What goes on the right (a size).
+    pub right: String,
+    /// A folder.
+    pub dir: bool,
+    /// The cursor row.
+    pub selected: bool,
 }
 
 /// What can follow a half-typed prefix.

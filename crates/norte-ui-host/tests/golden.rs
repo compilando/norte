@@ -277,6 +277,10 @@ fn action_tag(a: &UiAction) -> &'static str {
         UiAction::SplashClose => "splash_close",
         UiAction::SplashActivateRow { .. } => "splash_activate_row",
         UiAction::WizardActivateRow { .. } => "wizard_activate_row",
+        UiAction::WizardJump { .. } => "wizard_jump",
+        UiAction::WizardButton { .. } => "wizard_button",
+        UiAction::WizardType { .. } => "wizard_type",
+        UiAction::WizardToggle { .. } => "wizard_toggle",
         UiAction::PanelBarActivate { .. } => "panel_bar_activate",
         UiAction::StatusItemActivate { .. } => "status_item_activate",
         UiAction::LayoutButtonActivate { .. } => "layout_button_activate",
@@ -784,6 +788,20 @@ fn chrome_actions() -> Vec<(&'static str, UiAction)> {
             "wizard_activate_row",
             UiAction::WizardActivateRow { row: 1 },
         ),
+        ("wizard_jump", UiAction::WizardJump { step: 2 }),
+        (
+            "wizard_button",
+            UiAction::WizardButton {
+                button: "next".to_owned(),
+            },
+        ),
+        (
+            "wizard_type",
+            UiAction::WizardType {
+                secret: norte_ui_host::action::WizardSecret("sk".to_owned()),
+            },
+        ),
+        ("wizard_toggle", UiAction::WizardToggle { option: 1 }),
         (
             "panel_bar_activate",
             UiAction::PanelBarActivate { button: 2 },
@@ -2033,12 +2051,66 @@ fn reference_profiles() -> norte_ui_host::dto::ProfilePickerView {
 /// The menu bar with one DROPPED DOWN: the fixture has to carry both
 /// halves, because those are the two the renderer paints.
 fn reference_wizard() -> norte_ui_host::dto::WizardView {
+    use norte_ui_host::dto::{
+        WizardButtonView, WizardFieldView, WizardPreviewRowView, WizardRowView, WizardSlotView,
+        WizardStepView, WizardToggleView,
+    };
+    let step = |name: &str, state: &str| WizardStepView {
+        name: name.to_owned(),
+        state: state.to_owned(),
+    };
     norte_ui_host::dto::WizardView {
-        title: "Bienvenido a norte · 1/3 · teclas".to_owned(),
-        question: "¿Qué gestor de ficheros tienes en los dedos?".to_owned(),
-        rows: vec!["orthodox — estilo mc".to_owned(), "vim — hjkl".to_owned()],
+        title: "Bienvenido a norte".to_owned(),
+        steps: vec![
+            step("Bienvenida", "done"),
+            step("Teclas", "current"),
+            step("Listo", "pending"),
+        ],
+        heading: "Teclas".to_owned(),
+        lead: "¿Qué gestor de ficheros tienes en los dedos?".to_owned(),
+        rows: vec![WizardRowView {
+            label: "orthodox".to_owned(),
+            detail: "estilo mc".to_owned(),
+            keys: vec![("copiar".to_owned(), "F5".to_owned())],
+        }],
         cursor: 0,
-        hint: "[Intro] siguiente · [Esc] salir".to_owned(),
+        rows_focused: true,
+        toggle: Some(WizardToggleView {
+            label: "Iconos".to_owned(),
+            options: vec!["Dibujos".to_owned(), "ASCII".to_owned()],
+            on: 0,
+        }),
+        field: Some(WizardFieldView {
+            label: "Clave".to_owned(),
+            masked: "••••".to_owned(),
+            focused: false,
+        }),
+        status: String::new(),
+        buttons: vec![WizardButtonView {
+            id: "next".to_owned(),
+            label: "Siguiente".to_owned(),
+        }],
+        focused_button: None,
+        preview: vec![WizardSlotView {
+            x: 0,
+            y: 0,
+            w: 60,
+            h: 34,
+            kind: "browser".to_owned(),
+            active: true,
+            rows: vec![WizardPreviewRowView {
+                icon: "📁".to_owned(),
+                badge: "[d]".to_owned(),
+                name: "fotos".to_owned(),
+                right: String::new(),
+                dir: true,
+                selected: true,
+            }],
+        }],
+        preview_w: 120,
+        preview_h: 36,
+        icons: true,
+        hint: "[Esc] terminar aquí [Intro] siguiente".to_owned(),
     }
 }
 
@@ -3657,7 +3729,8 @@ fn the_corpus_shape_does_not_change_without_bumping_the_bridge() {
     // 123 (ADR 0194): Settings → AI, its rows and the provider dialog.
     // 129: `View.copy_on_select`.
     // 134: the viewer reading status and input state.
-    const SHAPE: u64 = 4_698_584_549_634_005_237;
+    // 135: the full-screen welcome's `WizardView`.
+    const SHAPE: u64 = 17_066_324_652_247_744_485;
 
     let mut paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for file in ["changes.json", "updates.json", "variants.json", "acks.json"] {

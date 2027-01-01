@@ -489,6 +489,13 @@ impl State {
             Some(Pending::Eject { mount }) => {
                 outputs.extend(self.start_eject(mount, backend, mailbox));
             }
+            Some(Pending::SetupReset) => match self.user_write_dir() {
+                Some(dir) => {
+                    let stamp = norte_frontend::wizard::backup_stamp_now();
+                    outputs.extend(self.reset_setup(dir, stamp, mailbox));
+                }
+                None => refused = Some("host-no-config-dir"),
+            },
             Some(Pending::RemoveFavorite { name }) => {
                 let (ack, parts) = self.remove_favorite_named(name, mailbox);
                 // Its only refusal: nowhere to write.

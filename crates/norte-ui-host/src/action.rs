@@ -1195,6 +1195,29 @@ pub enum UiAction {
         /// Which row, in the order they traveled.
         row: u32,
     },
+    /// Goes back to an answered step of the welcome (bridge 135). A step
+    /// ahead is ignored: nothing skips a question.
+    WizardJump {
+        /// Its index in `WizardView.steps`.
+        step: u64,
+    },
+    /// Presses a welcome button (bridge 135).
+    WizardButton {
+        /// `WizardButtonView.id`.
+        button: String,
+    },
+    /// Text typed or pasted into the welcome's key field (bridge 135). The
+    /// key travels renderer → host only; no view carries it back.
+    WizardType {
+        /// What was typed. Named `secret` so the window's trace redacts
+        /// it, and printed as `<redacted>` by `Debug`.
+        secret: WizardSecret,
+    },
+    /// Chooses one side of the welcome's toggle (bridge 135).
+    WizardToggle {
+        /// `0` or `1`.
+        option: u64,
+    },
     /// Presses a panel-bar button (#324, bridge 51): opens the panel if
     /// closed and closes it if open.
     ///
@@ -1338,6 +1361,18 @@ pub enum AiDialogOp {
     Remove,
     /// Close the dialog; a test on its way is withdrawn.
     Cancel,
+}
+
+/// Text for the welcome's key field: a plain string on the wire, never in
+/// a log.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct WizardSecret(pub String);
+
+impl std::fmt::Debug for WizardSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
 }
 
 /// The dialog's fields as they are on screen.
