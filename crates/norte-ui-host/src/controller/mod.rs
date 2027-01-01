@@ -1042,6 +1042,9 @@ enum Background {
     /// round trips per dialog to paint two adjoining lines — the same split
     /// the terminal makes in `DestCheck`.
     DestinationNotices(ModalId, Vec<String>),
+    /// The dialog's folder count started (#149): how to stop it when the
+    /// dialog goes.
+    SpaceCounting(ModalId, std::sync::Arc<dyn Fn() + Send + Sync>),
     /// A `policy.undo_session`'s task already has an id: it is tied to its
     /// session.
     SessionUndo(u64, String),
@@ -1562,6 +1565,8 @@ async fn actor(
         // What is watched follows what the slots show: a `cd`, a layout or
         // a closed tab all change it. Same set, zero syscalls.
         dir_watch.rewatch(&state.watch_targets());
+        // Any path that closed a transfer dialog stops its folder count.
+        state.drop_orphan_space_count();
         if dir_watch.take_degraded_notice() {
             for u in state.say("status-watch-degraded") {
                 let _ = updates.send(u);
@@ -3249,6 +3254,9 @@ struct State {
     /// `Confirm` with the same id does not launch anything again, and one
     /// with an old id does not close the current one.
     dialogs: Vec<Dialog>,
+    /// The folder count a transfer dialog waits for (#149): its dialog and
+    /// how to cancel it, which happens as soon as that dialog is gone.
+    space_count: Option<(ModalId, std::sync::Arc<dyn Fn() + Send + Sync>)>,
     /// The next dialog id. Monotonic: an id is never reused, which is what
     /// makes "old" distinguishable from "current".
     next_modal: u64,
@@ -3724,6 +3732,7 @@ impl State {
             catalogos: std::collections::HashMap::new(),
             slots,
             dialogs: Vec::new(),
+            space_count: None,
             next_modal: 1,
             revision_ia: None,
             epoch_ia: 0,

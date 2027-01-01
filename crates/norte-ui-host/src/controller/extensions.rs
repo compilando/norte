@@ -129,6 +129,10 @@ impl State {
                 .into_iter()
                 .collect(),
             Background::DestinationNotices(id, notices) => self.destination_notices(id, notices),
+            Background::SpaceCounting(id, cancel) => {
+                self.space_counting(id, cancel);
+                Vec::new()
+            }
             Background::SessionUndo(task_id, session) => {
                 self.agency.undos.insert(task_id, session);
                 Vec::new()

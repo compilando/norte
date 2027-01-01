@@ -188,6 +188,7 @@ impl App {
                 self.panes[from_pane].entries(),
                 std::slice::from_ref(&from),
             ),
+            items: vec![from.clone()],
         });
         self.modal = Some(Modal::TransferName {
             kind,

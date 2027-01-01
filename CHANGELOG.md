@@ -9,6 +9,11 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **Copying a folder now warns when it will not fit.** The space warning
+  in the copy/move confirmation only knew files, because a folder's size
+  is not in the listing. Now the dialog counts the folders while you read
+  it and adds the warning when the count ends; closing the dialog stops
+  the count. It still warns and lets you go on.
 - **Undo your last operation with one key.** `app.undo` asks the same
   question as `undo 1` in the order line, with the count, and changes
   nothing until you answer: `Ctrl+Z` in orthodox and cua, `u` in vim,

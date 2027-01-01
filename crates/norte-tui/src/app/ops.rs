@@ -183,6 +183,7 @@ impl App {
                 self.pending_dest_check = Some(crate::app::DestCheck {
                     to: to_dir.clone(),
                     total: self.transfer_total(from, &items),
+                    items: items.clone(),
                 });
                 self.modal = Some(Modal::ConfirmTransfer {
                     kind,
@@ -314,6 +315,37 @@ impl App {
     pub fn properties_counting(&mut self, task: norte_proto::TaskId) {
         if let Some(Modal::Properties { size_task, .. }) = &mut self.modal {
             *size_task = Some(task);
+        }
+    }
+
+    /// Looks at the folder count the transfer dialog waits for (#149): the
+    /// warning goes into the dialog when it lands, and the count is
+    /// cancelled if the dialog went first. A count that ends short
+    /// (unreadable branches) is a floor, and `space::warning` only speaks
+    /// when even the floor does not fit.
+    pub fn poll_space_count(&mut self) {
+        let Some(count) = &self.space_count else {
+            return;
+        };
+        let Some(Modal::ConfirmTransfer { space, .. } | Modal::TransferName { space, .. }) =
+            &mut self.modal
+        else {
+            count.task.cancel();
+            self.space_count = None;
+            return;
+        };
+        let progress = count.task.progress().borrow().clone();
+        match progress.state {
+            norte_proto::TaskState::Completed => {
+                *space = norte_frontend::space::warning(
+                    Some(progress.bytes_done),
+                    Some(count.free),
+                    norte_i18n::active(),
+                );
+                self.space_count = None;
+            }
+            s if s.is_terminal() => self.space_count = None,
+            _ => {}
         }
     }
 

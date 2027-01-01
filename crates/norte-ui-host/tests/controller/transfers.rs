@@ -216,6 +216,96 @@ async fn a_destination_that_fits_and_stays_confined_says_nothing() {
     );
 }
 
+/// Marks `fotos`, a FOLDER, in slot 1 and presses F5.
+async fn copy_the_folder(h: &UiHost, sub: &mut norte_ui_host::UiSubscription) {
+    let snapshot = snapshot(h, sub).await;
+    let b = listing_of(&snapshot, 1);
+    let key = b
+        .rows
+        .iter()
+        .find(|r| r.display_name == "fotos")
+        .expect("the folder is there")
+        .key;
+    h.dispatch(UiAction::ToggleMark {
+        slot_id: 1,
+        key,
+        generation: b.generation,
+    })
+    .await
+    .expect("host alive");
+    h.dispatch(press("F5")).await.expect("host alive");
+    let _ = next_dialogs(sub).await;
+}
+
+/// A FOLDER carries no size in the listing, so the dialog counts it
+/// (`fs.dir_size`) and warns when the count lands — before, copying a
+/// folder never said it would not fit.
+#[tokio::test]
+async fn a_folder_that_does_not_fit_is_counted_and_said() {
+    let (h, mut sub, backend) = Box::pin(two_panes_on_disk_with(
+        disk_volume(Some(100)),
+        unconfined(),
+        &["fotos"],
+    ))
+    .await;
+    copy_the_folder(&h, &mut sub).await;
+    let counted = backend
+        .until("the folder is counted", |f| {
+            f.counts.lock().expect("counts").first().cloned()
+        })
+        .await;
+    assert!(
+        counted[0].to_string().ends_with("/casa/fotos"),
+        "{counted:?}"
+    );
+    let tx = backend
+        .until("the count runs", |f| {
+            f.progress.lock().expect("progress").clone()
+        })
+        .await;
+    let mut done = tx.borrow().clone();
+    done.state = norte_proto::TaskState::Completed;
+    done.bytes_done = 5_000;
+    tx.send(done).expect("send");
+    let size = norte_frontend::human_bytes(5_000);
+    let notices = snapshot_until(&h, &mut sub, "the space warning", |s| {
+        match &s.dialogs.last()?.dest_check {
+            norte_ui_host::dto::DestCheckView::Done { warnings }
+                if warnings.iter().any(|w| w.contains(&size)) =>
+            {
+                Some(warnings.clone())
+            }
+            _ => None,
+        }
+    })
+    .await;
+    assert_eq!(notices.len(), 2, "space, then confinement: {notices:?}");
+}
+
+/// Esc before the count lands stops it: walking a big tree for a
+/// question nobody asks any more is waste (rule 3).
+#[tokio::test]
+async fn closing_the_dialog_stops_the_folder_count() {
+    let (h, mut sub, backend) = Box::pin(two_panes_on_disk_with(
+        disk_volume(Some(100)),
+        unconfined(),
+        &["fotos"],
+    ))
+    .await;
+    copy_the_folder(&h, &mut sub).await;
+    backend
+        .until("the count runs", |f| {
+            f.progress.lock().expect("progress").clone()
+        })
+        .await;
+    h.dispatch(press("Escape")).await.expect("host alive");
+    backend
+        .until("the count is cancelled", |f| {
+            (f.cancellations.load(std::sync::atomic::Ordering::SeqCst) > 0).then_some(())
+        })
+        .await;
+}
+
 /// A volume that does not answer is not a full volume.
 ///
 /// `free_bytes: None` means "did not answer in time", NEVER zero: confusing
@@ -297,15 +387,23 @@ pub(super) async fn two_panes_on_disk(
     volumes: Vec<norte_proto::methods::Volume>,
     caps_dest: norte_proto::Capabilities,
 ) -> (UiHost, norte_ui_host::UiSubscription, Arc<Fake>) {
+    Box::pin(two_panes_on_disk_with(volumes, caps_dest, &[])).await
+}
+
+/// [`two_panes_on_disk`] with more FOLDERS in the source.
+pub(super) async fn two_panes_on_disk_with(
+    volumes: Vec<norte_proto::methods::Volume>,
+    caps_dest: norte_proto::Capabilities,
+    extra_dirs: &[&str],
+) -> (UiHost, norte_ui_host::UiSubscription, Arc<Fake>) {
     let mut f = Fake::default();
-    f.put(
-        "file:///casa",
-        vec![
-            (b"docs".to_vec(), true),
-            (b"uno".to_vec(), false),
-            (b"dos".to_vec(), false),
-        ],
-    );
+    let mut rows = vec![
+        (b"docs".to_vec(), true),
+        (b"uno".to_vec(), false),
+        (b"dos".to_vec(), false),
+    ];
+    rows.extend(extra_dirs.iter().map(|d| (d.as_bytes().to_vec(), true)));
+    f.put("file:///casa", rows);
     f.put("file:///casa/docs", Vec::new());
     f.volumes = volumes;
     f.capabilities
