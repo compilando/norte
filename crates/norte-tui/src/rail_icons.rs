@@ -230,9 +230,9 @@ pub struct RailIcon {
     /// The rail's background, as shown: what sixel blends the antialiased
     /// edge toward.
     pub bg: [u8; 3],
-    /// Which image slot it fills (`id_for`): the column's from 0, the
-    /// chrome's from 48, so a slot with no SVG ahead of it does not shift
-    /// the others.
+    /// Which image slot it fills (`id_for`), in its surface's stretch
+    /// (`MAX_SLOTS`), so a slot with no SVG ahead of it does not shift the
+    /// others.
     pub slot: usize,
 }
 
@@ -244,7 +244,8 @@ impl RailIcon {
             && self.rgb == other.rgb
             && self.canvas == other.canvas
             && self.backend == other.backend
-            && self.bg == other.bg
+            // Kitty never receives the background; only sixel paints it.
+            && (self.bg == other.bg || self.backend == RailBackend::KittyGraphics)
     }
 }
 
@@ -259,8 +260,19 @@ struct Placed {
 /// The first kitty image id of the column's range. The viewer's ids count
 /// up from 1 (`viewer_open`), so the two never meet; one id per slot.
 pub const ID_BASE: u32 = 0x4E52_0000;
-/// How many slots the range holds — far more than buttons exist.
-pub const MAX_SLOTS: u32 = 64;
+/// How many slots the range holds. Each surface owns a fixed stretch, so
+/// one growing or scrolling never renumbers another's images:
+/// the column `0..CHROME_SLOTS`, the menu row's buttons up to
+/// `PLACES_SLOTS`, the places rows up to `TREE_SLOTS` and the tree's to the
+/// end — a row's slot is its screen row in its panel, and rows past the
+/// stretch get no icon.
+pub const MAX_SLOTS: u32 = 256;
+/// The first slot of the menu row's buttons.
+pub const CHROME_SLOTS: usize = 48;
+/// The first slot of the places rows.
+pub const PLACES_SLOTS: usize = 64;
+/// The first slot of the tree rows.
+pub const TREE_SLOTS: usize = 160;
 
 /// The image id of slot `i`.
 #[must_use]
@@ -402,33 +414,51 @@ where
 pub const STRIP_W: u16 = 4;
 
 /// What a repaint reads of a drawn frame: the column's strip and the menu
-/// row (the layout buttons), instead of the whole screen on every frame.
+/// row (the layout buttons), instead of the whole screen on every frame,
+/// plus the cells of each sixel icon up elsewhere (places and tree rows).
 pub struct KeptFrame {
     /// The left strip, `STRIP_W` wide.
     pub column: ratatui::buffer::Buffer,
     /// The top row, full width.
     pub menu_row: ratatui::buffer::Buffer,
+    /// The cells under each sixel icon shown outside those two.
+    pub elsewhere: Vec<ratatui::buffer::Buffer>,
 }
 
-/// Keeps the parts of `frame` an icon can sit on.
+/// Keeps the parts of `frame` an icon can sit on. Reads what is shown
+/// (`PLACED`), so it runs after the draw and before that frame's `sync`.
 #[must_use]
 pub fn kept_frame(frame: &ratatui::buffer::Buffer) -> KeptFrame {
     let copy = |area: ratatui::layout::Rect| {
+        let area = area.intersection(frame.area);
         let mut part = ratatui::buffer::Buffer::empty(area);
         for p in area.positions() {
             part[p] = frame[p].clone();
         }
         part
     };
+    let column = copy(ratatui::layout::Rect {
+        width: frame.area.width.min(STRIP_W),
+        ..frame.area
+    });
+    let menu_row = copy(ratatui::layout::Rect {
+        height: frame.area.height.min(1),
+        ..frame.area
+    });
+    let inside =
+        |b: &ratatui::buffer::Buffer, r: ratatui::layout::Rect| b.area.intersection(r) == r;
+    let elsewhere = placed()
+        .iter()
+        .flatten()
+        .filter(|p| p.shown && p.icon.backend == RailBackend::Sixel)
+        .map(|p| p.icon.rect)
+        .filter(|r| !inside(&column, *r) && !inside(&menu_row, *r))
+        .map(copy)
+        .collect();
     KeptFrame {
-        column: copy(ratatui::layout::Rect {
-            width: frame.area.width.min(STRIP_W),
-            ..frame.area
-        }),
-        menu_row: copy(ratatui::layout::Rect {
-            height: frame.area.height.min(1),
-            ..frame.area
-        }),
+        column,
+        menu_row,
+        elsewhere,
     }
 }
 
@@ -440,10 +470,14 @@ fn repaint_from<'a>(
     rects
         .iter()
         .flat_map(|r| {
-            let part = if kept.column.area.intersection(*r) == *r {
+            let holds = |b: &ratatui::buffer::Buffer| b.area.intersection(*r) == *r;
+            let part = if holds(&kept.column) {
                 &kept.column
             } else {
-                &kept.menu_row
+                kept.elsewhere
+                    .iter()
+                    .find(|b| holds(b))
+                    .unwrap_or(&kept.menu_row)
             };
             repaint_cells(part, std::slice::from_ref(r))
         })
@@ -634,6 +668,24 @@ mod tests {
         };
         let _ = written(|o| sync_v(o, &[button]));
         let kept = kept_frame(&frame_of_x());
+        let hidden = written(|o| sync_f(o, &[], Some(&kept)));
+        assert_eq!(hidden.matches('x').count(), 2, "its 2 cells: {hidden:?}");
+    }
+
+    /// A places row's sixel sits in the body, in neither the strip nor the
+    /// menu row: the kept frame copies its cells too, or taking it down
+    /// (an overlay, a scroll) leaves the dead drawing on screen.
+    #[test]
+    fn a_sixel_in_the_body_is_repainted_from_the_kept_frame() {
+        let _ = written(delete_all);
+        let row = RailIcon {
+            rect: ratatui::layout::Rect::new(6, 3, 2, 1),
+            slot: PLACES_SLOTS,
+            ..sixel_icon([200, 0, 0])
+        };
+        let _ = written(|o| sync_v(o, &[row]));
+        let kept = kept_frame(&frame_of_x());
+        assert_eq!(kept.elsewhere.len(), 1, "its cells were kept");
         let hidden = written(|o| sync_f(o, &[], Some(&kept)));
         assert_eq!(hidden.matches('x').count(), 2, "its 2 cells: {hidden:?}");
     }

@@ -672,6 +672,227 @@ fn a_layout_that_brings_the_sidebar_starts_it_with_the_favorites() {
     assert_eq!(sidebar_favorites(&app), vec!["descargas".to_owned()]);
 }
 
+/// D3: with pixels, every drive and favorite row gets its shared drawing
+/// over two cells the painter left blank before the name; a header none.
+/// Without, nothing is placed and the rows are today's text.
+#[test]
+fn with_pixels_each_place_row_carries_its_icon() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut app = app_con_sidebar();
+    app.chrome.images = Some(norte_config::Images::Off);
+    assert!(norte_tui::ui::row_icons_to_place(&app, area, (10, 20)).is_empty());
+    let plain = rows(&buffer_de(&app, 100, 30));
+
+    app.chrome.images = Some(norte_config::Images::Kitty);
+    let icons = norte_tui::ui::row_icons_to_place(&app, area, (10, 20));
+    let kinds: Vec<&str> = icons.iter().map(|i| i.kind.as_str()).collect();
+    // In 16 cells a drive's icon would push its free space out, and the
+    // number wins; the favorites have room.
+    assert_eq!(kinds, ["fs:favorite", "fs:favorite"]);
+    let with = rows(&buffer_de(&app, 100, 30));
+    let free = norte_frontend::human_bytes_short(41_000_000_000);
+    assert!(
+        with.iter()
+            .any(|r| r.chars().take(16).collect::<String>().contains(&free)),
+        "the drive keeps its free space: {with:?}"
+    );
+    icons_sit_on_blanks(&app, 100, 30);
+    assert_ne!(plain, with, "the names moved over for the icons");
+}
+
+/// The painter/collector contract: every icon `row_icons_to_place` returns
+/// lands on two cells the painter left blank, with a blank after them, so
+/// no drawing ever covers a letter. Returns the icons.
+fn icons_sit_on_blanks(app: &App, w: u16, h: u16) -> Vec<norte_tui::rail_icons::RailIcon> {
+    let area = ratatui::layout::Rect::new(0, 0, w, h);
+    let icons = norte_tui::ui::row_icons_to_place(app, area, (10, 20));
+    let buf = buffer_de(app, w, h);
+    for i in &icons {
+        assert_eq!((i.rect.width, i.rect.height), (2, 1), "{i:?}");
+        for x in i.rect.x..=i.rect.x + 2 {
+            assert_eq!(
+                buf[(x, i.rect.y)].symbol(),
+                " ",
+                "cell {x} under/after {} must be blank: {:?}",
+                i.kind,
+                rows(&buf)[i.rect.y as usize]
+            );
+        }
+    }
+    icons
+}
+
+/// A wider sidebar has room for the number AND the drive's icon, and a
+/// name that would lose its number to the gap keeps it and goes without:
+/// `/home/oscar/data`-long in 24 cells used to drop the free space
+/// through `two_fields`' second exit.
+#[test]
+fn a_drive_takes_its_icon_only_where_its_number_survives() {
+    let mut app = app_con_sidebar();
+    app.chrome.images = Some(norte_config::Images::Kitty);
+    let id = app.places_slot().expect("open");
+    for _ in 0..10 {
+        app.layout_resize(1);
+    }
+    let Some((sizes, pos)) = app.layout.sizes_of(id) else {
+        panic!("sized")
+    };
+    let norte_frontend::layout::Size::Fixed(outer) = sizes[pos] else {
+        panic!("fixed: {:?}", sizes[pos])
+    };
+    let full = usize::from(outer) - 2;
+    let free = norte_frontend::human_bytes_short(41_000_000_000);
+    // Fits beside the number in `full`, not in `full` minus the gap.
+    let name = "n".repeat(full - norte_frontend::cells(&free) - 4);
+    let mut long = volume("file:///datos", 41_000_000_000, 120_000_000_000);
+    long.label = Some(name.into_bytes());
+    let sidebar = app.panes.places_mut(id).expect("sidebar");
+    sidebar.set_drives(&[volume("file:///", 41_000_000_000, 120_000_000_000), long]);
+    let icons = icons_sit_on_blanks(&app, 120, 30);
+    let drives = icons.iter().filter(|i| i.kind == "fs:drive").count();
+    assert_eq!(
+        drives, 1,
+        "the short one has both, the long one keeps its number"
+    );
+    let painted = rows(&buffer_de(&app, 120, 30));
+    let with_free = painted
+        .iter()
+        .filter(|r| r.chars().take(full + 2).collect::<String>().contains(&free))
+        .count();
+    assert_eq!(
+        with_free, 2,
+        "both drives say their free space: {painted:?}"
+    );
+}
+
+/// Without the keyboard the sidebar does not scroll (offset 0), and the
+/// icons follow that, not the cursor.
+#[test]
+fn a_sidebar_without_the_keyboard_places_from_its_first_row() {
+    let mut app = app_con_sidebar();
+    app.chrome.images = Some(norte_config::Images::Kitty);
+    app.return_keys_to_panes();
+    assert_ne!(app.key_owner(), KeyOwner::Places);
+    assert!(!icons_sit_on_blanks(&app, 100, 30).is_empty());
+}
+
+/// The tree's folders, at every depth and with a hostile name, sit on the
+/// gap `draw_tree` leaves after the mark.
+#[test]
+fn the_tree_rows_carry_their_folders_on_blank_cells() {
+    let dir = vp("file:///casa");
+    let mut app = App::new(
+        Pane::new(dir.clone(), entries(&dir)),
+        Pane::new(dir.clone(), entries(&dir)),
+    );
+    app.chrome.images = Some(norte_config::Images::Kitty);
+    app.toggle_tree();
+    let t = app.tree_mut().expect("tree open");
+    t.anchor(dir.clone());
+    t.insert_children(
+        dir.clone(),
+        vec![vp("file:///casa/a"), vp("file:///casa/b%0Aevil")],
+    );
+    t.insert_children(vp("file:///casa/a"), vec![vp("file:///casa/a/x")]);
+    t.insert_children(vp("file:///casa/a/x"), vec![vp("file:///casa/a/x/y")]);
+    let icons = icons_sit_on_blanks(&app, 100, 30);
+    assert!(
+        icons.iter().any(|i| i.kind == "fs:folder-open"),
+        "the open root: {icons:?}"
+    );
+    let xs: std::collections::BTreeSet<u16> = icons.iter().map(|i| i.rect.x).collect();
+    assert!(xs.len() >= 2, "one column per depth: {xs:?}");
+}
+
+/// The viewer REPLACES the body, side panels included: no row icon may be
+/// placed over its text or its picture.
+#[test]
+fn with_the_viewer_open_no_row_icon_is_placed() {
+    let mut app = app_con_sidebar();
+    app.chrome.images = Some(norte_config::Images::Kitty);
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    assert!(!norte_tui::ui::row_icons_to_place(&app, area, (10, 20)).is_empty());
+    app.viewer = Some(norte_tui::viewer::Viewer::new(
+        vp("file:///casa/a.txt"),
+        b"hola\n".to_vec(),
+        false,
+    ));
+    assert!(norte_tui::ui::row_icons_to_place(&app, area, (10, 20)).is_empty());
+}
+
+/// An overlay takes the pixels down and leaves the text where it was: the
+/// names must not slide three cells left each time which-key or the menu
+/// opens.
+#[test]
+fn an_overlay_hides_the_icons_without_moving_the_names() {
+    let mut app = app_con_sidebar();
+    app.chrome.images = Some(norte_config::Images::Kitty);
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let sidebar = |app: &App| -> Vec<String> {
+        rows(&buffer_de(app, 100, 30))
+            .iter()
+            .skip(3)
+            .take(8)
+            .map(|r| r.chars().take(16).collect())
+            .collect()
+    };
+    app.help = Some(norte_tui::app::HelpView::new(
+        norte_i18n::Lang::En,
+        Vec::new(),
+    ));
+    assert!(norte_tui::ui::row_icons_to_place(&app, area, (10, 20)).is_empty());
+    app.help = None;
+    app.return_keys_to_panes();
+    let before = sidebar(&app);
+    norte_tui::context_menu::open_empty(&mut app, 0, (40, 4));
+    assert!(
+        app.context_menu.is_some(),
+        "the right click opened the menu"
+    );
+    assert!(
+        norte_tui::ui::row_icons_to_place(&app, area, (10, 20)).is_empty(),
+        "a context menu can sit over the sidebar"
+    );
+    assert_eq!(sidebar(&app), before, "the names stayed where they were");
+}
+
+/// Only VISIBLE rows place an icon: with the list scrolled to its end, the
+/// rows above the fold place nothing, so no image outlives its row.
+#[test]
+fn a_scrolled_sidebar_places_icons_only_for_its_visible_rows() {
+    let mut app = test_app();
+    app.chrome.images = Some(norte_config::Images::Kitty);
+    app.toggle_places();
+    let id = app.places_slot().expect("open");
+    let sidebar = app.panes.places_mut(id).expect("sidebar");
+    let many: Vec<(String, Result<VPath, String>)> = (0..40)
+        .map(|i| (format!("f{i:02}"), Ok(vp(&format!("file:///f{i:02}")))))
+        .collect();
+    sidebar.set_favorites(&many);
+    let last = sidebar.rows().len() - 1;
+    sidebar.set_cursor(last);
+    let area = ratatui::layout::Rect::new(0, 0, 100, 12);
+    let icons = norte_tui::ui::row_icons_to_place(&app, area, (10, 20));
+    assert!(!icons.is_empty());
+    assert!(icons.len() <= 10, "at most the inner rows: {}", icons.len());
+    assert!(
+        icons.iter().all(|i| i.rect.y >= 1 && i.rect.y < 11),
+        "{icons:?}"
+    );
+    let slots: std::collections::HashSet<usize> = icons.iter().map(|i| i.slot).collect();
+    assert_eq!(slots.len(), icons.len(), "one slot each");
+    // The cursor row is the lowest, and its icon is there, in the
+    // selection's colours.
+    let low = icons.iter().max_by_key(|i| i.rect.y).expect("some");
+    assert!(
+        icons
+            .iter()
+            .all(|i| i.rect.y == low.rect.y || i.bg != low.bg),
+        "{icons:?}"
+    );
+    icons_sit_on_blanks(&app, 100, 12);
+}
+
 /// And a favorite added with the sidebar ALREADY open shows up in it. The
 /// popup got rebuilt and the sidebar did not, so the two surfaces for the
 /// same data said different things — the complaint was exactly that.

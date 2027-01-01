@@ -53,7 +53,7 @@ pub use overlays::{
 };
 pub use pane::painted_len_and_selection;
 pub(crate) use pane::pane_columns;
-pub use panels::{PlaceZone, TreeZone, places_zones, tree_zones};
+pub use panels::{PlaceZone, TreeZone, places_zones, row_icons_to_place, tree_zones};
 pub(crate) use panels::{search_panel_header, search_panel_window, timeline_window};
 pub use pickers::draw_theme_picker;
 pub use status::{SessionZone, StatusItemZone, session_zone, status_item_zones, status_zones};
@@ -326,6 +326,7 @@ fn draw_side_panels(
             state,
             app.key_owner() == crate::app::KeyOwner::Places,
             &app.theme,
+            row_icon_gap(app),
         );
     }
     if let Some((id, rect)) = placed_of_kind(res, &app.layout, crate::preview::KIND)
@@ -747,9 +748,30 @@ pub(crate) fn layout_pixels_shown(app: &App) -> bool {
         && crate::rail_icons::backend(app) != crate::rail_icons::RailBackend::Glyph
 }
 
-/// The first image slot the chrome's icons use; the panel column's come
-/// before it.
-const CHROME_SLOTS: usize = 48;
+use crate::rail_icons::{CHROME_SLOTS, PLACES_SLOTS};
+
+/// Whether the places and tree rows leave room for an icon: a terminal
+/// that shows images, and the body painted (the viewer replaces it, side
+/// panels included). NOT whether the pixels go up: an overlay opening must
+/// not slide every name sideways, so the gap stays and only the pixels
+/// come down ([`row_pixels_shown`]).
+pub(crate) fn row_icon_gap(app: &App) -> bool {
+    app.viewer.is_none() && crate::rail_icons::backend(app) != crate::rail_icons::RailBackend::Glyph
+}
+
+/// Whether the rows' icons are placed this frame: the gap, and nothing
+/// painted over the body — a context menu can sit over the side panels,
+/// which the column and the menu row never had under them.
+pub(crate) fn row_pixels_shown(app: &App) -> bool {
+    row_icon_gap(app)
+        && !something_above_the_viewer(app)
+        && app.context_menu.is_none()
+        && app.ai_screen.is_none()
+        && app.shortcuts.is_none()
+}
+
+/// The two cells a row leaves for its icon; the row's own space follows.
+pub(crate) const ROW_ICON_GAP: &str = "  ";
 
 /// The chrome's icons to place this frame: the layout buttons' shared
 /// drawings (`layout:*`), over the three cells of each button, in the title's
@@ -780,6 +802,7 @@ pub fn chrome_icons_to_place(
     chrome::layout_button_cells(app, area)
         .into_iter()
         .enumerate()
+        .take(PLACES_SLOTS - CHROME_SLOTS)
         .map(|(i, (x, b))| crate::rail_icons::RailIcon {
             kind: format!("layout:{}", b.id),
             rgb,
