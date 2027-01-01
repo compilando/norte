@@ -48,6 +48,9 @@ pub struct NavItem {
     /// indistinguishable from `x` marked as the current one
     /// (encoding-auditor, phase 1). `None` everywhere else.
     pub mark: Option<String>,
+    /// The favorites list's "add this folder" row: Enter opens the name
+    /// field instead of navigating.
+    pub adds: bool,
 }
 
 /// Navigation popup (`Alt+↓` history / `Ctrl+D` hotlist). The `items` are
@@ -88,6 +91,11 @@ pub struct NavPopup {
     /// place or a branch picked from a context menu. `None` = the usual
     /// target (`App::nav_popup_add_target`).
     pub(crate) add_target: Option<norte_proto::VPath>,
+    /// A removal waiting for its answer: the favorite's RAW name, frozen
+    /// when asked. Only `dialog.approve` removes it; any other key —
+    /// Enter included — drops the question. Typing a name into this list
+    /// used to delete favorites on its `d`.
+    pub confirm_remove: Option<String>,
 }
 
 impl NavPopup {
@@ -174,6 +182,7 @@ pub(crate) fn history_items(
             mark: norte_frontend::history::mark_key(r.mark).map(t),
             target: Some(r.path),
             hotlist_name: None,
+            adds: false,
         })
         .collect()
 }
@@ -194,6 +203,7 @@ pub fn volume_items(
             target: Some(v.mount.clone()),
             hotlist_name: None,
             mark: None,
+            adds: false,
         })
         .collect()
 }

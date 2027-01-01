@@ -1086,7 +1086,17 @@ fn draw_nav_popup(
     // hotlist key footer in ES is 60 cells and at 60 the border would
     // truncate it ("cerra…") — and it grows if the footer (e.g. a long name
     // in the input) needs it to.
-    let footer: Option<Line<'_>> = if let Some(input) = &popup.name_input {
+    let footer: Option<Line<'_>> = if let Some(name) = &popup.confirm_remove {
+        let (masked, _) = display_name(name.as_bytes());
+        Some(Line::styled(
+            format!(
+                " {} {} ",
+                norte_i18n::ta("hotlist-remove-ask", &[("name", &masked)]),
+                hints.nav_remove
+            ),
+            theme.role(Role::Warning),
+        ))
+    } else if let Some(input) = &popup.name_input {
         let (masked, _) = display_name(input.as_bytes());
         Some(Line::raw(format!(
             " {} {masked}_ ",

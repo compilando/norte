@@ -491,6 +491,10 @@ impl State {
             return (Self::stale(StaleAction::Modal), Vec::new());
         };
         let (from, target, has_row) = (s.slot(), s.choose(), s.hay_row());
+        // The add row opens in no pane: there is nothing to say about it.
+        if s.on_add_row() {
+            return (self.applied(), Vec::new());
+        }
         let other = if from == self.active() {
             self.slot_dest()
         } else {
@@ -612,8 +616,9 @@ impl State {
             .iter()
             .map(|h| (h.name.clone(), h.target.clone()))
             .collect();
+        let here = self.slot().pane.dir().clone();
         self.selector = Some(crate::pickers::Selector::hotlist(
-            slot, &favorites, self.lang,
+            slot, &favorites, &here, self.lang,
         ));
         self.gen_selector += 1;
         let change = ViewChange::Picker {

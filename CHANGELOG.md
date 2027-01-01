@@ -23,6 +23,14 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **Favorites are no longer removed by accident, and adding one takes
+  only the keyboard.** The favorites list (`Ctrl+D` in most presets) removed the
+  highlighted favorite the moment you pressed `d`, so typing a name into
+  the list could delete one. Now removing asks first, in the terminal, the
+  window and the places bar's menu: only the approve key (`y`) removes it,
+  and Enter cancels. The list also opens on a new first row, **Add this
+  folder…**, when the folder is not a favorite yet: `Ctrl+D`, Enter, Enter
+  saves it.
 - **After a delete in a big folder, the cursor lands on the next entry.**
   In the window, deleting the file under the cursor in a folder of more
   than a few hundred entries left the cursor on an unrelated file.

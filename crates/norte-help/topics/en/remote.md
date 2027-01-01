@@ -46,8 +46,10 @@ this session. From that point on every command in this help works unchanged —
 will not notice a change on its own.
 
 You do not have to edit the file to keep that list: inside the favourites popup
-{{cmd:dialog.add}} adds the pane's current location under a name you type, and
-{{cmd:dialog.remove}} drops the highlighted one. Both write `norte.toml`, which
+{{cmd:dialog.add}} — or `Enter` on its first row, *Add this folder* — adds the
+pane's current location under a name you type, and {{cmd:dialog.remove}} drops
+the highlighted one after asking; `Enter` cancels that question. Both write
+`norte.toml`, which
 is the same list you would have edited by hand. The history popup takes
 neither — there is nothing to name in a place you have simply been, and nothing
 to delete from a record of this session.

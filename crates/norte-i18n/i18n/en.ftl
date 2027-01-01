@@ -1344,6 +1344,10 @@ hotlist-title = Favorites
 hotlist-empty = empty — add the current directory from the popup
 hotlist-name-prompt = name:
 hotlist-invalid = invalid path
+hotlist-add-row = + Add this folder…
+hotlist-remove-ask = Remove favorite “{ $name }”? Enter cancels.
+hotlist-remove-title = Remove favorite
+hotlist-remove-button = Remove
 # 2026-08-10-volumes.md §D: the drive picker (`pane.select-drive*`), a third
 # `NavPopupKind` beside history and hotlist.
 volumes-title = Drives

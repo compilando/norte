@@ -2693,7 +2693,7 @@ pub(crate) async fn run_context_verb(
                 favorite: Some(name),
                 ..
             },
-        ) => crate::screens::side_nav::hotlist_remove(app, name).await,
+        ) => app.open_hotlist_confirm_remove(name),
         (Verb::AddFavorite, _) => {
             if let Some(p) = path {
                 app.open_hotlist_add_for(p);

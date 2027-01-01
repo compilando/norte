@@ -850,15 +850,11 @@ impl State {
         )
     }
 
-    /// Removes the favorite the cursor points at (#309).
+    /// Asks to remove the favorite the cursor points at (#309).
     ///
-    /// No confirmation, like in the terminal: a favorite is a shortcut, not
-    /// a file, and creating it again costs one key. The name comes RAW from
-    /// the row and not from its label, which is sanitized.
-    pub(super) fn remove_favorite(
-        &mut self,
-        mailbox: &mpsc::Sender<Message>,
-    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+    /// The name comes RAW from the row and not from its label, which is
+    /// sanitized. Over the add row there is nothing to remove.
+    pub(super) fn remove_favorite(&mut self) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
         let Some(name) = self
             .selector
             .as_ref()
@@ -872,7 +868,69 @@ impl State {
                 Vec::new(),
             );
         };
-        self.remove_favorite_named(name, mailbox)
+        self.ask_remove_favorite(name)
+    }
+
+    /// "Remove favorite X?" — what `d` in the list and the places bar's
+    /// context menu both open; [`Pending::RemoveFavorite`] says why Enter
+    /// cancels it.
+    pub(super) fn ask_remove_favorite(
+        &mut self,
+        name: String,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let (masked, hostile) = norte_frontend::display_name(name.as_bytes());
+        let question = norte_i18n::ta_in(self.lang, "hotlist-remove-ask", &[("name", &masked)]);
+        let id = ModalId(self.next_modal);
+        self.next_modal += 1;
+        let vista = DialogView {
+            id,
+            title_key: "hotlist-remove-title".to_owned(),
+            destination: None,
+            subject: None,
+            asker: None,
+            deadline: None,
+            deadline_at_ms: None,
+            body: vec![crate::dto::DialogLine {
+                text: clamp_display(question),
+                hostile,
+            }],
+            overflow_note: String::new(),
+            overflow_hostile: false,
+            choices: vec![
+                // `approve`, not `confirm`: the key that removes is
+                // `dialog.approve`, and Enter answers `cancel`.
+                DialogChoice {
+                    id: "approve".to_owned(),
+                    label_key: "hotlist-remove-button".to_owned(),
+                    destructive: true,
+                },
+                DialogChoice {
+                    id: "cancel".to_owned(),
+                    label_key: "dialog-cancel".to_owned(),
+                    destructive: false,
+                },
+            ],
+            input: None,
+            input_hostile: false,
+            input_secret: false,
+            fields: Vec::new(),
+            dest_check: crate::dto::DestCheckView::NotAsked,
+        };
+        self.dialogs.push(Dialog {
+            id,
+            vista,
+            typed: Typed::Text(String::new()),
+            recognized: true,
+            on_confirm: Some(Pending::RemoveFavorite { name }),
+        });
+        self.selector = None;
+        let changes = vec![
+            ViewChange::Picker { picker: None },
+            ViewChange::Dialogs {
+                dialogs: self.dialog_views(),
+            },
+        ];
+        (self.applied(), vec![self.parche(changes)])
     }
 
     /// Removes the favorite called `name` from the user layer, off the
@@ -974,8 +1032,9 @@ impl State {
                 .iter()
                 .map(|h| (h.name.clone(), h.target.clone()))
                 .collect();
+            let here = self.slot().pane.dir().clone();
             self.selector = Some(crate::pickers::Selector::hotlist(
-                slot, &favorites, self.lang,
+                slot, &favorites, &here, self.lang,
             ));
             self.gen_selector += 1;
         }
@@ -1035,7 +1094,7 @@ impl State {
                 // on the same popup. On any other selector they mean nothing
                 // and are ignored, like any key that selector does not bind.
                 Some("dialog.add") if s.es_hotlist() => return self.request_favorite(),
-                Some("dialog.remove") if s.es_hotlist() => return self.remove_favorite(mailbox),
+                Some("dialog.remove") if s.es_hotlist() => return self.remove_favorite(),
                 // History and frequent are also edited (spec 2026-09-15 D2),
                 // and opening in the other slot works for any navigating
                 // list.
@@ -1086,6 +1145,10 @@ impl State {
             let (ack, mut sends) = self.apply_terminal_choice(choice, mailbox);
             sends.insert(0, close);
             return (ack, sends);
+        }
+        // The favorites list's add row names the folder; it goes nowhere.
+        if s.on_add_row() {
+            return self.request_favorite();
         }
         // The slot was said by the selector when it OPENED:
         // `pane.select-drive-left` names a side, and reading focus here

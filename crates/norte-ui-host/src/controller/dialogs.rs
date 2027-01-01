@@ -486,6 +486,14 @@ impl State {
                 refused = motivo;
                 outputs.extend(parts);
             }
+            Some(Pending::RemoveFavorite { name }) => {
+                let (ack, parts) = self.remove_favorite_named(name, mailbox);
+                // Its only refusal: nowhere to write.
+                if matches!(ack, ActionAck::Unavailable { .. }) {
+                    refused = Some("host-no-config-dir");
+                }
+                outputs.extend(parts);
+            }
             // #318: the profile. Unlike the favorite, what is saved is read
             // NOW: it is the screen's state, not an answer the dialog
             // captured on open.

@@ -221,6 +221,9 @@ pub struct DialogHints {
     pub nav_volumes: String,
     /// Navigation popup in history or popular mode (spec 2026-09-15 D2).
     pub nav_history: String,
+    /// The favorites list asking whether to remove one: only the key that
+    /// removes is printed; the question's own text says Enter cancels.
+    pub nav_remove: String,
     /// Help overlay (`App::help`, H3b).
     pub help: String,
     /// `true` when a help page is covering a modal, so the modal's own keys
@@ -373,6 +376,7 @@ impl DialogHints {
                     .collect::<Vec<_>>(),
                 eff,
             ),
+            nav_remove: dialog_hints(&["dialog.approve"], eff),
             // H3b: offered WHOLE, in priority order — the width decides how
             // much of it is printed (`ui::fit_hint_groups`), not a fixed
             // exclusion. See [`HELP_HINT_PRIORITY`].

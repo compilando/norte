@@ -46,8 +46,10 @@ funcionan igual — {{cmd:pane.refresh}} sobre todo, porque un directorio remoto
 no se vigila y no se entera solo de que algo ha cambiado.
 
 No hace falta editar el fichero para mantener esa lista: dentro del popup de
-favoritos, {{cmd:dialog.add}} añade la ubicación actual del panel con el nombre
-que teclees y {{cmd:dialog.remove}} quita la resaltada. Los dos escriben en
+favoritos, {{cmd:dialog.add}} —o `Intro` sobre su primera fila, *Añadir esta
+carpeta*— añade la ubicación actual del panel con el nombre que teclees, y
+{{cmd:dialog.remove}} quita la resaltada después de preguntar; `Intro` cancela
+esa pregunta. Los dos escriben en
 `norte.toml`, que es la misma lista que habrías editado a mano. El popup de
 historial no admite ninguno de los dos: no hay nada que nombrar en un sitio por
 el que simplemente pasaste, ni nada que borrar de un registro de esta sesión.

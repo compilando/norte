@@ -2613,6 +2613,13 @@ enum Pending {
         /// Where the bookmark points to.
         dest: VPath,
     },
+    /// Remove this favorite, already asked. Enter CANCELS this dialog
+    /// (`controller/input.rs`): typing a name into the favorites list used
+    /// to remove one on its `d`, and an Enter following it would too.
+    RemoveFavorite {
+        /// The RAW name, frozen when asked.
+        name: String,
+    },
     /// Save the workspace as a profile (#318, ADR 0079).
     ///
     /// Carries nothing: what gets saved is what is SEEN, and that is read on

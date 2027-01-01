@@ -39,7 +39,7 @@ impl App {
         filter: Option<String>,
     ) {
         let enc = self.panes[pane].name_encoding();
-        let mut cursor = 0;
+        let cursor;
         let items: Vec<NavItem> = match kind {
             NavPopupKind::Volumes => unreachable!(
                 "Volumes opens via `open_volumes_popup` (design §D), never `open_nav_popup`"
@@ -72,34 +72,48 @@ impl App {
                 };
                 super::nav_popup::history_items(rows, enc)
             }
-            NavPopupKind::Hotlist => self
-                .hotlist
-                .iter()
-                .map(|h| {
-                    let (display, target) = if let Ok(p) = &h.target {
-                        (nav_item_display(Some(&h.name), p, enc), Some(p.clone()))
-                    } else {
-                        // review MINOR T5: the name's hostile flag is NOT
-                        // discarded — an invalid one with a bidi name also
-                        // carries the badge (same criterion as everything
-                        // else).
-                        let (name, hostile) = display_name(h.name.as_bytes());
-                        let notice = t("hotlist-invalid");
-                        let display = if hostile {
-                            format!("{} {name} {notice}", crate::ui::HOSTILE_BADGE)
+            NavPopupKind::Hotlist => {
+                // The add row goes first; where the cursor starts is the
+                // shared rule, the window's too.
+                cursor = norte_frontend::places::hotlist_start_row(
+                    self.panes[pane].dir(),
+                    self.hotlist.iter().map(|h| h.target.as_ref().ok()),
+                );
+                let add = NavItem {
+                    display: t("hotlist-add-row"),
+                    target: None,
+                    hotlist_name: None,
+                    mark: None,
+                    adds: true,
+                };
+                std::iter::once(add)
+                    .chain(self.hotlist.iter().map(|h| {
+                        let (display, target) = if let Ok(p) = &h.target {
+                            (nav_item_display(Some(&h.name), p, enc), Some(p.clone()))
                         } else {
-                            format!("{name} {notice}")
+                            // review MINOR T5: the name's hostile flag is NOT
+                            // discarded — an invalid one with a bidi name also
+                            // carries the badge (same criterion as everything
+                            // else).
+                            let (name, hostile) = display_name(h.name.as_bytes());
+                            let notice = t("hotlist-invalid");
+                            let display = if hostile {
+                                format!("{} {name} {notice}", crate::ui::HOSTILE_BADGE)
+                            } else {
+                                format!("{name} {notice}")
+                            };
+                            (display, None)
                         };
-                        (display, None)
-                    };
-                    NavItem {
-                        display,
-                        target,
-                        hotlist_name: Some(h.name.clone()),
-                        mark: None,
-                    }
-                })
-                .collect(),
+                        NavItem {
+                            display,
+                            target,
+                            hotlist_name: Some(h.name.clone()),
+                            mark: None,
+                            adds: false,
+                        }
+                    }))
+                    .collect()
+            }
         };
         self.nav_popup = Some(NavPopup {
             kind,
@@ -111,6 +125,7 @@ impl App {
             side,
             filter,
             add_target: None,
+            confirm_remove: None,
         });
     }
 
@@ -222,6 +237,7 @@ impl App {
             side: None,
             filter: None,
             add_target: None,
+            confirm_remove: None,
         });
     }
 
@@ -333,6 +349,39 @@ impl App {
         self.nav_popup.as_ref()?.selected()?.hotlist_name.clone()
     }
 
+    /// Is the cursor on the favorites list's "add this folder" row?
+    #[must_use]
+    pub fn nav_popup_on_add_row(&self) -> bool {
+        self.nav_popup
+            .as_ref()
+            .and_then(NavPopup::selected)
+            .is_some_and(|it| it.adds)
+    }
+
+    /// `dialog.remove` over a favorite: asks first (see
+    /// [`NavPopup::confirm_remove`]). Over the add row it does nothing.
+    pub fn nav_popup_ask_remove(&mut self) {
+        let name = self.nav_popup_selected_hotlist_name();
+        if let Some(p) = &mut self.nav_popup {
+            p.confirm_remove = name;
+        }
+    }
+
+    /// The favorites list with the cursor on `name` and its removal already
+    /// asked: how a context menu's "remove" gets the same question.
+    pub fn open_hotlist_confirm_remove(&mut self, name: &str) {
+        self.open_nav_popup(NavPopupKind::Hotlist);
+        if let Some(p) = &mut self.nav_popup
+            && let Some(i) = p
+                .items
+                .iter()
+                .position(|it| it.hotlist_name.as_deref() == Some(name))
+        {
+            p.cursor = i;
+            p.confirm_remove = Some(name.to_owned());
+        }
+    }
+
     /// Replaces the current favorites list and carries it to the two
     /// surfaces that show it.
     ///
@@ -440,6 +489,7 @@ mod tests {
             target: Err("err-invalid-path".into()),
         }];
         app.open_nav_popup(NavPopupKind::Hotlist);
+        app.nav_popup_input(PickerAction::Down); // past the add row
         let item = app.nav_popup.as_ref().unwrap().selected().unwrap().clone();
         assert!(item.target.is_none(), "invalid doesn't navigate");
         assert!(
@@ -479,6 +529,7 @@ mod tests {
         assert!(p.name_input.is_none(), "Cancel closes the input");
         assert!(app.nav_popup.is_some(), "...not the popup");
 
+        app.nav_popup_input(PickerAction::Down); // past the add row
         assert_eq!(
             app.nav_popup_selected_hotlist_name().as_deref(),
             Some("one"),
@@ -487,7 +538,7 @@ mod tests {
         app.hotlist_apply_removed("one");
         assert_eq!(app.hotlist.len(), 1);
         let p = app.nav_popup.as_ref().unwrap();
-        assert_eq!(p.items().len(), 1, "the popup refreshes after deleting");
+        assert_eq!(p.items().len(), 2, "the popup refreshes after deleting");
         assert_eq!(p.selected().unwrap().target, Some(vp("mem:///two")));
     }
 
@@ -510,7 +561,8 @@ mod tests {
             },
         ];
         app.open_nav_popup(NavPopupKind::Hotlist);
-        // Cursor on 0: the user SEES "one". Simulates the hot-reload that
+        app.nav_popup_input(PickerAction::Down); // past the add row
+        // Cursor on "one": the user SEES it. Simulates the hot-reload that
         // removed "one" from the config (the copy in App changes, the
         // popup doesn't).
         app.hotlist.remove(0);
@@ -680,8 +732,8 @@ mod tests {
         assert_eq!(app.hotlist.len(), 2, "a new name gets appended at the end");
         assert_eq!(
             app.nav_popup.as_ref().unwrap().items().len(),
-            2,
-            "the open popup reflects the add"
+            3,
+            "the open popup reflects the add (after its add row)"
         );
     }
 
@@ -846,6 +898,58 @@ mod tests {
         assert_eq!(items[0].target, Some(vp("mem:///media/usb")));
     }
 
+    /// The favorites list opens on its add row while this folder is not a
+    /// favorite (`Ctrl+D`, Enter, Enter saves it), and on its favorite once
+    /// it is.
+    #[test]
+    fn the_hotlist_opens_on_the_add_row_or_on_this_folders_favorite() {
+        let mut app = crate::app::testutil::app_en("mem:///here", "mem:///other");
+        app.hotlist = vec![crate::config::HotlistItem {
+            name: "other".into(),
+            target: Ok(vp("mem:///other")),
+        }];
+        app.open_nav_popup(NavPopupKind::Hotlist);
+        assert!(app.nav_popup_on_add_row(), "not a favorite: on the add row");
+        assert_eq!(app.nav_popup_input(PickerAction::Confirm), None);
+        assert!(app.nav_popup.is_some(), "the add row navigates nowhere");
+
+        app.hotlist_apply_saved("here", vp("mem:///here"));
+        app.open_nav_popup(NavPopupKind::Hotlist);
+        assert_eq!(
+            app.nav_popup_selected_hotlist_name().as_deref(),
+            Some("here"),
+            "already a favorite: on it"
+        );
+    }
+
+    /// `d` no longer removes: it ASKS, over the favorite it was pressed on,
+    /// and the add row has nothing to ask about. A context menu's remove
+    /// asks the same question over the same list.
+    #[test]
+    fn removing_a_favorite_asks_first() {
+        let mut app = app_two_panes();
+        app.hotlist = vec![crate::config::HotlistItem {
+            name: "docs".into(),
+            target: Ok(vp("mem:///docs")),
+        }];
+        app.open_nav_popup(NavPopupKind::Hotlist);
+        app.nav_popup_ask_remove();
+        assert_eq!(app.nav_popup.as_ref().unwrap().confirm_remove, None);
+        app.nav_popup_input(PickerAction::Down);
+        app.nav_popup_ask_remove();
+        assert_eq!(
+            app.nav_popup.as_ref().unwrap().confirm_remove.as_deref(),
+            Some("docs")
+        );
+        assert_eq!(app.hotlist.len(), 1, "asking removes nothing");
+
+        app.nav_popup = None;
+        app.open_hotlist_confirm_remove("docs");
+        let p = app.nav_popup.as_ref().unwrap();
+        assert_eq!(p.confirm_remove.as_deref(), Some("docs"));
+        assert_eq!(p.selected().unwrap().hotlist_name.as_deref(), Some("docs"));
+    }
+
     /// review MINOR T5: an INVALID entry with a hostile name also carries
     /// the badge (before, `display_name`'s flag was discarded in that arm).
     #[test]
@@ -856,6 +960,7 @@ mod tests {
             target: Err("err-invalid-path".into()),
         }];
         app.open_nav_popup(NavPopupKind::Hotlist);
+        app.nav_popup_input(PickerAction::Down); // past the add row
         let display = app
             .nav_popup
             .as_ref()

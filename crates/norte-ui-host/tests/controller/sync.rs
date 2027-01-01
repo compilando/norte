@@ -3648,6 +3648,31 @@ async fn the_window_saves_a_favorite_with_the_suggested_name() {
     );
 }
 
+/// Adding is keyboard-only: the list opens on its "add this folder" row
+/// when the folder is not a favorite, so `pane.hotlist`, Enter, Enter
+/// saves it.
+#[tokio::test]
+async fn enter_on_the_add_row_saves_this_folder() {
+    let root = tempfile::tempdir().expect("temp");
+    let (h, _snap) = host_with_layers(root.path()).await;
+    let mut sub = h.subscribe();
+
+    run_by_palette(&h, &mut sub, "pane.hotlist").await;
+    h.dispatch(UiAction::Resync).await.expect("host alive");
+    let picker = next_snapshot(&mut sub).await.picker.expect("open");
+    assert_eq!(picker.cursor, Some(0), "on the add row: {picker:?}");
+    h.dispatch(press("Enter")).await.expect("host alive");
+    let d = next_dialogs(&mut sub).await;
+    assert_eq!(d[0].title_key, "modal-hotlist-name-title");
+    h.dispatch(press("Enter")).await.expect("host alive");
+    snapshot_until(&h, &mut sub, "the favorite written", |_| {
+        std::fs::read_to_string(root.path().join("norte.toml"))
+            .ok()
+            .filter(|s| s.contains("casa"))
+    })
+    .await;
+}
+
 /// Each list says its OWN keys, from the keymap (bridge 122): the
 /// favorites' `a`/`d` and history's clear and filter were painted nowhere
 /// in the window. A verb the list does not handle is not offered.
@@ -3765,28 +3790,39 @@ async fn the_window_removes_the_favorite_under_the_cursor() {
         host_with_layers_and_favorites(root.path(), vec![("casa", "mem:///casa")]).await;
     let mut sub = h.subscribe();
 
-    run_by_palette(&h, &mut sub, "pane.hotlist").await;
-    h.dispatch(UiAction::Resync).await.expect("host alive");
-    let snapshot = next_snapshot(&mut sub).await;
-    let rows = snapshot.picker.as_ref().map_or(0, |p| p.rows.len());
-    assert_eq!(
-        rows, 1,
-        "the list carries the favorite: {:?}",
-        snapshot.picker
-    );
-    // `dialog.remove`: the terminal popup's `d`.
-    let ack = h.dispatch(press("d")).await.expect("host alive");
-    assert!(
-        matches!(ack, norte_ui_host::ActionAck::Applied { .. }),
-        "the picker handles the key: {ack:?}"
-    );
-    // Same as when adding: the open list re-seeds when the write comes back,
-    // so the row leaving is the signal that the file is already updated.
-    let after = snapshot_until(&h, &mut sub, "the list without the favorite", |f| {
-        f.picker
-            .as_ref()
-            .is_some_and(|p| p.rows.is_empty())
-            .then(|| f.clone())
+    // `dialog.remove` (the terminal popup's `d`) ASKS, and Enter keeps it:
+    // typing a name into this list used to remove a favorite on its `d`.
+    for (answer, removes) in [("Enter", false), ("y", true)] {
+        run_by_palette(&h, &mut sub, "pane.hotlist").await;
+        h.dispatch(UiAction::Resync).await.expect("host alive");
+        let snapshot = next_snapshot(&mut sub).await;
+        let picker = snapshot.picker.as_ref().expect("the list is open");
+        assert_eq!(picker.rows.len(), 2, "the add row and the favorite");
+        assert_eq!(picker.cursor, Some(1), "this folder IS `casa`: on it");
+        let ack = h.dispatch(press("d")).await.expect("host alive");
+        assert!(
+            matches!(ack, norte_ui_host::ActionAck::Applied { .. }),
+            "the picker handles the key: {ack:?}"
+        );
+        let d = next_dialogs(&mut sub).await;
+        assert_eq!(d[0].title_key, "hotlist-remove-title");
+        h.dispatch(press(answer)).await.expect("host alive");
+        if !removes {
+            snapshot_until(&h, &mut sub, "Enter closed the question", |s| {
+                s.dialogs.is_empty().then_some(())
+            })
+            .await;
+            let kept = std::fs::read_to_string(root.path().join("norte.toml")).expect("toml");
+            assert!(kept.contains("casa"), "Enter kept it: {kept}");
+        }
+    }
+    // The places bar re-seeds when the write comes back, so the favorite
+    // leaving it is the signal that the file is already updated.
+    let after = snapshot_until(&h, &mut sub, "the favorite is gone", |f| {
+        std::fs::read_to_string(root.path().join("norte.toml"))
+            .ok()
+            .filter(|s| !s.contains("casa"))
+            .map(|_| f.clone())
     })
     .await;
 
