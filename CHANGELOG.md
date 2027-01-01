@@ -19,6 +19,12 @@ independently through `PROTOCOL_VERSION`.
   refused, and `symlink` cannot be granted in a scope (ADR 0207). A
   `policy.toml` rule with no `op` now also covers `symlink`. The task
   board calls a creation "create" instead of "create file".
+- **Icons in the terminal's places and tree panels.** On a terminal that
+  shows images (kitty graphics or sixel), favorites get their star, drives
+  their kind, and tree folders an open or closed folder — the window's own
+  drawings. A drive's icon never costs its free space: in the default
+  16-cell sidebar the number wins, and a wider one shows both. Without
+  images the rows are unchanged.
 - **Ejecting a drive from the volumes list (Linux).** The key that
   removes a favorite (`d`/`Delete` in most presets) ejects the
   highlighted removable drive: it asks first and Enter cancels. It

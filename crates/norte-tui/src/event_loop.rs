@@ -608,6 +608,8 @@ pub async fn run(
             let mut icons = ui::rail_icons_to_place(app, painted_area, cell);
             // And the chrome's own (the layout buttons), in their own slots.
             icons.extend(ui::chrome_icons_to_place(app, painted_area, cell));
+            // And the places and tree rows'.
+            icons.extend(ui::row_icons_to_place(app, painted_area, cell));
             crate::rail_icons::sync(terminal.backend_mut(), &icons, drawn.as_ref());
         }
         if app.quit {

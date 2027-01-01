@@ -119,6 +119,34 @@ pub enum PlaceRow {
     },
 }
 
+impl PlaceRow {
+    /// The shared drawing of this row (`panelbar::icon_svg`): a drive by
+    /// its kind, a favorite's star; a header has none. The window picks
+    /// the same ones (`render/places.ts`).
+    ///
+    /// ```
+    /// use norte_frontend::places::PlaceRow;
+    /// use norte_proto::VPath;
+    /// let fav = PlaceRow::Favorite {
+    ///     name: "home".into(),
+    ///     target: Ok(VPath::parse("file:///home").expect("wire")),
+    /// };
+    /// assert_eq!(fav.icon(), Some("fs:favorite"));
+    /// ```
+    #[must_use]
+    pub fn icon(&self) -> Option<&'static str> {
+        match self {
+            Self::Header { .. } => None,
+            Self::Drive { kind, .. } => Some(match kind {
+                VolumeKind::Removable => "fs:removable",
+                VolumeKind::Network => "fs:network",
+                VolumeKind::Fixed | VolumeKind::Pseudo | VolumeKind::Unknown => "fs:drive",
+            }),
+            Self::Favorite { .. } => Some("fs:favorite"),
+        }
+    }
+}
+
 /// The whole sidebar: its two sources, what is folded and where the cursor
 /// is.
 ///

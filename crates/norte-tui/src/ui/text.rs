@@ -143,6 +143,21 @@ pub(crate) fn with_badge(text: &str, hostile: bool) -> String {
     }
 }
 
+/// Whether [`two_fields`] keeps `right` in `width` cells. Two ways to lose
+/// it: no room for both sides, one separator cell (without it a clipped
+/// name leaves its `…` glued to the number, `/home/os…1P`) and a name of six
+/// cells; or a name that would be cut beside it but fits alone, which then
+/// goes alone — the size is said again where there is room.
+pub(crate) fn two_fields_keeps(left: &str, right: &str, width: usize) -> bool {
+    const FLOOR: usize = 6;
+    let d = norte_frontend::cells(right);
+    if d + 3 + FLOOR >= width {
+        return false;
+    }
+    let l = norte_frontend::cells(left);
+    !(l + 1 > width - d - 3 && l < width)
+}
+
 /// A two-field row in `width` cells: `left` on the left, `right` flush to
 /// the right.
 ///
@@ -156,22 +171,10 @@ pub(crate) fn two_fields(
     width: usize,
     truncate: fn(&str, usize) -> String,
 ) -> String {
-    /// Cells below which the name stops identifying anything.
-    const FLOOR: usize = 6;
-    let d = norte_frontend::cells(right);
-    // Room on both sides of the pair, PLUS one separator cell between the
-    // two fields: without it a name that fills its spot leaves the `…`
-    // glued to the number (`/home/os…1P`), which reads as data and not as a
-    // truncation.
-    if d + 3 + FLOOR >= width {
+    if !two_fields_keeps(left, right, width) {
         return truncate(&format!(" {left}"), width);
     }
-    let room = width - d - 3;
-    // A name that would be cut beside the size but fits alone goes alone:
-    // the size is said again where there is room (the popup, the window).
-    if norte_frontend::cells(left) + 1 > room && norte_frontend::cells(left) < width {
-        return truncate(&format!(" {left}"), width);
-    }
+    let room = width - norte_frontend::cells(right) - 3;
     let i = truncate(&format!(" {left}"), room);
     let slot = room.saturating_sub(norte_frontend::cells(&i)) + 1;
     format!("{i}{}{right} ", " ".repeat(slot))

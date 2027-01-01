@@ -629,6 +629,7 @@ pub(crate) fn draw_places(
     state: &norte_frontend::places::PlacesState,
     with_keyboard: bool,
     theme: &TuiTheme,
+    icons: bool,
 ) {
     use norte_frontend::places::PlaceRow;
 
@@ -647,60 +648,20 @@ pub(crate) fn draw_places(
     if inner.width == 0 || inner.height == 0 {
         return;
     }
-    let width = inner.width as usize;
+    let full = inner.width as usize;
     let items: Vec<ListItem<'_>> = state
         .rows()
         .iter()
-        .map(|row| match row {
-            PlaceRow::Header { section, folded } => {
-                let arrow = if *folded { '▸' } else { '▾' };
-                ListItem::new(Line::styled(
-                    head(&format!("{arrow} {}", t(section.label_key())), width),
-                    theme.role(Role::Title),
-                ))
-            }
-            PlaceRow::Drive {
-                label, mount, free, ..
-            } => {
-                // The SHORT name, same as the window's (2026-09-21
-                // screenshot): the whole clipped mount used to be five
-                // "/home/oscar/…" rows that could not be told apart.
-                let (entry_name, hostile) = norte_frontend::places::drive_name(label, mount);
-                // Short and with no decimals: fourteen cells have to carry
-                // the mount's name AND its space. A `?` when the filesystem
-                // did not answer — never a zero, which would read as
-                // "full" (the whole word is still said by the popup, which
-                // does have room).
-                let is_free =
-                    free.map_or_else(|| "?".to_owned(), norte_frontend::human_bytes_short);
-                // A mount's name is clipped in the MIDDLE: what identifies
-                // `/home/oscar/.cache` is the tail, and with six mounts
-                // under `/home` a list clipped from the front is six rows
-                // saying the same thing.
-                ListItem::new(Line::raw(two_fields(
-                    &with_badge(&entry_name, hostile),
-                    &is_free,
-                    width,
-                    middle,
-                )))
-            }
-            PlaceRow::Favorite { name, target } => {
-                let (text, hostile) = display_name(name.as_bytes());
-                let left = with_badge(&text, hostile);
-                match target {
-                    Ok(_) => ListItem::new(Line::raw(head(&format!(" {left}"), width))),
-                    // Broken: a `!` mark and a DIMMED row. The whole reason
-                    // does not fit in fourteen cells — "invalid path" is
-                    // thirteen — and clipping it would leave half a word
-                    // saying nothing, so the row says THAT it is broken and
-                    // the status bar says why when the cursor lands on it.
-                    // What is not done is hiding it: a favorite that
-                    // disappears is only an invisible config failure.
-                    Err(_) => ListItem::new(Line::styled(
-                        two_fields(&left, "!", width, head),
-                        theme.role(Role::Info),
-                    )),
-                }
+        .map(|row| {
+            let (text, _) = place_row_text(row, full, icons);
+            let role = match row {
+                PlaceRow::Header { .. } => Some(Role::Title),
+                PlaceRow::Favorite { target: Err(_), .. } => Some(Role::Info),
+                _ => None,
+            };
+            match role {
+                Some(r) => ListItem::new(Line::styled(text, theme.role(r))),
+                None => ListItem::new(Line::raw(text)),
             }
         })
         .collect();
@@ -843,6 +804,236 @@ pub fn tree_zones(app: &App, area: Rect) -> Vec<TreeZone> {
         .collect()
 }
 
+/// One places row's text in `full` cells, and whether its icon goes in
+/// front of it. ONE answer for `draw_places` and `place_row_icons`, so the
+/// gap and the pixels cannot disagree.
+///
+/// With `gap`, the row starts with `ROW_ICON_GAP`'s two cells and then its
+/// usual leading space, so every name starts in the same column. A row
+/// with a number (a drive's free space, a broken favorite's `!`) takes the
+/// icon only if the number survives it: an icon never costs a number, and
+/// in the default 16-cell sidebar the drives go without.
+fn place_row_text(
+    row: &norte_frontend::places::PlaceRow,
+    full: usize,
+    gap: bool,
+) -> (String, bool) {
+    use super::text::two_fields_keeps;
+    use norte_frontend::places::PlaceRow;
+    let icon = super::ROW_ICON_GAP;
+    let narrow = full.saturating_sub(norte_frontend::cells(icon));
+    // `left` and `right` in two fields, with the icon only where it is free.
+    let pair = |left: &str, right: &str, cut: fn(&str, usize) -> String| {
+        let costs = two_fields_keeps(left, right, full) && !two_fields_keeps(left, right, narrow);
+        if gap && !costs && full > norte_frontend::cells(icon) {
+            (
+                format!("{icon}{}", two_fields(left, right, narrow, cut)),
+                true,
+            )
+        } else {
+            (two_fields(left, right, full, cut), false)
+        }
+    };
+    match row {
+        PlaceRow::Header { section, folded } => {
+            let arrow = if *folded { '▸' } else { '▾' };
+            (
+                head(&format!("{arrow} {}", t(section.label_key())), full),
+                false,
+            )
+        }
+        PlaceRow::Drive {
+            label, mount, free, ..
+        } => {
+            // The SHORT name, same as the window's (2026-09-21 screenshot):
+            // the whole clipped mount used to be five "/home/oscar/…" rows
+            // that could not be told apart.
+            let (name, hostile) = norte_frontend::places::drive_name(label, mount);
+            // Short and with no decimals: fourteen cells have to carry the
+            // mount's name AND its space. A `?` when the filesystem did not
+            // answer — never a zero, which would read as "full". A mount's
+            // name is clipped in the MIDDLE: what identifies
+            // `/home/oscar/.cache` is the tail.
+            let free = free.map_or_else(|| "?".to_owned(), norte_frontend::human_bytes_short);
+            pair(&with_badge(&name, hostile), &free, middle)
+        }
+        PlaceRow::Favorite { name, target } => {
+            let (text, hostile) = display_name(name.as_bytes());
+            let left = with_badge(&text, hostile);
+            match target {
+                Ok(_) if gap && full > norte_frontend::cells(icon) => {
+                    (format!("{icon}{}", head(&format!(" {left}"), narrow)), true)
+                }
+                Ok(_) => (head(&format!(" {left}"), full), false),
+                // Broken: a `!` mark and a DIMMED row. The whole reason does
+                // not fit in fourteen cells, so the row says THAT it is
+                // broken and the status bar says why when the cursor lands
+                // on it. What is not done is hiding it: a favorite that
+                // disappears is only an invisible config failure.
+                Err(_) => pair(&left, "!", head),
+            }
+        }
+    }
+}
+
+/// The places and tree rows' icons to place this frame: one per VISIBLE
+/// row that has a drawing, over the gap the painter left — a scrolled-away
+/// row places nothing, so no image outlives its row. Empty unless
+/// `row_pixels_shown`, and empty for a theme with no ink at all (the gaps
+/// then stay blank, every row alike).
+#[must_use]
+pub fn row_icons_to_place(
+    app: &App,
+    area: Rect,
+    cell_px: (u16, u16),
+) -> Vec<crate::rail_icons::RailIcon> {
+    if !super::row_pixels_shown(app) {
+        return Vec::new();
+    }
+    let Some(regular) = app.theme.role_rgb(Role::Regular) else {
+        return Vec::new();
+    };
+    let backend = crate::rail_icons::backend(app);
+    let canvas = crate::rail_icons::canvas_cells(
+        cell_px,
+        2,
+        1,
+        backend == crate::rail_icons::RailBackend::Sixel,
+    );
+    let bg = app
+        .theme
+        .role_bg_shown(Role::Background)
+        .unwrap_or([0, 0, 0]);
+    let res = resolved_for(app, area);
+    let mut rows = place_row_icons(app, &res);
+    rows.extend(tree_row_icons(app, &res));
+    rows.into_iter()
+        .map(|r| {
+            // On the cursor row, the selection's own ink: a light stroke on
+            // a light highlight disappears. A selection with no ink of its
+            // own writes in the background's colour (verified in xterm
+            // sixel). Sixel paints the cell's background too.
+            let (rgb, cell_bg) = if r.selected {
+                (
+                    app.theme.role_rgb(Role::Selection).unwrap_or(bg),
+                    app.theme.role_bg_shown(Role::Selection).unwrap_or(bg),
+                )
+            } else {
+                (app.theme.role_rgb(r.role).unwrap_or(regular), bg)
+            };
+            crate::rail_icons::RailIcon {
+                kind: r.kind.to_owned(),
+                rgb,
+                rect: r.rect,
+                canvas,
+                backend,
+                bg: cell_bg,
+                slot: r.slot,
+            }
+        })
+        .collect()
+}
+
+/// A row's icon before it is coloured.
+struct RowIcon {
+    kind: &'static str,
+    role: Role,
+    rect: Rect,
+    selected: bool,
+    /// Its screen row in its panel, on top of the panel's first slot.
+    slot: usize,
+}
+
+/// The visible rows of a list of `len` rows in `inner`, scrolled by
+/// `offset`, that fit in the slot stretch `first..last`: `(model index,
+/// screen row, slot)`.
+fn visible_rows(
+    len: usize,
+    offset: usize,
+    inner: Rect,
+    first: usize,
+    last: usize,
+) -> impl Iterator<Item = (usize, u16, usize)> {
+    (offset..len)
+        .take((inner.height as usize).min(last - first))
+        .map(move |i| {
+            let row = i - offset;
+            (
+                i,
+                inner.y + u16::try_from(row).unwrap_or(u16::MAX),
+                first + row,
+            )
+        })
+}
+
+/// The places sidebar's visible rows with a drawing (`row_icons_to_place`).
+/// Whether a row takes one is `place_row_text`'s answer, the painter's own.
+fn place_row_icons(app: &App, res: &norte_frontend::layout::Resolved) -> Vec<RowIcon> {
+    use crate::rail_icons::{PLACES_SLOTS, TREE_SLOTS};
+    use norte_frontend::places::PlaceRow;
+    let Some((id, rect)) = placed_of_kind(res, &app.layout, "places") else {
+        return Vec::new();
+    };
+    let Some(state) = app.panes.places(id) else {
+        return Vec::new();
+    };
+    let inner = Block::default().borders(Borders::ALL).inner(rect);
+    let keyboard = app.key_owner() == crate::app::KeyOwner::Places;
+    let offset = if keyboard {
+        places_offset(state.cursor(), inner.height as usize)
+    } else {
+        0
+    };
+    let rows = state.rows();
+    visible_rows(rows.len(), offset, inner, PLACES_SLOTS, TREE_SLOTS)
+        .filter_map(|(i, y, slot)| {
+            let r = &rows[i];
+            let kind = r.icon()?;
+            let (_, icon) = place_row_text(r, inner.width as usize, true);
+            let broken = matches!(r, PlaceRow::Favorite { target: Err(_), .. });
+            icon.then_some(RowIcon {
+                kind,
+                role: if broken { Role::Info } else { Role::Regular },
+                rect: Rect::new(inner.x, y, 2, 1),
+                selected: keyboard && i == state.cursor(),
+                slot,
+            })
+        })
+        .collect()
+}
+
+/// The tree's visible rows, each a folder, open or not.
+fn tree_row_icons(app: &App, res: &norte_frontend::layout::Resolved) -> Vec<RowIcon> {
+    use crate::rail_icons::{MAX_SLOTS, TREE_SLOTS};
+    let Some((id, rect)) = placed_of_kind(res, &app.layout, crate::tree::KIND) else {
+        return Vec::new();
+    };
+    let Some(tree) = app.panes.tree(id) else {
+        return Vec::new();
+    };
+    let inner = Block::default().borders(Borders::ALL).inner(rect);
+    let offset = places_offset(tree.cursor(), inner.height as usize);
+    let rows = tree.rows();
+    visible_rows(rows.len(), offset, inner, TREE_SLOTS, MAX_SLOTS as usize)
+        .filter_map(|(i, y, slot)| {
+            let r = &rows[i];
+            // `  ` per level, the mark and a space: `draw_tree`'s mold.
+            let x = u16::try_from(r.depth.saturating_mul(2).saturating_add(2)).unwrap_or(u16::MAX);
+            (x.saturating_add(2) <= inner.width).then(|| RowIcon {
+                kind: if r.expanded {
+                    "fs:folder-open"
+                } else {
+                    "fs:folder"
+                },
+                role: Role::Regular,
+                rect: Rect::new(inner.x + x, y, 2, 1),
+                selected: i == tree.cursor(),
+                slot,
+            })
+        })
+        .collect()
+}
+
 /// A task's percentage, or `0` if it is not known yet.
 ///
 /// The ARITHMETIC lives in `norte_frontend::tasks`: the graphical window
@@ -937,6 +1128,7 @@ pub(crate) fn draw_tree(
         return;
     }
     let cursor = tree.cursor();
+    let icons = super::row_icon_gap(app);
     let items: Vec<ListItem<'_>> = rows
         .iter()
         .map(|r| {
@@ -954,10 +1146,16 @@ pub(crate) fn draw_tree(
                     .map_or(b"/".as_slice(), norte_proto::Segment::as_bytes),
             );
             let indent = "  ".repeat(r.depth);
-            let text = if hostile {
-                format!("{indent}{mark} {HOSTILE_BADGE} {name}")
+            // The folder's icon between the mark and the name, with pixels.
+            let gap = if icons {
+                format!("{} ", super::ROW_ICON_GAP)
             } else {
-                format!("{indent}{mark} {name}")
+                String::new()
+            };
+            let text = if hostile {
+                format!("{indent}{mark} {gap}{HOSTILE_BADGE} {name}")
+            } else {
+                format!("{indent}{mark} {gap}{name}")
             };
             ListItem::new(Line::raw(text))
         })
