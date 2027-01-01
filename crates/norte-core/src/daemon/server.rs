@@ -2652,6 +2652,7 @@ fn is_cancelable(method: &str) -> bool {
             | methods::FS_DELETE
             | methods::FS_MKDIR
             | methods::FS_CREATE
+            | methods::FS_SYMLINK
             // #314: gates the WHOLE batch before touching anything, so it can
             // be left suspended in an Ask just like a mkdir.
             | methods::FS_SET_MODE
@@ -6992,6 +6993,16 @@ async fn dispatch_fs_task(
             let handle = shared
                 .engine
                 .create_file_as(&p.path, p.dest_anchor, actor.clone())
+                .await
+                .map_err(RpcError::from)?;
+            register_task(shared, handle, actor)
+        }
+        // 1.4.0. The engine gates the link AND its target (`symlink_as`).
+        methods::FS_SYMLINK => {
+            let p: methods::FsSymlinkParams = parse_params(req.params)?;
+            let handle = shared
+                .engine
+                .symlink_as(&p.link, &p.target, actor.clone())
                 .await
                 .map_err(RpcError::from)?;
             register_task(shared, handle, actor)

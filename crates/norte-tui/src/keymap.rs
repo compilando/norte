@@ -306,6 +306,7 @@ commands! {
     "pane.split-file" => PaneSplitFile,
     "pane.combine-files" => PaneCombineFiles,
     "pane.mkdir" => PaneMkdir,
+    "pane.link" => PaneLink,
     "pane.rename" => PaneRename,
     "pane.rename-batch" => PaneRenameBatch,
     "pane.refresh" => PaneRefresh,

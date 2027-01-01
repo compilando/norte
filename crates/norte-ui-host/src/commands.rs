@@ -166,6 +166,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "pane.search",
     "pane.mkdir",
     "pane.edit-new",
+    "pane.link",
     "pane.delete",
     "pane.delete-permanent",
     "pane.copy",
@@ -732,6 +733,10 @@ pub enum Effect {
     /// Not inert (ADR 0126): it creates a node on disk, with its journal
     /// entry and its undo, exactly like creating a directory.
     CreateFile,
+    /// Creates a symbolic link in the other pane to the entry under the
+    /// cursor, under its own name (`fs.symlink`). No dialog: it never
+    /// overwrites, and `app.undo` takes it back.
+    Link,
     /// Asks to delete what is marked (or whatever is under the cursor). Does
     /// NOT delete: it opens the confirmation, which is where ALL paths pass
     /// through — key, menu, gesture — because a destructive operation with
@@ -1038,6 +1043,7 @@ pub fn effect_of(command: &str, times: u32) -> Option<Effect> {
         "pane.search" => Effect::Search,
         "pane.mkdir" => Effect::CreateDirectory,
         "pane.edit-new" => Effect::CreateFile,
+        "pane.link" => Effect::Link,
         "pane.delete" => Effect::Delete { permanent: false },
         "pane.delete-permanent" => Effect::Delete { permanent: true },
         "pane.copy" => Effect::Transferir { mover: false },
@@ -1195,6 +1201,7 @@ mod tests {
                 "pane.delete-permanent",
                 "pane.edit",
                 "pane.edit-new",
+                "pane.link",
                 "pane.mkdir",
                 "pane.move",
                 "pane.open",

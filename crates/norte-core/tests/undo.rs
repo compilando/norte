@@ -175,6 +175,47 @@ async fn undo_deletes_created() {
     ));
 }
 
+/// `fs.symlink` (1.4.0): the link holds the target's absolute path,
+/// journaled as a creation, and its undo takes the LINK away — never what
+/// it points at.
+#[tokio::test]
+async fn undo_of_a_symlink_removes_the_link_and_keeps_the_target() {
+    let (engine, mem, _j) = setup().await;
+    mem.mkdir(&vp("mem:///docs")).await.expect("docs");
+    mem.mkdir(&vp("mem:///out")).await.expect("out");
+    write_file(&mem, "mem:///docs/a.txt", b"x").await;
+    let h = engine
+        .symlink(&vp("mem:///out/a.txt"), &vp("mem:///docs/a.txt"))
+        .await
+        .expect("symlink");
+    assert_eq!(h.join().await, TaskState::Completed);
+    assert_eq!(
+        mem.read_link(&vp("mem:///out/a.txt"))
+            .await
+            .expect("a link"),
+        b"/docs/a.txt"
+    );
+
+    // A second one at the same name is a conflict, not an overwrite.
+    let h = engine
+        .symlink(&vp("mem:///out/a.txt"), &vp("mem:///docs"))
+        .await
+        .expect("submit");
+    assert!(matches!(h.join().await, TaskState::Failed { .. }));
+
+    let (state, r) = run_undo(&engine, Actor::User).await;
+    assert_eq!(state, TaskState::Completed);
+    assert_eq!(r.undone, 1);
+    assert!(matches!(
+        mem.stat(&vp("mem:///out/a.txt")).await,
+        Err(norte_proto::Error::NotFound)
+    ));
+    assert!(
+        mem.stat(&vp("mem:///docs/a.txt")).await.is_ok(),
+        "the target stays"
+    );
+}
+
 #[tokio::test]
 async fn undo_restores_renamed() {
     let (engine, mem, _j) = setup().await;

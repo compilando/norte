@@ -62,6 +62,14 @@ pub enum PolicyOp {
     /// letting it create files, and a rule that said "mkdir" and granted both
     /// would be one nobody wrote.
     Create,
+    /// Creation of a SYMBOLIC LINK (1.4.0, `fs.symlink`).
+    ///
+    /// Separate from [`PolicyOp::Create`]: a file holds what is written to
+    /// it, a link names a place anywhere. Human-only (ADR 0207): the engine
+    /// refuses any other actor, and [`OpSet::all`] leaves it out so no scope
+    /// can grant it. It exists for the human's OWN rules (`ask` before
+    /// linking).
+    Symlink,
     /// Change of POSIX PERMISSIONS (#314).
     ///
     /// Separate from [`PolicyOp::Create`] for the same reason it is separate
@@ -100,6 +108,7 @@ impl PolicyOp {
             PolicyOp::Delete { .. } => "delete",
             PolicyOp::Mkdir => "mkdir",
             PolicyOp::Create => "create",
+            PolicyOp::Symlink => "symlink",
             PolicyOp::SetMode { .. } => "set-mode",
         }
     }
@@ -112,7 +121,7 @@ pub struct OpSet {
 }
 
 impl OpSet {
-    /// Every operation.
+    /// Every operation a scope can grant. `symlink` is not one (ADR 0207).
     #[must_use]
     pub fn all() -> Self {
         Self {
@@ -737,6 +746,10 @@ mod tests {
                 dir_mode: None,
             },
         ];
+        // The one exception, on purpose (ADR 0207): a link is human-only,
+        // so the wire must NOT be able to grant it.
+        assert!(!OpSet::from_names(&["symlink"]).allows(PolicyOp::Symlink));
+        assert!(!OpSet::all().allows(PolicyOp::Symlink));
         for op in all_ops {
             let name = op.kind();
             let set = OpSet::from_names(&[name]);

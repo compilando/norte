@@ -319,8 +319,10 @@ pub fn verdict(command: &str, facts: &Facts) -> Availability {
         // Copying READS from the source (a zip is fine) and WRITES to the
         // destination.
         "pane.copy" => gated(!facts.dest_read_only, Reason::ReadOnlyBackend),
-        // Moving writes to BOTH: it deletes at the source.
-        "pane.move" => gated(
+        // Moving writes to BOTH: it deletes at the source. A link is written
+        // at the destination and points into the source, and inside a zip
+        // there is no path it could name.
+        "pane.move" | "pane.link" => gated(
             !facts.dest_read_only && !facts.source_read_only,
             Reason::ReadOnlyBackend,
         ),

@@ -1528,7 +1528,21 @@ use crate::{
 /// `paths_total` saying how many. The decision is the same; only the human's
 /// view of it is poorer. A **1.3 client against a 1.2 daemon** does not
 /// negotiate ([`version_compatible`]).
-pub const PROTOCOL_VERSION: &str = "1.3.0";
+///
+/// # 1.4.0 — a symbolic link is created on request (ADR 0207)
+///
+/// New method [`FS_SYMLINK`] ([`FsSymlinkParams`] → [`FsTaskResult`]): ONE
+/// link as a Task of kind [`crate::TaskKind::Create`], journaled as a
+/// creation, with its undo. And one op-kind, `symlink`, in the vocabulary
+/// of [`PolicyApprovalRequired::op`] — only ever about the human's own
+/// rules: it is NOT grantable in [`RequestScopeParams::ops`], where a 1.4
+/// daemon drops it like any unknown name (fail-closed).
+///
+/// A **1.3 client against a 1.4 daemon** loses nothing: it never asks, and
+/// an approval naming `symlink` is painted with the raw name. A **1.4
+/// client against a 1.3 daemon** does not negotiate
+/// ([`version_compatible`]).
+pub const PROTOCOL_VERSION: &str = "1.4.0";
 
 /// `initialize` — MANDATORY handshake before any other method
 /// (ADR 0011). Rejects incompatible versions (see
@@ -1767,6 +1781,28 @@ pub const FS_MKDIR: &str = "fs.mkdir";
 /// the program that opens it afterward. Journal `Created` with undo (rule
 /// 4); gated by `PolicyOp::Create`.
 pub const FS_CREATE: &str = "fs.create";
+/// `fs.symlink` — creates ONE symbolic link as a Task (1.4.0, ADR 0207).
+///
+/// The rules of [`FS_MKDIR`]: the parent must exist, and a prior node at
+/// `link` is `Conflict` (a failed Task) — creating is an assertion about a
+/// FREE name. The target need not exist yet.
+///
+/// The link holds the target's ABSOLUTE path in the provider's namespace,
+/// `/`-separated, each segment's bytes as they are (`/home/u/docs/a.txt`):
+/// it means the same wherever the link is later moved. A later `fs.stat`
+/// or listing shows that text as the link's target.
+///
+/// Refused as an RPC error, before anything is asked or queued: a target
+/// on another provider (scheme or authority) is `Unsupported`, the link as
+/// its own target is `Loop`, and any caller but the human is
+/// `PolicyDenied` — an agent session cannot create links at all, and
+/// `symlink` is not an op-kind a scope can be granted. A provider without
+/// `CapabilityFlags::SYMLINKS` answers `Unsupported`.
+///
+/// Journal `Created` with undo (rule 4): the undo takes the LINK to the
+/// trash, never what it points at. The human's own rules see op-kind
+/// `symlink` with `paths` = `[link, target]`, in that order.
+pub const FS_SYMLINK: &str = "fs.symlink";
 /// `fs.set_mode` — changes the POSIX permissions of N paths as a Task
 /// (0.60.0, #314, ADR 0081).
 ///
@@ -3322,6 +3358,42 @@ pub struct FsCreateParams {
     /// There the anchor is worth MORE, not less.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dest_anchor: Option<crate::DirAnchor>,
+}
+
+/// Params of [`FS_SYMLINK`] (1.4.0).
+///
+/// ```
+/// use norte_proto::methods::FsSymlinkParams;
+/// let p: FsSymlinkParams = serde_json::from_str(
+///     r#"{"link":"file:///home/enlace","target":"file:///home/docs/a.txt"}"#,
+/// )
+/// .expect("params");
+/// assert_eq!(p.link.file_name().expect("name").as_bytes(), b"enlace");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FsSymlinkParams {
+    /// The link to create, COMPLETE (the last segment is its name). The
+    /// parent must exist.
+    pub link: VPath,
+    /// What it points at, on the same provider. Written as its absolute
+    /// path.
+    pub target: VPath,
+}
+
+impl FsSymlinkParams {
+    /// The params for one link, every later field at its default.
+    ///
+    /// ```
+    /// use norte_proto::{VPath, methods::FsSymlinkParams};
+    /// let l = VPath::parse("file:///tmp/l").expect("wire");
+    /// let t = VPath::parse("file:///tmp/t").expect("wire");
+    /// assert_eq!(FsSymlinkParams::new(l.clone(), t).link, l);
+    /// ```
+    #[must_use]
+    pub fn new(link: VPath, target: VPath) -> Self {
+        Self { link, target }
+    }
 }
 
 /// Params of [`FS_MKDIR`] (#104).
@@ -10155,7 +10227,9 @@ pub struct RequestScopeParams {
     pub session: String,
     /// Requested roots (containment by subtree prefix).
     pub roots: Vec<VPath>,
-    /// Requested op-kinds (`copy|move|delete|mkdir|create`).
+    /// Requested op-kinds (`copy|move|delete|mkdir|create|set-mode`).
+    /// `symlink` is never granted (1.4.0, ADR 0207): dropped like an
+    /// unknown name.
     ///
     /// `create` enters in 0.57.0 with [`FS_CREATE`]. A name the daemon
     /// does not recognize is DISCARDED without error (fail-closed), so a
@@ -10197,7 +10271,8 @@ pub struct PolicyApprovalRequired {
     /// Agent session that requested the op (if applicable).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
-    /// Op-kind (`copy|move|delete|mkdir|create`).
+    /// Op-kind (`copy|move|delete|mkdir|create|set-mode`, and `symlink`
+    /// since 1.4.0 — only under the human's own rules).
     ///
     /// Display ONLY: a client that does not recognize the value paints it
     /// as is and can still approve or deny, which is what the approval

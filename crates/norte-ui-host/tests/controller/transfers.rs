@@ -237,6 +237,37 @@ async fn copy_the_folder(h: &UiHost, sub: &mut norte_ui_host::UiSubscription) {
     let _ = next_dialogs(sub).await;
 }
 
+/// `pane.link`: the entry under the cursor gets a link in the OTHER pane,
+/// under its own name, with no dialog on the way.
+#[tokio::test]
+async fn pane_link_links_the_cursor_into_the_other_pane() {
+    let (h, mut sub, backend) = Box::pin(two_panes_on_disk(spare_volume(), unconfined())).await;
+    // The last row is a file, never `..`.
+    h.dispatch(UiAction::MoveCursor {
+        slot_id: 1,
+        delta: 100,
+    })
+    .await
+    .expect("host alive");
+    run_by_palette(&h, &mut sub, "pane.link").await;
+    let (link, target) = backend
+        .until("the link is asked for", |f| {
+            f.links.lock().expect("links").first().cloned()
+        })
+        .await;
+    assert_eq!(
+        target.parent().expect("a parent").to_string(),
+        "file:///casa"
+    );
+    assert_eq!(
+        link,
+        VPath::parse("file:///casa/docs")
+            .expect("wire")
+            .join(target.file_name().expect("a name").clone()),
+        "same name, in the other pane"
+    );
+}
+
 /// A FOLDER carries no size in the listing, so the dialog counts it
 /// (`fs.dir_size`) and warns when the count lands — before, copying a
 /// folder never said it would not fit.

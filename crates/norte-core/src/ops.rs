@@ -3311,6 +3311,86 @@ pub(crate) async fn mkdir_task(
     Ok(())
 }
 
+/// What a link at `link` must hold to reach `target`: the target's ABSOLUTE
+/// path in the provider's own namespace (`/docs/a.txt`), each segment's
+/// bytes untouched (rule 1). Absolute and not relative (ADR 0207): a
+/// relative text is resolved from the link's REAL directory, which differs
+/// from the `VPath` arithmetic as soon as a directory above it is itself a
+/// link — and it changes meaning when the link is moved.
+///
+/// `/`-rooted: every provider that declares `SYMLINKS` today is. The
+/// Windows local provider does not declare it, and a drive segment (`C:`)
+/// would need its own spelling the day it does.
+///
+/// # Errors
+/// [`Error::Unsupported`] if the two are on different providers (scheme or
+/// authority): a link cannot point into another server. [`Error::Loop`] if
+/// the target IS the link.
+pub(crate) fn link_target_bytes(link: &VPath, target: &VPath) -> Result<Vec<u8>, Error> {
+    if link.scheme() != target.scheme() || link.authority() != target.authority() {
+        return Err(Error::Unsupported);
+    }
+    if link == target {
+        return Err(Error::Loop);
+    }
+    let mut raw = Vec::new();
+    for seg in target.segments() {
+        raw.push(b'/');
+        raw.extend_from_slice(seg);
+    }
+    if raw.is_empty() {
+        raw.push(b'/');
+    }
+    Ok(raw)
+}
+
+/// Creates ONE symbolic link (1.4.0, `fs.symlink`). The rules of
+/// [`mkdir_task`]: a free name, a parent that exists, one `Created` entry
+/// whose undo takes the LINK to the trash — its identity is the link's own
+/// (`FollowLinks::No`), never its target's.
+#[tracing::instrument(skip_all, fields(link = %link.display_lossy()))]
+pub(crate) async fn symlink_task(
+    provider: Arc<dyn Provider>,
+    link: VPath,
+    target: VPath,
+    observer: Arc<dyn MutationObserver>,
+    ctx: &TaskCtx,
+) -> Result<(), Error> {
+    if ctx.cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    let raw = link_target_bytes(&link, &target)?;
+    let observer = crate::observer::pin_for_task(observer).await?;
+    ctx.progress.update(|p| {
+        p.entries_total = Some(1);
+        p.current = Some(link.clone());
+    });
+    match with_retry(&ctx.cancel, || provider.stat(&link).boxed()).await {
+        Ok(_) => {
+            return Err(Error::Conflict {
+                conflict: ConflictKind::Exists,
+            });
+        }
+        Err(Error::NotFound) => {}
+        Err(e) => return Err(e),
+    }
+    // What it points at decides the kind on Windows. `stat` does not follow
+    // links, so a target that is itself a link, or is not there, is left
+    // for the provider to resolve.
+    let kind = match provider.stat(&target).await {
+        Ok(e) if e.kind == norte_proto::EntryKind::Dir => norte_vfs::SymlinkKind::Dir,
+        Ok(e) if e.kind != norte_proto::EntryKind::Symlink => norte_vfs::SymlinkKind::File,
+        _ => norte_vfs::SymlinkKind::Unknown,
+    };
+    provider.symlink(&link, &raw, kind).await?;
+    let node = identity_of(&*provider, &link, &observer).await;
+    observer
+        .on_mutation(&Mutation::Created { path: &link, node }, &ctx.actor)
+        .await?;
+    ctx.progress.update(|p| p.entries_done = 1);
+    Ok(())
+}
+
 /// Creates an EMPTY file (#290). The same as [`mkdir_task`] with the other
 /// node class, and with its same rules.
 ///
@@ -4705,6 +4785,36 @@ mod tests {
     use norte_proto::{Entry, Error};
 
     use super::{is_descendant_folded, rename_auto_candidate, same_node_heuristic};
+
+    /// `fs.symlink` writes the target ABSOLUTE (ADR 0207), with each
+    /// segment's bytes untouched; another provider, or the link itself, is
+    /// refused before anything is written.
+    #[test]
+    fn a_link_target_is_absolute() {
+        use super::link_target_bytes as rel;
+        let v = |w: &str| norte_proto::VPath::parse(w).expect("wire");
+        let cases: [(&str, &str, &[u8]); 4] = [
+            ("file:///a/l", "file:///a/x", b"/a/x"),
+            ("file:///a/b/l", "file:///a/c/x", b"/a/c/x"),
+            ("file:///a/l", "file:///", b"/"),
+            ("file:///a/l", "file:///z/%FF", b"/z/\xff"),
+        ];
+        for (link, target, want) in cases {
+            assert_eq!(
+                rel(&v(link), &v(target)).expect("ok"),
+                want,
+                "{link} → {target}"
+            );
+        }
+        assert!(matches!(
+            rel(&v("file:///a/l"), &v("mem:///a/x")),
+            Err(Error::Unsupported)
+        ));
+        assert!(matches!(
+            rel(&v("file:///a/l"), &v("file:///a/l")),
+            Err(Error::Loop)
+        ));
+    }
 
     /// #394 (ADR 0166): a run of files in flight stops at a directory, and at
     /// a name that FOLDS to one already in it under the same parent — on a

@@ -903,6 +903,54 @@ impl State {
         (self.applied(), vec![self.parche(vec![change])])
     }
 
+    /// `pane.link`: a symbolic link in the other pane to the entry under the
+    /// cursor, under its own name ([`norte_frontend::link::request`]).
+    pub(super) fn link_in_other(
+        &mut self,
+        backend: &Arc<dyn HostBackend>,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> (ActionAck, Vec<BridgeEnvelope<UiUpdate>>) {
+        let unavailable = |key: &str| ActionAck::Unavailable {
+            reason_key: key.to_owned(),
+        };
+        // Both are `Create` tasks, and the "edit a new one" intent adopts the
+        // first own `Create` that shows up (`bind_the_creation`): the editor
+        // would open the link. The wait is one daemon round trip.
+        if self
+            .open_on_create
+            .as_ref()
+            .is_some_and(|c| c.task.is_none())
+        {
+            let key = "host-link-wait";
+            return (unavailable(key), self.say(key));
+        }
+        let Some(target) = self.slot().pane.selected().map(|e| e.path.clone()) else {
+            return (unavailable("msg-nothing-selected"), Vec::new());
+        };
+        let dest = match self.directory_dest() {
+            Ok(dest) => dest,
+            Err(key) => return (unavailable(key), self.say(key)),
+        };
+        let Some((link, target)) = norte_frontend::link::request(&target, &dest) else {
+            return (unavailable("host-cannot-transfer-root"), Vec::new());
+        };
+        let backend_c = Arc::clone(backend);
+        let mailbox_c = mailbox.clone();
+        tokio::spawn(async move {
+            match backend_c.symlink(link, target).await {
+                Ok(task) => {
+                    let _ = mailbox_c
+                        .send(Message::TaskNew(Box::new((task, vec![dest], None))))
+                        .await;
+                }
+                Err(e) => {
+                    let _ = mailbox_c.send(Message::TaskFailed(Box::new(e))).await;
+                }
+            }
+        });
+        (self.applied(), Vec::new())
+    }
+
     /// Creates the empty file and NOTES that it has to be opened once it
     /// exists.
     ///

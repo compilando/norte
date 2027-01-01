@@ -10,5 +10,6 @@ pub mod checksums;
 pub mod chmod;
 pub mod compare;
 pub mod diffpair;
+pub mod link;
 pub mod organize;
 pub mod rename_pattern;

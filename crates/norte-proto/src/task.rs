@@ -92,7 +92,8 @@ pub enum TaskKind {
     /// Creating an EMPTY file (`fs.create`, #290). The same as
     /// [`TaskKind::Mkdir`] with the other node class: mutation, journal
     /// `Created` with its undo. Entered in 0.57.0; an N-1 client (0.56.x)
-    /// degrades it to [`TaskKind::Unknown`] via `serde(other)`.
+    /// degrades it to [`TaskKind::Unknown`] via `serde(other)`. Since 1.4.0
+    /// also a symbolic link (`fs.symlink`): the same shape, one node created.
     Create,
     /// Building/updating the search index of a subtree (`index.build`, M4).
     /// Entered in 0.25.0; an N-1 client (0.24.x) degrades it to

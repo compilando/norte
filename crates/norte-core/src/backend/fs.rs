@@ -405,6 +405,22 @@ impl Backend {
         }
     }
 
+    /// Creates ONE symbolic link at `link` pointing at `target` (1.4.0),
+    /// as a Task journaled as a creation.
+    ///
+    /// # Errors
+    /// Protocol taxonomy.
+    pub async fn symlink(&self, link: &VPath, target: &VPath) -> Result<TaskRef, Error> {
+        match self {
+            Self::Embedded(engine) => Ok(TaskRef::from_handle(
+                &engine
+                    .symlink_as(link, target, crate::journal::Actor::User)
+                    .await?,
+            )),
+            Self::Remote(r) => r.symlink(link, target).await.map(TaskRef::from),
+        }
+    }
+
     /// Changes POSIX permissions on a batch of paths as a Task (#314).
     ///
     /// Mutates: journal with a reversal —the previous mode— and the policy

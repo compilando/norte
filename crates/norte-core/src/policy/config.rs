@@ -38,7 +38,7 @@ pub enum RuleAction {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
-    /// `copy|move|delete|mkdir|create|set-mode`; **absent = any**, and that
+    /// `copy|move|delete|mkdir|create|symlink|set-mode`; **absent = any**, and that
     /// includes ones that arrive later: a rule with no `op` started granting
     /// `create` (0.57.0) and `set-mode` (0.60.0) the day they came to exist.
     /// Whoever wants to scope it down has to say so.

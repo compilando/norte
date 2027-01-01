@@ -1646,6 +1646,21 @@ impl RemoteBackend {
         Ok(self.own_task(result.task_id, TaskKind::Create))
     }
 
+    /// `fs.symlink` (1.4.0): a link at `link` pointing at `target`, as a
+    /// Task. Fails if `link` exists.
+    ///
+    /// # Errors
+    /// Whatever the daemon responds on enqueuing.
+    pub async fn symlink(&self, link: &VPath, target: &VPath) -> Result<RemoteTask, Error> {
+        let result: FsTaskResult = self
+            .call_timed_guarded(
+                methods::FS_SYMLINK,
+                &norte_proto::methods::FsSymlinkParams::new(link.clone(), target.clone()),
+            )
+            .await?;
+        Ok(self.own_task(result.task_id, TaskKind::Create))
+    }
+
     /// `fs.set_mode`: a batch's POSIX permissions, as a Task (#314).
     ///
     /// Mutates, so the daemon logs it in the journal with its reverse — the

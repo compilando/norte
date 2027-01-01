@@ -478,6 +478,31 @@ pub async fn launch_size_count(
     }
 }
 
+/// `pane.link`: a symbolic link in the other panel to the entry under the
+/// cursor, under its own name ([`norte_frontend::link::request`]).
+pub async fn link_in_other(app: &mut App, backend: &Backend) {
+    let Some(target) = app.focused().selected().map(|e| e.path.clone()) else {
+        app.message = Some(t("msg-nothing-selected"));
+        return;
+    };
+    let Some(dest) = app.target_index() else {
+        app.message = Some(t("host-no-other-slot"));
+        return;
+    };
+    if app.panes[dest].is_results() {
+        app.message = Some(t("results-not-a-location"));
+        return;
+    }
+    let Some((link, target)) = norte_frontend::link::request(&target, app.panes[dest].dir()) else {
+        app.message = Some(t("msg-nothing-selected"));
+        return;
+    };
+    match backend.symlink(&link, &target).await {
+        Ok(task) => app.board.push(&task, None),
+        Err(e) => app.message = Some(error_message(&e)),
+    }
+}
+
 /// `pane.unpack` (#132): copies the container under the cursor's INTERIOR to
 /// the other panel.
 ///

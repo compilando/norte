@@ -554,6 +554,8 @@ pub struct Fake {
     >,
     /// The directories that were asked to be created.
     pub created: std::sync::Mutex<Vec<VPath>>,
+    /// The links asked for (`fs.symlink`), as `(link, target)`.
+    pub links: std::sync::Mutex<Vec<(VPath, VPath)>>,
     /// The turn an `ai.run` ends with (ADR 0186, 0199); `None` =
     /// `Unsupported`, like a daemon with no assistant.
     pub ai_turn: Option<norte_proto::methods::AiChatTurn>,
@@ -2396,6 +2398,34 @@ impl HostBackend for Fake {
         let progress = norte_proto::TaskProgress {
             task_id: norte_proto::TaskId::new(8),
             kind: norte_proto::TaskKind::Mkdir,
+            state: norte_proto::TaskState::Completed,
+            bytes_done: 0,
+            bytes_total: None,
+            entries_done: 1,
+            entries_total: Some(1),
+            current: None,
+            unreadable: None,
+            unvisited: None,
+        };
+        let (_tx, rx) = tokio::sync::watch::channel(progress);
+        Box::pin(async move {
+            Ok(HostTask {
+                id: norte_proto::TaskId::new(8),
+                progress: rx,
+                cancel: Arc::new(|| {}),
+                pause: None,
+                cola: None,
+                foreign: false,
+            })
+        })
+    }
+
+    fn symlink(&self, link: VPath, target: VPath) -> BoxFuture<'static, Result<HostTask, Error>> {
+        self.links.lock().expect("links").push((link, target));
+        self.heartbeat();
+        let progress = norte_proto::TaskProgress {
+            task_id: norte_proto::TaskId::new(8),
+            kind: norte_proto::TaskKind::Create,
             state: norte_proto::TaskState::Completed,
             bytes_done: 0,
             bytes_total: None,

@@ -193,6 +193,8 @@ keymap = [
     { on = ["ctrl+pgup"], run = "nav.parent" },
     # norte's, not TC's: see the header.
     { on = ["alt+backspace"], run = "app.undo" },
+    # TC's `Ctrl+Shift+F5`, "create symbolic link".
+    { on = ["ctrl+shift+f5"], run = "pane.link" },
     { on = ["alt+left"], run = "nav.back" },
     { on = ["alt+right"], run = "nav.forward" },
     { on = ["ctrl+i"], run = "pane.pull" },

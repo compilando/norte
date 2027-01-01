@@ -89,6 +89,41 @@ async fn agent_out_of_scope_copy_is_denied_without_touching_fs() {
     );
 }
 
+/// `fs.symlink` (1.4.0) is human-only (ADR 0207): an agent is refused even
+/// with a scope that names `symlink` over both ends and an `allow` rule —
+/// a link moved later leads wherever its text says, and no scope check on
+/// the move can see that. The human, under the same rules, may.
+#[tokio::test]
+async fn only_the_human_may_create_a_link() {
+    let cfg = PolicyConfig::parse("[[rule]]\naction=\"allow\"").expect("cfg");
+    let reg = ScopeRegistry::new();
+    reg.grant(
+        "s1",
+        Scope::forever(vec![vp("mem:///mine")], OpSet::of(&["symlink", "move"])),
+    );
+    let (engine, mem, _j) = engine_with_policy(cfg, reg, Arc::new(DenyAll)).await;
+    mem.mkdir(&vp("mem:///mine")).await.expect("mine");
+    write_file(&mem, "mem:///mine/x", b"x").await;
+    let err = engine
+        .symlink_as(&vp("mem:///mine/door"), &vp("mem:///mine/x"), agent())
+        .await
+        .err()
+        .expect("denied");
+    assert!(
+        matches!(err, Error::PolicyDenied { ref rule } if rule == "out-of-scope"),
+        "{err:?}"
+    );
+    assert!(matches!(
+        mem.stat(&vp("mem:///mine/door")).await,
+        Err(Error::NotFound)
+    ));
+    let h = engine
+        .symlink_as(&vp("mem:///mine/door"), &vp("mem:///mine/x"), Actor::User)
+        .await
+        .expect("the human");
+    assert_eq!(h.join().await, TaskState::Completed);
+}
+
 #[tokio::test]
 async fn agent_in_scope_with_allow_rule_proceeds_and_journals_actor() {
     let cfg = PolicyConfig::parse("[[rule]]\naction=\"allow\"").expect("cfg");

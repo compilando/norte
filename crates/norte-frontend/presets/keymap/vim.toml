@@ -106,6 +106,8 @@ keymap = [
     { on = ["alt+left"], run = "nav.back" },
     # vim's undo; `ctrl+z` is already the panels' toggle here.
     { on = ["u"], run = "app.undo" },
+    # `gl`: go-link, beside `gg` — a link in the other panel.
+    { on = ["g", "l"], run = "pane.link" },
     { on = ["alt+right"], run = "nav.forward" },
     # `H`/`L`: back and forward in history, as in ranger and yazi, which are
     # the vim of file managers. `h`/`l` remain go-up and enter. The jump

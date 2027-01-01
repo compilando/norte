@@ -1324,10 +1324,10 @@ fn golden_methods() {
     // file a line runs, each script language and writes mode, the import.
     // 319 → 322: panes and mentions (ADR 0204) — each mention kind and a
     // run carrying both. 322 → 323: an approval showing an organize plan
-    // (#432).
+    // (#432). 323 → 324: `fs.symlink`'s params (1.4.0).
     assert_eq!(
         fixtures.len(),
-        323,
+        324,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -4759,6 +4759,16 @@ fn check_methods_fs(fixtures: &BTreeMap<String, Value>) {
             )),
         },
     );
+    // 1.4.0: fs.symlink. Both ends are paths, and the link's name carries a
+    // byte that is not UTF-8: it must cross the wire unchanged (rule 1).
+    check_one(
+        fixtures,
+        "fs_symlink_params",
+        &norte_proto::methods::FsSymlinkParams {
+            link: vpath("file:///tmp/enlace-%FF"),
+            target: vpath("file:///tmp/docs/a.txt"),
+        },
+    );
     check_methods_search(fixtures);
     check_one(
         fixtures,
@@ -5703,6 +5713,7 @@ fn method_names_frozen() {
     // 0.31.0 (#104): fs.mkdir (Task) + TaskKind::Mkdir. Additive over 0.30.x.
     assert_eq!(methods::FS_MKDIR, "fs.mkdir");
     assert_eq!(methods::FS_CREATE, "fs.create");
+    assert_eq!(methods::FS_SYMLINK, "fs.symlink");
     // 0.32.0 (M4-IA, ADR 0031): ai.rename_plan — a cancellable direct response.
     assert_eq!(methods::AI_RENAME_PLAN, "ai.rename_plan");
     // 0.33.0 (M4-IA-2, ADR 0031 A3): index.embed (Task, TaskKind::Embed) +
@@ -6050,7 +6061,8 @@ fn method_names_frozen() {
     // 1.2.0: no new method. `ai.run` carries the open panes and the
     // reader's mentions (ADR 0204).
     // 1.3.0: no new method. An approval carries an organize plan (#432).
-    assert_eq!(norte_proto::PROTOCOL_VERSION, "1.3.0");
+    // 1.4.0: `fs.symlink` (frozen above, beside `fs.create`).
+    assert_eq!(norte_proto::PROTOCOL_VERSION, "1.4.0");
 }
 
 /// An [`Entry`] for a comparison row: the four fields the panel paints,

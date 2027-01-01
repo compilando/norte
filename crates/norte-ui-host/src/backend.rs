@@ -130,6 +130,10 @@ pub trait HostBackend: Send + Sync + 'static {
     /// innocent name.
     fn create_file(&self, path: VPath) -> BoxFuture<'static, Result<HostTask, Error>>;
 
+    /// Creates ONE symbolic link at `link` pointing at `target`
+    /// (`fs.symlink`, protocol 1.4.0). Fails if `link` exists.
+    fn symlink(&self, link: VPath, target: VPath) -> BoxFuture<'static, Result<HostTask, Error>>;
+
     /// Computes the sha256 of a batch's CONTENT, as a Task (#311).
     ///
     /// The digests do NOT come back here: they do not fit in a Task's
@@ -1166,6 +1170,23 @@ impl HostBackend for norte_client::RemoteBackend {
         let backend = self.clone();
         Box::pin(async move {
             let task = backend.create_file(&path).await?;
+            let canceller = task.canceller();
+            let pause_handle = canceller.clone();
+            Ok(HostTask {
+                id: task.id(),
+                progress: task.progress(),
+                cancel: Arc::new(move || canceller.cancel()),
+                pause: Some(remote_pause(pause_handle.clone())),
+                cola: Some(remote_queue_move(pause_handle)),
+                foreign: false,
+            })
+        })
+    }
+
+    fn symlink(&self, link: VPath, target: VPath) -> BoxFuture<'static, Result<HostTask, Error>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let task = backend.symlink(&link, &target).await?;
             let canceller = task.canceller();
             let pause_handle = canceller.clone();
             Ok(HostTask {

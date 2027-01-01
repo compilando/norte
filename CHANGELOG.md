@@ -9,6 +9,16 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **A symbolic link in the other panel (`pane.link`).** It links the
+  entry under the cursor under its own name, holding its full path, with
+  nothing asked: it never overwrites, and `app.undo` takes it back.
+  `Alt+F6` in orthodox, cua and far, `gl` in vim, `Ctrl+Shift+F5` in
+  total-commander; krusader and norton have no key to transcribe, so it
+  is in the Operate menu and the palette. Protocol 1.4.0 adds
+  `fs.symlink`. Only the human can create links: an agent session is
+  refused, and `symlink` cannot be granted in a scope (ADR 0207). A
+  `policy.toml` rule with no `op` now also covers `symlink`. The task
+  board calls a creation "create" instead of "create file".
 - **Copying a folder now warns when it will not fit.** The space warning
   in the copy/move confirmation only knew files, because a folder's size
   is not in the listing. Now the dialog counts the folders while you read
