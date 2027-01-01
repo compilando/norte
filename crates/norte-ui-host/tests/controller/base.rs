@@ -958,6 +958,22 @@ async fn the_session_places_the_slots() {
     );
 }
 
+/// The listing that had the keys has them again, as in the terminal;
+/// before, a restart always handed them to the first one.
+#[tokio::test]
+async fn the_session_returns_the_focus() {
+    let mut fake = Fake::default();
+    fake.put("mem:///casa", vec![(b"a".to_vec(), false)]);
+    let mut session = session_saved(1, 7, 1, "mem:///casa");
+    let mut body: norte_frontend::session::SessionBody =
+        serde_json::from_value(session.body.clone()).expect("body");
+    body.focus.insert("default".to_owned(), 2);
+    session.body = serde_json::to_value(&body).expect("json");
+    *fake.session.lock().expect("session") = (session, true);
+    let (_h, snap) = host_con_layout(Arc::new(fake), "orthodox", (200, 60)).await;
+    assert_eq!(snap.focus, Some(2), "the right panel again");
+}
+
 /// The window returns the CURSOR the session saved, like the terminal.
 ///
 /// It was seen at the first handoff with a person in front: the terminal had

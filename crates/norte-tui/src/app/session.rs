@@ -100,6 +100,16 @@ impl App {
         let mut docks = self.session.docks.clone();
         docks.extend(norte_frontend::layout::docks_in(&self.layout));
         panel_docks.insert(self.session_key(), docks);
+        // Which listing had the keys; on a handoff the window takes this
+        // layout, so it takes this focus too.
+        let mut focus = self.session.other_focus.clone();
+        focus.insert(self.session_key(), self.focused_slot().0);
+        if marks {
+            focus.insert(
+                norte_frontend::session::window_layout_key(&self.session_key()),
+                self.focused_slot().0,
+            );
+        }
         let mut body = SessionBody {
             active: self.session_key_active(),
             layouts,
@@ -108,6 +118,7 @@ impl App {
             popular: self.popular.entries().to_vec(),
             open_panels,
             panel_docks,
+            focus,
         };
         for id in self.layout.slot_ids() {
             let Some(pane) = self.panes.browser(id) else {
@@ -291,6 +302,22 @@ impl App {
                 self.session.marks.insert(*raw, state.marks.clone());
             }
             ask.push(id);
+        }
+        self.session.other_focus = body
+            .focus
+            .iter()
+            .filter(|(k, _)| **k != key)
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        // Back to the listing that had the keys. One this layout no longer
+        // places keeps them on the first listing.
+        if let Some(&id) = body.focus.get(&key)
+            && self
+                .layout
+                .slot_ids()
+                .contains(&norte_frontend::layout::SlotId(id))
+        {
+            self.focus_slot(norte_frontend::layout::SlotId(id));
         }
         ask
     }

@@ -34,6 +34,31 @@ fn capture_and_apply_is_the_identity() {
     assert_eq!(other.session_body(), before);
 }
 
+/// The listing that had the keys has them again after a restart; before,
+/// the keys always came back to the left panel. The window's focus, under
+/// its own key, travels back untouched.
+#[test]
+fn the_focused_panel_comes_back() {
+    let mut app = app_basica();
+    app.set_focus(1);
+    let right = app.focused_slot();
+    let mut body = app.session_body();
+    body.focus
+        .insert(norte_frontend::session::window_layout_key("default"), 99);
+    let mut other = app_basica();
+    assert_eq!(other.focus(), 0);
+    other.apply_session(&body);
+    assert_eq!(other.focused_slot(), right, "the right panel again");
+    assert_eq!(
+        other
+            .session_body()
+            .focus
+            .get(&norte_frontend::session::window_layout_key("default")),
+        Some(&99),
+        "the window's stays as it came"
+    );
+}
+
 /// This process looks at ONE profile and the document belongs to all of
 /// them: what belongs to the others travels back intact.
 ///

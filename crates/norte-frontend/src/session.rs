@@ -240,6 +240,12 @@ pub struct SessionBody {
     /// none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub panel_docks: BTreeMap<String, BTreeMap<String, crate::layout::Dock>>,
+    /// The LISTING slot that had the focus, by the same key as `layouts`:
+    /// each frontend restores its own, since their slots differ. Without it
+    /// a restart always handed the keys to the first listing. Additive: an
+    /// older session has none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub focus: BTreeMap<String, u32>,
 }
 
 /// The panels open in `tree`: the panel bar's kinds it places, in the
@@ -604,6 +610,9 @@ impl SessionBody {
             .cloned()
             .collect();
         self.open_panels.remove(profile);
+        for c in &keys {
+            self.focus.remove(c);
+        }
         keys.iter().filter_map(|c| self.layouts.remove(c)).collect()
     }
 
@@ -1047,6 +1056,32 @@ mod tests {
             .insert("p".to_owned(), vec!["log".to_owned()]);
         let _ = body.remove_profile("p");
         assert!(!body.open_panels.contains_key("p"));
+    }
+
+    /// The focused slot travels by layout key — the window's apart — reads
+    /// empty from an older session, and leaves with its profile.
+    #[test]
+    fn focus_round_trips_by_layout_key_and_leaves_with_its_profile() {
+        let mut body = SessionBody::default();
+        body.focus.insert("default".to_owned(), 2);
+        body.focus.insert(window_layout_key("default"), 7);
+        let back: SessionBody =
+            serde_json::from_value(serde_json::to_value(&body).expect("ser")).expect("de");
+        assert_eq!(back.focus, body.focus);
+        let old: SessionBody = serde_json::from_value(serde_json::json!({})).expect("old");
+        assert!(old.focus.is_empty(), "a session from before reads it empty");
+        assert!(
+            !serde_json::to_string(&old).expect("ser").contains("focus"),
+            "and writes the same bytes as before"
+        );
+        body.layouts.insert("p".to_owned(), tree_with(&[]));
+        body.layouts.insert(window_layout_key("p"), tree_with(&[]));
+        body.focus.insert("p".to_owned(), 1);
+        body.focus.insert(window_layout_key("p"), 1);
+        let _ = body.remove_profile("p");
+        assert!(!body.focus.contains_key("p"));
+        assert!(!body.focus.contains_key(&window_layout_key("p")));
+        assert_eq!(body.focus.len(), 2, "the other profile's stay");
     }
 
     fn slot(path: &str) -> SlotState {
@@ -1502,6 +1537,7 @@ mod tests {
             popular: Vec::new(),
             open_panels: BTreeMap::new(),
             panel_docks: BTreeMap::new(),
+            focus: BTreeMap::new(),
         };
         let v = body.to_value();
         assert!(matches!(
