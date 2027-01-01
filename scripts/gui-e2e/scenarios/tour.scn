@@ -1,0 +1,42 @@
+# ADR 0210: "Show me around" on the welcome's last step finishes it and
+# starts the tour over the screen just chosen. Six stops with the keyboard:
+# the listings lit, the menu bar, places (the default layout has none, so
+# the note says where it is), then Esc leaves.
+fresh
+start
+expect-dom welcome Welcome
+key Return
+expect-dom welcome Language
+key Return
+expect-dom welcome Look
+key Return
+expect-dom welcome Panels
+key Return
+expect-dom welcome Keys
+key Return
+expect-dom welcome Assistant
+key Return
+expect-dom welcome Privacy
+key Return
+expect-dom welcome Ready
+key Tab Tab Return
+expect-dom-lacks open wizard
+expect-dom-has open tour
+expect-dom-has tour 1/6
+shot listings
+key Return
+expect-dom-has tour 2/6
+key Return
+expect-dom-has tour 3/6
+shot menu
+key Return
+expect-dom-has tour 4/6
+expect-dom-has tourwhere Places
+shot places
+key BackSpace
+expect-dom-has tour 3/6
+key Return Return Return
+expect-dom-has tour 6/6
+shot undo
+key Escape
+expect-dom-lacks open tour

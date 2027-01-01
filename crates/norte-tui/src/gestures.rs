@@ -195,6 +195,8 @@ async fn spawn_detached(
             )
         })?;
         let mut cmd = std::process::Command::new(&program);
+        // The reader's environment, not an agent's (`scrub_child_env`).
+        norte_frontend::shell::scrub_child_env(&mut cmd);
         // `current_dir` only if present: explicitly passing the inherited
         // cwd is not the same as not touching it, and here there is nothing
         // better to inherit (#144).

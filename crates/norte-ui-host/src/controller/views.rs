@@ -170,6 +170,7 @@ impl State {
             profiles: self.vista_profiles(),
             goto: self.vista_ir_a(),
             wizard: self.vista_wizard(),
+            tour: self.vista_tour(),
             splash: self.vista_splash(),
             whichkey: self.vista_whichkey(),
             help: self.vista_help(),

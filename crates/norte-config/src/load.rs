@@ -178,6 +178,11 @@ pub fn persist_set_at(
 /// I/O error.
 pub fn reset_keeping_favorites(dir: &Path, stamp: &str) -> std::io::Result<Option<PathBuf>> {
     use std::io::{Error, ErrorKind};
+    // No directory, no file: nothing to reset — and taking the lock would
+    // fail (or create the directory) for a question that has an answer.
+    if !dir.exists() {
+        return Ok(None);
+    }
     let lock = lock_config_file(dir, NORTE_TOML)?;
     let path = lock.target().to_path_buf();
     let text = match std::fs::read_to_string(&path) {
@@ -205,7 +210,7 @@ pub fn reset_keeping_favorites(dir: &Path, stamp: &str) -> std::io::Result<Optio
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    std::fs::copy(&path, &backup)?;
+    copy_new(&path, &backup)?;
     let mut fresh = toml_edit::DocumentMut::new();
     // What NARROWS the assistant survives: a deny never disappears
     // (ADR 0035), and a reset followed by the welcome turning the
@@ -226,6 +231,24 @@ pub fn reset_keeping_favorites(dir: &Path, stamp: &str) -> std::io::Result<Optio
     }
     write_config_file(&lock, &fresh)?;
     Ok(Some(backup))
+}
+
+/// Copies `from` to a NEW file `to`, with `from`'s permissions. Never
+/// follows or truncates what is at `to` (`create_new`): the name was checked
+/// free just before, and this closes the gap between the check and the copy.
+fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut src = std::fs::File::open(from)?;
+    let perms = src.metadata()?.permissions();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Owner-only from its creation, so nobody can hold it open from the
+    // umask window; then the source's own mode, before the first byte.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut dst = options.open(to)?;
+    dst.set_permissions(perms)?;
+    std::io::copy(&mut src, &mut dst)?;
+    dst.sync_all()
 }
 
 /// The table at `path` under `t`. `create` makes missing levels (implicit
@@ -6662,6 +6685,47 @@ mod reset_tests {
         assert!(now.contains("commands = \"off\""), "{now}");
         assert!(!now.contains("enabled"), "{now}");
         assert!(!now.contains("chat_provider"), "{now}");
+    }
+
+    /// No config directory at all (a first run that never wrote one):
+    /// nothing to reset, and the directory is not created by asking.
+    #[test]
+    fn reset_without_a_config_dir_does_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("norte");
+        assert_eq!(reset_keeping_favorites(&dir, STAMP).unwrap(), None);
+        assert!(!dir.exists());
+    }
+
+    /// A symlink planted at the backup name is refused, never followed:
+    /// the backup must not truncate whatever it points at.
+    #[cfg(unix)]
+    #[test]
+    fn reset_never_follows_a_symlink_at_the_backup_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("norte.toml"), "[ui]\ntheme = \"nord\"\n").unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "keep me").unwrap();
+        std::os::unix::fs::symlink(&victim, dir.path().join("norte.toml.bak-20270101-120000"))
+            .unwrap();
+        let err = reset_keeping_favorites(dir.path(), STAMP).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
+    }
+
+    /// The backup keeps the original's permissions: a 0600 file stays
+    /// private in its copy.
+    #[cfg(unix)]
+    #[test]
+    fn the_backup_keeps_the_files_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("norte.toml");
+        std::fs::write(&file, "[ui]\ntheme = \"nord\"\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let backup = reset_keeping_favorites(dir.path(), STAMP).unwrap().unwrap();
+        let mode = std::fs::metadata(&backup).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 
     #[test]

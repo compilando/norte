@@ -150,6 +150,7 @@ pub async fn run_suspended(
                 )
             })?;
             let mut cmd = std::process::Command::new(&program);
+            norte_frontend::shell::scrub_child_env(&mut cmd);
             cmd.args(rest)
                 .env(norte_frontend::shell::LEVEL_VAR, level)
                 .stdin(stdio())

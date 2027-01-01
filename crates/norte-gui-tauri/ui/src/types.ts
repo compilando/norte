@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 135;
+export const BRIDGE_VERSION = 136;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -1150,6 +1150,25 @@ export interface ImageView {
   height: number;
 }
 
+/** One stop of the tour (ADR 0210, bridge 136). The renderer lights the
+ *  elements `area` stands for; with none on screen it shows `where_`. */
+export interface TourView {
+  title: string;
+  text: string;
+  keys: TourKeyView[];
+  /** `listings`, `menubar`, `places`, `commandbox`, or null. */
+  area: string | null;
+  where_: string;
+  hint: string;
+}
+
+/** A command the tour names; `bound` false = `chord` says where it is. */
+export interface TourKeyView {
+  label: string;
+  chord: string;
+  bound: boolean;
+}
+
 /** The first-run welcome, full screen (ADR 0209, bridge 135): the step
  *  list, the current step and a miniature of what is being chosen, all
  *  already translated and laid out by the host. */
@@ -2088,6 +2107,8 @@ export interface ViewSnapshot {
   /** The first-run wizard (bridge 63), if it is open. Optional: an earlier
    *  host does not send it. */
   wizard?: WizardView | null;
+  /** The tour (bridge 136, ADR 0210), if it is up. */
+  tour?: TourView | null;
   /** The splash screen (bridge 69, ADR 0115), if it is up. */
   splash?: SplashView | null;
   whichkey: WhichKeyView | null;
@@ -2175,6 +2196,7 @@ export type ViewChange =
   | { change: "profiles"; profiles: ProfilePickerView | null }
   | { change: "goto"; goto: GotoView | null }
   | { change: "wizard"; wizard: WizardView | null }
+  | { change: "tour"; tour: TourView | null }
   | { change: "splash"; splash: SplashView | null }
   | { change: "help"; help: HelpView | null }
   | { change: "settings"; settings: SettingsView | null }
@@ -2466,6 +2488,9 @@ export type UiAction =
   | { action: "wizard_button"; button: string }
   | { action: "wizard_type"; secret: string }
   | { action: "wizard_toggle"; option: number }
+  | { action: "tour_next" }
+  | { action: "tour_back" }
+  | { action: "tour_close" }
   | { action: "splash_open" }
   | { action: "splash_close" }
   | { action: "splash_activate_row"; number: number }

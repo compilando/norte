@@ -545,6 +545,7 @@ pub async fn run_background(launch: Launch) -> Finished {
         }
     };
     let mut command = tokio::process::Command::new(&program);
+    crate::shell::scrub_child_env(command.as_std_mut());
     command
         .args(&launch.args)
         .current_dir(&launch.cwd)

@@ -1218,6 +1218,13 @@ pub enum UiAction {
         /// `0` or `1`.
         option: u64,
     },
+    /// The tour's next stop; past the last, it closes (bridge 136). Also
+    /// what a click anywhere on it sends.
+    TourNext,
+    /// The tour's previous stop (bridge 136).
+    TourBack,
+    /// Leaves the tour (bridge 136).
+    TourClose,
     /// Presses a panel-bar button (#324, bridge 51): opens the panel if
     /// closed and closes it if open.
     ///

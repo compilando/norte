@@ -385,7 +385,7 @@ pub const MENUS: &[Menu] = &[
         title: "menu-help",
         sections: &[
             sec(None, &["app.help"]),
-            sec(None, &["app.setup", "app.setup-reset"]),
+            sec(None, &["app.tour", "app.setup", "app.setup-reset"]),
         ],
     },
 ];

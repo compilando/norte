@@ -1888,6 +1888,7 @@
         }
       ]
     },
+    "tour": null,
     "update": "snapshot",
     "viewer": {
       "editing": true,

@@ -3,7 +3,7 @@ id = "settings"
 title = "Settings and themes"
 tags = ["basics"]
 see_also = ["appearance", "dialogs", "mouse", "help"]
-commands = ["app.settings", "app.theme", "app.setup", "app.setup-reset"]
+commands = ["app.settings", "app.theme", "app.setup", "app.setup-reset", "app.tour"]
 +++
 {{cmd:app.settings}} opens the settings screen: every option norte has, with
 its current value and a line saying what it does. Changing one writes it to
@@ -45,6 +45,14 @@ welcome. Your favorites stay, and so do the assistant's limits (denied
 folders, local only, commands); the old file is kept next to it as
 `norte.toml.bak-<date>` first. It asks before doing anything, and Enter
 answers no: only the key the question names resets.
+
+# The tour
+
+{{cmd:app.tour}} (in the Help menu, and offered at the end of the welcome)
+lights each part of the screen in turn — the listings, copy and move, the
+menu, places, the order box and the assistant, undo — and names YOUR keys
+for each. Enter goes on, Backspace back, Esc leaves; a click also goes on.
+A part your layout does not show is not lit: the note says where to find it.
 
 # Language
 

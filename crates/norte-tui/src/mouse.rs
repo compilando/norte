@@ -715,6 +715,7 @@ pub(crate) fn overlay_open(app: &App) -> bool {
         || app.help.is_some()
         || app.goto.is_some()
         || app.wizard.is_some()
+        || app.tour.is_some()
         || app.settings.is_some()
         // K3c: the shortcut editor. Today it is always behind `settings`,
         // which is already in this list, but that is a property of HOW it
@@ -1588,6 +1589,14 @@ fn context_menu_gesture(app: &mut App, ev: MouseEvent) -> Option<After> {
     Some(After::Nothing)
 }
 
+/// The tour keeps every click: one anywhere goes on (ADR 0210).
+fn tour_gesture(app: &mut App, ev: MouseEvent) -> Option<After> {
+    if crate::overlays::modal_wins(app) {
+        return None;
+    }
+    crate::tour::on_mouse(app, ev).then_some(After::Nothing)
+}
+
 /// The welcome is the whole screen: nothing under it takes a click.
 fn welcome_gesture(app: &mut App, ev: MouseEvent) -> Option<After> {
     if app.wizard.is_none() || app.modal.is_some() {
@@ -1605,7 +1614,8 @@ fn welcome_gesture(app: &mut App, ev: MouseEvent) -> Option<After> {
 /// window, and a test that depended on the machine's clock would be a test
 /// that fails in CI on a Tuesday.
 pub fn handle_at(app: &mut App, ev: MouseEvent, now: Instant) -> After {
-    if let Some(after) = welcome_gesture(app, ev)
+    if let Some(after) = tour_gesture(app, ev)
+        .or_else(|| welcome_gesture(app, ev))
         .or_else(|| command_bar_press(app, ev))
         .or_else(|| context_menu_gesture(app, ev))
         .or_else(|| above_the_panes(app, ev))

@@ -1031,6 +1031,8 @@ pub async fn dispatch(
         // ADR 0209: the welcome again, on what is in use now.
         Command::AppSetup => crate::wizard::open(app, cfg),
         Command::AppSetupReset => app.modal = Some(crate::app::Modal::ConfirmSetupReset),
+        // ADR 0210: the tour, over the screen as it is.
+        Command::AppTour => crate::tour::open(app),
         Command::PaneLink => link_in_other(app, backend).await,
         // `F11` (S3): settings overlay — the rows are born from the CURRENT
         // `cfg` (same criterion as `help_lines`/`app.palette_rows`: rebuilt

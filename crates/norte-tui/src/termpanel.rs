@@ -153,10 +153,8 @@ pub fn open(
             // The child knows it is INSIDE norte, just like the subshell and
             // a suspension do: the same `NORTE_LEVEL` contract, and the
             // reader's prompt reads it to say so.
-            env: &[(
-                norte_frontend::shell::LEVEL_VAR.into(),
-                norte_frontend::shell::next_norte_level().into(),
-            )],
+            env: &norte_frontend::shell::inner_shell_env(),
+            unset: &norte_frontend::shell::agent_vars(),
         },
         // The same table the subshell answers with: a terminal query gets
         // the same answer no matter where it comes from.

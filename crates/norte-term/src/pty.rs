@@ -82,6 +82,9 @@ pub struct Startup<'a> {
     /// own shell gave norte, and stripping it would leave a shell without a
     /// `PATH` or `HOME` that nobody asked for.
     pub env: &'a [(std::ffi::OsString, std::ffi::OsString)],
+    /// Inherited variables REMOVED: which ones is the caller's rule (norte
+    /// drops an AI agent's markers), not the emulator's.
+    pub unset: &'a [std::ffi::OsString],
 }
 
 /// What the reader thread leaves for whoever repaints.
@@ -173,6 +176,9 @@ impl Shell {
         let mut cmd = portable_pty::CommandBuilder::new(a.program);
         cmd.args(a.args);
         cmd.cwd(a.dir);
+        for k in a.unset {
+            cmd.env_remove(k);
+        }
         for (k, v) in a.env {
             cmd.env(k, v);
         }
@@ -449,6 +455,7 @@ mod tests {
                 dir: &dir,
                 tam: (40, 5),
                 env: &[],
+                unset: &[],
             },
             |_| None,
         )
@@ -477,6 +484,7 @@ mod tests {
                 dir: &dir,
                 tam: (40, 5),
                 env: &[],
+                unset: &[],
             },
             |_| None,
         )
@@ -522,6 +530,7 @@ mod tests {
                     dir: &dir,
                     tam: (40, 5),
                     env: &[],
+                    unset: &[],
                 },
                 |_| None,
             )
@@ -555,6 +564,7 @@ mod tests {
                 dir: &dir,
                 tam: (40, 5),
                 env: &[],
+                unset: &[],
             },
             |_| None,
         )
@@ -574,11 +584,33 @@ mod tests {
                 dir: &dir,
                 tam: (40, 5),
                 env: &[],
+                unset: &[],
             },
             |_| None,
         )
         .expect("a shell");
         assert_eq!(wait_exit(&mut sh), Some(7));
+    }
+
+    /// An `unset` variable is not inherited (norte drops an agent's markers
+    /// this way). `HOME` stands in: every test process has it.
+    #[test]
+    fn unset_variables_are_not_inherited() {
+        let dir = std::env::temp_dir();
+        let args = ["-c".into(), "[ -z \"${HOME+x}\" ] && exit 5; exit 6".into()];
+        let mut sh = Shell::open(
+            &Startup {
+                program: std::path::Path::new("/bin/sh"),
+                args: &args,
+                dir: &dir,
+                tam: (40, 5),
+                env: &[],
+                unset: &["HOME".into()],
+            },
+            |_| None,
+        )
+        .expect("a shell");
+        assert_eq!(wait_exit(&mut sh), Some(5));
     }
 
     /// Killed by a signal is NOT a clean exit: something killed it, and the

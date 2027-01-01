@@ -62,6 +62,7 @@ pub mod tasks;
 pub mod termpanel;
 pub mod theme;
 pub mod timeline;
+pub mod tour;
 pub mod trail;
 pub mod wizard;
 /// The tree pane lives in `norte-frontend` since the window also renders it:

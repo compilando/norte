@@ -281,6 +281,9 @@ fn action_tag(a: &UiAction) -> &'static str {
         UiAction::WizardButton { .. } => "wizard_button",
         UiAction::WizardType { .. } => "wizard_type",
         UiAction::WizardToggle { .. } => "wizard_toggle",
+        UiAction::TourNext => "tour_next",
+        UiAction::TourBack => "tour_back",
+        UiAction::TourClose => "tour_close",
         UiAction::PanelBarActivate { .. } => "panel_bar_activate",
         UiAction::StatusItemActivate { .. } => "status_item_activate",
         UiAction::LayoutButtonActivate { .. } => "layout_button_activate",
@@ -802,6 +805,9 @@ fn chrome_actions() -> Vec<(&'static str, UiAction)> {
             },
         ),
         ("wizard_toggle", UiAction::WizardToggle { option: 1 }),
+        ("tour_next", UiAction::TourNext),
+        ("tour_back", UiAction::TourBack),
+        ("tour_close", UiAction::TourClose),
         (
             "panel_bar_activate",
             UiAction::PanelBarActivate { button: 2 },
@@ -2314,6 +2320,7 @@ fn reference_snapshot() -> ViewSnapshot {
         copy_on_select: true,
         profiles: Some(reference_profiles()),
         wizard: Some(reference_wizard()),
+        tour: None,
         goto: Some(reference_goto()),
         whichkey: Some(norte_ui_host::dto::WhichKeyView {
             title: "ctrl+x".to_owned(),
@@ -3495,6 +3502,30 @@ fn rest_changes() -> Vec<(&'static str, ViewChange)> {
             },
         ),
         (
+            "tour",
+            ViewChange::Tour {
+                tour: Some(norte_ui_host::dto::TourView {
+                    title: "2/6 · Copy and move".to_owned(),
+                    text: "Mark files in one listing and send them to the other.".to_owned(),
+                    keys: vec![
+                        norte_ui_host::dto::TourKeyView {
+                            label: "copy selection to the other pane".to_owned(),
+                            chord: "F5".to_owned(),
+                            bound: true,
+                        },
+                        norte_ui_host::dto::TourKeyView {
+                            label: "move selection to the other pane".to_owned(),
+                            chord: "in the menu".to_owned(),
+                            bound: false,
+                        },
+                    ],
+                    area: Some("listings".to_owned()),
+                    where_: "The listings are hidden right now.".to_owned(),
+                    hint: "Enter next · Backspace back · Esc leave".to_owned(),
+                }),
+            },
+        ),
+        (
             "panel_bar",
             ViewChange::PanelBar {
                 panel_bar: reference_pane_bar(),
@@ -3730,7 +3761,7 @@ fn the_corpus_shape_does_not_change_without_bumping_the_bridge() {
     // 129: `View.copy_on_select`.
     // 134: the viewer reading status and input state.
     // 135: the full-screen welcome's `WizardView`.
-    const SHAPE: u64 = 17_066_324_652_247_744_485;
+    const SHAPE: u64 = 9_634_381_056_782_428_640;
 
     let mut paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for file in ["changes.json", "updates.json", "variants.json", "acks.json"] {

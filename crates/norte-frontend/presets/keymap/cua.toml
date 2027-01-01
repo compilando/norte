@@ -10,7 +10,8 @@
 # `layout.flip` (ADR 0138) deliberately ships with no key, as in all seven: it
 # lives on the `[/]` button of the layout bar, the Panes menu and the palette.
 #
-# `app.setup`/`app.setup-reset` (ADR 0209) have no key in any of the seven:
+# `app.setup`/`app.setup-reset` (ADR 0209) and `app.tour` (ADR 0210) have no
+# key in any of the seven:
 # something done once in a while, from the Help menu and the palette.
 #
 # `pane.send-left`/`-right` are bound only in krusader.toml, whose source

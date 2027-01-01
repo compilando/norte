@@ -698,7 +698,12 @@ use serde::{Deserialize, Serialize};
 ///   `buttons`, `focused_button` and the `preview` miniature
 ///   (`preview_w`×`preview_h` grid, `icons`). New actions `wizard_jump`,
 ///   `wizard_button`, `wizard_type { secret }` and `wizard_toggle`.
-pub const BRIDGE_VERSION: u32 = 135;
+/// - **136**: the tour (ADR 0210). `ViewSnapshot.tour` and the `tour`
+///   change carry a `TourView` (title, text, `keys` with the reader's
+///   chords, `area`, `where_`, `hint`); new actions `tour_next`,
+///   `tour_back` and `tour_close`; the welcome's last step gains the
+///   `tour` button.
+pub const BRIDGE_VERSION: u32 = 136;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

@@ -63,8 +63,18 @@ pub fn init(app: &App, cfg: &config::LoadedConfig) -> WizardInit {
             .clone()
             .unwrap_or_else(|| "default".to_owned()),
         current_layout: cfg.common.ui_layout.clone(),
+        layout_customised: layout_customised(app, cfg.common.ui_layout.as_deref()),
         icons: true,
     }
+}
+
+/// Is the live tree something other than the named layout's factory tree
+/// (split, a panel added, a session restored over it)? Then Panels offers
+/// to keep it. Compared with the FACTORY tree, not a user file of that name:
+/// a mismatch only costs the reader an extra "keep" row, the safe side.
+fn layout_customised(app: &App, named: Option<&str>) -> bool {
+    norte_frontend::layout::presets::tree(named.unwrap_or("orthodox"))
+        .map_or(true, |factory| factory != app.layout)
 }
 
 /// Opens the welcome.
@@ -73,23 +83,34 @@ pub fn open(app: &mut App, cfg: &config::LoadedConfig) {
 }
 
 /// `app.setup-reset`, approved: starts `dir/norte.toml` over keeping the
-/// favorites (a backup first), then the welcome on the defaults — which is
-/// what the file now says. The watcher's reload brings the rest of the
+/// favorites (a backup first), then the welcome on what is EFFECTIVE now —
+/// the layers reread, so a system-wide theme is what Esc keeps, not a
+/// `default` written over it. The watcher's reload brings the rest of the
 /// screen in line.
 pub async fn reset_and_open(app: &mut App, dir: std::path::PathBuf, stamp: String) {
-    let done =
-        tokio::task::spawn_blocking(move || norte_config::reset_keeping_favorites(&dir, &stamp))
-            .await;
-    app.message = Some(match done {
-        // Lossy for display only (rule 1), masked like any path on screen.
-        Ok(Ok(Some(backup))) => norte_i18n::ta(
-            "setup-reset-done",
-            &[(
-                "backup",
-                &norte_encoding::mask_terminal_hazards(&backup.to_string_lossy()),
-            )],
-        ),
-        Ok(Ok(None)) => t("setup-reset-none"),
+    let layers = config::standard_layers_with_profile(app.active_profile.as_deref());
+    let done = tokio::task::spawn_blocking(move || {
+        let backup = norte_config::reset_keeping_favorites(&dir, &stamp)?;
+        // A file that no longer loads is reported by the reload; the welcome
+        // then opens on the built-in defaults.
+        Ok::<_, std::io::Error>((backup, config::load(&layers).ok()))
+    })
+    .await;
+    let cfg = match done {
+        Ok(Ok((backup, cfg))) => {
+            app.message = Some(match backup {
+                // Lossy for display only (rule 1), masked like any path.
+                Some(backup) => norte_i18n::ta(
+                    "setup-reset-done",
+                    &[(
+                        "backup",
+                        &norte_encoding::mask_terminal_hazards(&backup.to_string_lossy()),
+                    )],
+                ),
+                None => t("setup-reset-none"),
+            });
+            cfg
+        }
         Ok(Err(e)) => {
             app.message = Some(norte_i18n::ta(
                 "setup-reset-failed",
@@ -97,26 +118,37 @@ pub async fn reset_and_open(app: &mut App, dir: std::path::PathBuf, stamp: Strin
             ));
             return;
         }
+        // It did not finish: nothing says the file was reset, so no welcome
+        // claims it was.
         Err(e) => {
             tracing::error!(error = %e, "the reset did not finish");
-            t("msg-settings-save-crashed")
+            app.message = Some(t("msg-settings-save-crashed"));
+            return;
         }
-    });
+    };
     app.reload_soon = true;
-    let lang = (norte_i18n::pinned_lang().is_none()).then(norte_i18n::Lang::all);
-    app.wizard = Some(Wizard::new(WizardInit {
-        presets: norte_frontend::keymap::presets::NAMES
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect(),
-        themes: norte_frontend::theme::theme_names(&app.user_themes),
-        languages: lang.unwrap_or_default(),
-        current_lang: Some(norte_i18n::active()),
-        current_preset: "orthodox".to_owned(),
-        current_theme: "default".to_owned(),
-        current_layout: None,
-        icons: true,
-    }));
+    let init = match &cfg {
+        Some(cfg) => init(app, cfg),
+        None => WizardInit {
+            presets: norte_frontend::keymap::presets::NAMES
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            themes: norte_frontend::theme::theme_names(&app.user_themes),
+            languages: if norte_i18n::pinned_lang().is_some() {
+                Vec::new()
+            } else {
+                norte_i18n::Lang::all()
+            },
+            current_lang: Some(norte_i18n::active()),
+            current_preset: config::DEFAULT_PRESET.to_owned(),
+            current_theme: "default".to_owned(),
+            current_layout: None,
+            layout_customised: layout_customised(app, None),
+            icons: true,
+        },
+    };
+    app.wizard = Some(Wizard::new(init));
 }
 
 /// A key with the welcome open. Returns what the run loop must DO (write,
@@ -323,13 +355,21 @@ pub async fn finish(
         return;
     };
     // The layout now, not at the next start: the reader just watched it in
-    // the preview.
-    if let Some(tree) = c
-        .layout
-        .as_deref()
-        .and_then(|l| norte_frontend::layout::presets::tree(l).ok())
-    {
-        app.set_layout(tree);
+    // the preview. Through the SAME loader startup uses, so a user
+    // `layouts/<name>.toml` wins here as it will at the next start.
+    if let (Some(name), Some(layouts_dir)) = (c.layout.clone(), config::user_config_dir()) {
+        let name = std::ffi::OsString::from(name);
+        let n = name.clone();
+        let loaded = tokio::task::spawn_blocking(move || {
+            norte_frontend::layout::config::load(&layouts_dir, &n)
+        })
+        .await
+        .unwrap_or_else(|_| Err(norte_frontend::layout::LayoutError::NotFound(String::new())));
+        app.apply_loaded_layout(&name, loaded);
+    }
+    // "Show me around": over the screen the reader just chose.
+    if c.tour {
+        crate::tour::open(app);
     }
     if let Some(icons) = c.icons {
         let style = if icons { "emoji" } else { "ascii" };

@@ -171,6 +171,8 @@ pub const CATALOGUE: &[CommandDef] = &[
     // Starts norte.toml over keeping the favorites, after a question and a
     // backup, then opens the welcome.
     live("app.setup-reset", false, Writes),
+    // The tour (ADR 0210): lights each area of the screen in turn.
+    live("app.tour", false, Inert),
     live("app.menu", false, Inert),
     // `--pick` (S2): being in this table only means the NAME is known to the
     // vocabulary (help, palette, rebind checks). No preset binds it — the

@@ -2,6 +2,7 @@
 //! click hits, and that the API key never reaches the screen.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use norte_frontend::tour::Stop;
 use norte_frontend::wizard::{Button, Outcome, Step, Wizard, WizardInit};
 use norte_proto::{Entry, EntryKind, Segment, VPath};
 use norte_tui::app::{App, Pane};
@@ -36,6 +37,7 @@ fn app(lang: norte_i18n::Lang) -> App {
         current_preset: "orthodox".into(),
         current_theme: "default".into(),
         current_layout: None,
+        layout_customised: false,
         icons: true,
     }));
     app
@@ -116,6 +118,66 @@ fn a_wide_screen_shows_the_preview_and_a_narrow_one_the_position() {
     let narrow = painted(&mut app, 60, 20).join("\n");
     assert!(narrow.contains("/8 · Panels"), "{narrow}");
     assert!(!narrow.contains("README.md"), "no preview at 60:\n{narrow}");
+}
+
+/// Wide but short: a side miniature squeezed into a few rows reads as
+/// broken, so below 20 rows there is none.
+#[test]
+fn a_short_wide_screen_has_no_side_preview() {
+    let mut app = app(norte_i18n::Lang::En);
+    walk_to(&mut app, Step::Panels);
+    let screen = painted(&mut app, 130, 15).join("\n");
+    assert!(!screen.contains("README.md"), "{screen}");
+}
+
+/// The step list never silently drops the step you are on.
+#[test]
+fn the_current_step_is_always_listed() {
+    let mut app = app(norte_i18n::Lang::En);
+    walk_to(&mut app, Step::Done);
+    let screen = painted(&mut app, 100, 13).join("\n");
+    assert!(screen.contains("▸ Ready"), "{screen}");
+}
+
+/// On Look at 80×13, the themes win over the lead: what you are choosing
+/// must be on screen.
+#[test]
+fn the_rows_win_over_the_lead() {
+    let mut app = app(norte_i18n::Lang::En);
+    walk_to(&mut app, Step::Look);
+    let screen = painted(&mut app, 80, 13).join("\n");
+    assert!(screen.contains("nord"), "{screen}");
+}
+
+/// A row's detail that does not fit is cut at a word, with `…`.
+#[test]
+fn a_detail_is_cut_at_a_word() {
+    let mut app = app(norte_i18n::Lang::Es);
+    walk_to(&mut app, Step::Panels);
+    let rows = norte_frontend::wizard::LAYOUTS;
+    let details: Vec<String> = rows
+        .iter()
+        .map(|l| norte_i18n::t_in(norte_i18n::Lang::Es, &format!("wizard-layout-{l}")))
+        .collect();
+    let screen = painted(&mut app, 50, 24);
+    let mut seen = 0;
+    for line in screen.iter().filter(|l| rows.iter().any(|r| l.contains(r))) {
+        // After the label: the row starts with the cursor marker's spaces.
+        let body = line.trim_start_matches([' ', '▸']);
+        let Some(at) = body.find("   ") else {
+            continue;
+        };
+        let detail = body[at..].trim();
+        if detail.is_empty() {
+            continue;
+        }
+        seen += 1;
+        assert!(
+            details.iter().any(|d| d == detail) || detail.ends_with('…'),
+            "cut mid-word: «{line}»"
+        );
+    }
+    assert!(seen > 0, "no detail painted at 50 columns");
 }
 
 #[test]
@@ -262,6 +324,96 @@ async fn setup_reset_approved_backs_up_keeps_favorites_and_opens_the_welcome() {
     assert!(app.reload_soon);
     let msg = app.message.clone().expect("said");
     assert!(msg.contains("norte.toml.bak-20270101-120000"), "{msg}");
+}
+
+/// The tour: over the screen, the reader's chord in its note, Enter goes
+/// on, a click too, Esc leaves.
+#[test]
+fn app_tour_opens_and_esc_leaves() {
+    let mut app = app(norte_i18n::Lang::En);
+    app.wizard = None;
+    norte_tui::tour::open(&mut app);
+    let first = painted(&mut app, 120, 40).join("\n");
+    assert!(first.contains("1/6"), "{first}");
+    assert!(
+        first.contains("listed00"),
+        "the screen stays under it:\n{first}"
+    );
+    norte_tui::tour::apply_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let copy = painted(&mut app, 120, 40).join("\n");
+    assert!(copy.contains("2/6") && copy.contains("F5"), "{copy}");
+    let _ = norte_tui::mouse::handle(
+        &mut app,
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 3,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        },
+    );
+    assert!(painted(&mut app, 120, 40).join("\n").contains("3/6"));
+    norte_tui::tour::apply_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(app.tour.is_none());
+}
+
+/// A question that arrives during the tour is never hidden under it, and a
+/// click on it does not move the tour on.
+#[test]
+fn a_question_during_the_tour_stays_on_top() {
+    let mut app = app(norte_i18n::Lang::En);
+    app.wizard = None;
+    norte_tui::tour::open(&mut app);
+    app.modal = Some(norte_tui::app::Modal::ConfirmQuit);
+    let shown = painted(&mut app, 120, 40).join("\n");
+    assert!(!shown.contains("1/6"), "the tour waits:\n{shown}");
+    let _ = norte_tui::mouse::handle(
+        &mut app,
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 3,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        },
+    );
+    assert_eq!(
+        app.tour.as_ref().map(norte_frontend::tour::Tour::stop),
+        Some(Stop::Listings)
+    );
+}
+
+/// In each of the five layouts, every stop either lights something on
+/// screen or says where to find it — never neither.
+#[test]
+fn every_stop_lights_its_area_or_says_where_it_is() {
+    let screen = Rect::new(0, 0, 120, 40);
+    for name in norte_frontend::wizard::LAYOUTS {
+        let mut app = app(norte_i18n::Lang::En);
+        app.wizard = None;
+        app.set_layout(norte_frontend::layout::presets::tree(name).expect("preset"));
+        let _ = painted(&mut app, 120, 40);
+        let mut tour = norte_frontend::tour::Tour::new();
+        loop {
+            let (v, lit) = norte_tui::tour::view(&app, &tour, screen);
+            if tour.stop().area().is_some() {
+                assert!(
+                    lit.is_some() != v.where_.is_some(),
+                    "{name} {:?}: lit {lit:?}, where {:?}",
+                    tour.stop(),
+                    v.where_
+                );
+            }
+            // And the RIGHT answer, not just one of the two.
+            let expect_lit = match tour.stop() {
+                Stop::Listings | Stop::CopyMove => true,
+                Stop::Places => ["krusader", "explorer", "full"].contains(&name),
+                _ => lit.is_some(),
+            };
+            assert_eq!(lit.is_some(), expect_lit, "{name} {:?}", tour.stop());
+            if !tour.apply(norte_frontend::tour::TourInput::Next) {
+                break;
+            }
+        }
+    }
 }
 
 /// A second reset in the same second must not overwrite the first backup:

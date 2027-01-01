@@ -58,7 +58,8 @@
 # transcribed KEYBOARD.TXT itemises no such action, and it lives on the
 # `[/]` layout button, the Panels menu and the palette.
 #
-# `app.setup`/`app.setup-reset` (ADR 0209) are unbound in all seven: the
+# `app.setup`/`app.setup-reset` (ADR 0209) and `app.tour` (ADR 0210) are
+# unbound in all seven: the
 # transcribed KEYBOARD.TXT itemises no such action; they live in the Help
 # menu and the palette.
 #

@@ -9,6 +9,8 @@
 
 use std::path::Path;
 
+use crate::secret::TypedSecret;
+
 use norte_proto::methods::{
     AiConsentInfo, AiConsentRevokeParams, AiProviderSpec, AiProviderStatus, AiProviderTestResult,
     AiStatusResult, AiTestReason, ai_provider_name_ok,
@@ -634,8 +636,9 @@ pub struct ProviderDialog {
     pub base_url: String,
     /// Its model.
     pub model: String,
-    /// The key typed in; blank keeps the stored one. Never displayed.
-    key: String,
+    /// The key typed in; blank keeps the stored one. Never displayed;
+    /// zeroized on drop, with no reallocation leftovers.
+    key: TypedSecret,
     /// Override: reads documents.
     pub documents: Option<bool>,
     /// Override: reads images.
@@ -677,7 +680,7 @@ impl ProviderDialog {
             kind: preset.kind().to_owned(),
             base_url: base_url.to_owned(),
             model: String::new(),
-            key: String::new(),
+            key: TypedSecret::default(),
             documents: None,
             vision: None,
             test: TestState::Idle,
@@ -698,7 +701,7 @@ impl ProviderDialog {
             kind: p.kind.clone(),
             base_url: p.base_url.clone().unwrap_or_default(),
             model: p.model.clone(),
-            key: String::new(),
+            key: TypedSecret::default(),
             documents: None,
             vision: None,
             test: TestState::Idle,
@@ -737,7 +740,9 @@ impl ProviderDialog {
 
     /// Types `key` into the key field.
     pub fn set_key(&mut self, key: String) {
-        self.key = key;
+        let mut key = zeroize::Zeroizing::new(key);
+        self.key.set(&key);
+        key.clear();
     }
 
     /// One more character typed into the key (a terminal types it key by
@@ -757,7 +762,7 @@ impl ProviderDialog {
     /// eight — never a character of the key.
     #[must_use]
     pub fn key_display(&self) -> String {
-        "•".repeat(self.key.chars().count().min(8))
+        "•".repeat(self.key.chars().min(8))
     }
 
     /// Can it be saved, given the names already taken?
@@ -787,7 +792,7 @@ impl ProviderDialog {
     }
 
     fn typed_key(&self) -> Option<String> {
-        let k = self.key.trim();
+        let k = self.key.expose().trim();
         (!k.is_empty()).then(|| k.to_owned())
     }
 
@@ -1406,6 +1411,21 @@ mod tests {
             section.cycle_role(AiRole::Chat, -1),
             AiEffect::Write(vec![AiWrite::set(&["ai"], "chat_provider", "a")])
         );
+    }
+
+    /// The key lives in a `TypedSecret`: zeroized on drop, with its buffer
+    /// reserved so typing never reallocates — and the cap that comes with
+    /// it is the visible proof.
+    #[test]
+    fn the_key_is_a_typed_secret() {
+        let mut d = ProviderDialog::new(Preset::Anthropic);
+        for _ in 0..300 {
+            d.push_key_char('k');
+        }
+        let (_, key) = d.test_request();
+        assert_eq!(key.map(|k| k.len()), Some(crate::secret::SECRET_MAX_CHARS));
+        d.set_key("short".to_owned());
+        assert_eq!(d.test_request().1.as_deref(), Some("short"));
     }
 
     #[test]

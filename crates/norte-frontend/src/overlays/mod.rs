@@ -10,6 +10,7 @@ pub mod connections_picker;
 pub mod layout_picker;
 pub mod palette;
 pub mod profile_picker;
+pub mod tour;
 pub mod whichkey;
 pub mod wizard;
 pub mod wizard_preview;

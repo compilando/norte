@@ -236,7 +236,10 @@ impl State {
         // just different colors.
         if before.ui_layout != self.config.common.ui_layout
             && let Some(name) = self.config.common.ui_layout.clone()
-            && let Ok(tree) = norte_frontend::layout::presets::tree(&name)
+            && let Some(tree) = self.named_tree(&name)
+            // Already on screen (the welcome applies it before writing it):
+            // applying it again would rebuild every slot for nothing.
+            && tree != self.tree
         {
             let _ = self.apply_layout(tree, backend, mailbox);
         }

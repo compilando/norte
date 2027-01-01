@@ -8,7 +8,34 @@ import {
   isPasteIntoTheBox,
   isPasteIntoTheTerminal,
   keyInputOf,
+  welcomeSecretOf,
 } from "../src/keys";
+
+describe("the welcome's key field", () => {
+  const k = (
+    key: string,
+    mods: Partial<Record<"ctrl" | "alt" | "meta" | "shift", boolean>> = {},
+  ) => ({
+    key,
+    ctrl: false,
+    alt: false,
+    meta: false,
+    shift: false,
+    ...mods,
+  });
+
+  it("sends a typed character as the secret it is, never as a plain key", () => {
+    expect(welcomeSecretOf(k("s"), true, false)).toBe("s");
+    expect(welcomeSecretOf(k("K", { shift: true }), true, false)).toBe("K");
+  });
+
+  it("leaves everything else alone", () => {
+    expect(welcomeSecretOf(k("s"), false, false), "field not focused").toBeNull();
+    expect(welcomeSecretOf(k("y"), true, true), "a dialog is up: its key").toBeNull();
+    expect(welcomeSecretOf(k("Backspace"), true, false)).toBeNull();
+    expect(welcomeSecretOf(k("c", { ctrl: true }), true, false)).toBeNull();
+  });
+});
 
 describe("Shift+Tab", () => {
   it("is Tab with shift, though WebKitGTK names it Unidentified", () => {

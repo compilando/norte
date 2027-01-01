@@ -82,6 +82,7 @@ mod tabs;
 mod tasks;
 mod termpanel;
 mod timeline;
+mod tour;
 mod transfer;
 mod tree;
 mod user_commands;
@@ -2809,7 +2810,8 @@ impl FollowUp {
 }
 
 /// What `app.setup-reset` comes back with: where the old file went (none =
-/// there was no file) and the configuration reread, or the error's text.
+/// there was no file) and the configuration reread, or the error's Fluent
+/// key.
 type SetupResetResult = Result<
     (
         Option<std::path::PathBuf>,
@@ -2881,6 +2883,8 @@ struct State {
     /// overlay: it keeps the keys. Boxed: the whole model inline pushed the
     /// host's start future past `clippy::large_futures`.
     wizard: Option<Box<norte_frontend::wizard::Wizard>>,
+    /// The tour (ADR 0210), while up: it keeps the keys.
+    tour: Option<norte_frontend::tour::Tour>,
     /// The splash screen (spec 2026-09-15, ADR 0115), while it is up. A LAYER
     /// and not an overlay with its own keys: any key or click removes it, and
     /// the wizard beats it.
@@ -3656,6 +3660,7 @@ impl State {
             gen_ir_a: 0,
             go_to_index: None,
             wizard: None,
+            tour: None,
             splash: None,
             splash_until_ms: None,
             splash_seen: false,
@@ -4457,6 +4462,9 @@ impl State {
             UiAction::WizardButton { button } => self.wizard_button(button, backend, mailbox),
             UiAction::WizardType { secret } => self.wizard_type(&secret.0),
             UiAction::WizardToggle { option } => self.wizard_toggle(*option, mailbox),
+            UiAction::TourNext => self.tour_input(norte_frontend::tour::TourInput::Next),
+            UiAction::TourBack => self.tour_input(norte_frontend::tour::TourInput::Back),
+            UiAction::TourClose => self.tour_input(norte_frontend::tour::TourInput::Leave),
             UiAction::PanelBarActivate { button } => self.click_pane_bar(*button, backend, mailbox),
             UiAction::StatusItemActivate { id } => self.click_status_item(id, backend, mailbox),
             UiAction::LayoutButtonActivate { id } => self.click_layout_button(id, backend, mailbox),

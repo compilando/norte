@@ -598,6 +598,15 @@
     "key": 7,
     "slot_id": 1
   },
+  "tour_back": {
+    "action": "tour_back"
+  },
+  "tour_close": {
+    "action": "tour_close"
+  },
+  "tour_next": {
+    "action": "tour_next"
+  },
   "tree_activate_row": {
     "action": "tree_activate_row",
     "generation": 6,

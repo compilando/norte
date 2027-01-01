@@ -24,6 +24,7 @@ import {
   isPasteIntoTheTerminal,
   keyAction,
   keyInputOf,
+  welcomeSecretOf,
 } from "./keys";
 import { Screen } from "./render";
 import { installContextMenuGuard } from "./render/contextmenu";
@@ -559,6 +560,18 @@ export async function boot(port: HostPort, doc: Document): Promise<Metrics> {
       ) {
         return;
       }
+    }
+    // A character for the welcome's key field travels as a secret, so the
+    // trace never records the key letter by letter (`keys.ts`).
+    const secret = welcomeSecretOf(
+      k,
+      doc.querySelector('.welcome-field-box[data-focused="true"]') !== null,
+      dialogBox !== null,
+    );
+    if (secret !== null) {
+      e.preventDefault();
+      send({ action: "wizard_type", secret });
+      return;
     }
     // An open text field owns its keys: the ones that type and the ones
     // that EDIT. The rule lives in `keys.ts`, where it can be tested.

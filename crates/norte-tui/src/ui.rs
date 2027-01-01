@@ -31,7 +31,10 @@ mod status;
 mod sync;
 pub(crate) mod terminal_tabs;
 mod text;
+mod tour;
 mod welcome;
+
+pub use tour::tour_area;
 
 // `tests/`, `mouse.rs` and `event_loop.rs` name all of this via `ui::..`, so
 // it is this module's API and does not drop to `pub(crate)`.
@@ -489,6 +492,15 @@ pub(crate) fn extensions_footer<'a>(
 pub fn draw(frame: &mut Frame<'_>, app: &App) {
     POPUP_BOX.with(|b| b.set(None));
     draw_frame(frame, app);
+    // The tour goes over the finished frame: it SHOWS the screen (ADR 0210).
+    // Not over a question: a modal is never hidden, and it has the keys.
+    if let Some(t) = app
+        .tour
+        .as_ref()
+        .filter(|_| !crate::overlays::modal_wins(app))
+    {
+        tour::draw_tour(frame, t, app);
+    }
     app.painted_popup.set(POPUP_BOX.with(std::cell::Cell::get));
 }
 
@@ -733,6 +745,7 @@ pub fn something_above_the_viewer(app: &App) -> bool {
         || app.goto.is_some()
         || app.splash.is_some()
         || app.wizard.is_some()
+        || app.tour.is_some()
         || app.settings.is_some()
         || app.shortcuts.is_some()
         || app.which_key.is_some()

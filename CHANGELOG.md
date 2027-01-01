@@ -23,6 +23,15 @@ independently through `PROTOCOL_VERSION`.
   and the assistant's limits (denied folders, local only, commands),
   saves the old `norte.toml` next to it as `norte.toml.bak-<date>`, and
   then opens the welcome (ADR 0209).
+- **A tour of norte.** "Show me around" on the welcome's last step, or
+  Help → "Show me around" (`app.tour`), walks six stops over the real
+  screen: the listings, copy and move, the menu, places and favorites,
+  the order box and the assistant, and undo. Each stop lights its area,
+  dims the rest, and names your own keys for it. A stop for something
+  your layout does not show says where to find it. Enter or a click goes
+  on, Backspace goes back, Esc leaves (ADR 0210).
+- **Keep my panels.** If you changed your panels since the last welcome,
+  running it again offers to keep them as they are.
 
 - **A symbolic link in the other panel (`pane.link`).** It links the
   entry under the cursor under its own name, holding its full path, with
@@ -77,6 +86,21 @@ independently through `PROTOCOL_VERSION`.
 
 ### Fixed
 
+- **A terminal or program opened from norte gets your shell, not an AI
+  agent's.** If an agent such as Claude Code started norte, its `$SHELL`
+  and its `CLAUDECODE*` / `CLAUDE_CODE_*` variables used to reach every
+  terminal and program norte launched, norte's own terminal panels
+  included. Now norte takes your login shell from `/etc/passwd`, if that
+  shell is installed, and removes those variables when `CLAUDECODE` says
+  an agent is there. A shell you open is yours no matter who started the
+  window. LDAP and macOS still use `$SHELL`.
+- **The welcome says "Saved" once.** When the window finished the welcome,
+  it used to show "Welcome to norte saved: false" for its last write.
+- **Welcome polish.** On a short, wide terminal the preview gives way to
+  the rows. The current step is always in the list. Long details are cut
+  at a word. The reset never follows a symlink where the backup goes, and
+  the backup keeps the file's permissions. A reset with no configuration
+  does nothing.
 - **A saved password no longer hides behind an older one in a locked
   keyring, and forgetting one no longer claims success when it failed.**
   With the keyring locked and an older copy in it, saving used to write

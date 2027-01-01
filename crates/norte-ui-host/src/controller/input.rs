@@ -190,6 +190,7 @@ impl State {
     pub(super) fn something_keeps_the_keys(&self) -> bool {
         !self.dialogs.is_empty()
             || self.wizard.is_some()
+            || self.tour.is_some()
             || self.desktop.output.is_some()
             || self.desktop.program.is_some()
             || self.help.is_some()
@@ -229,6 +230,9 @@ impl State {
             d.vista.title_key == "modal-search-title"
         } else if self.wizard.is_some() {
             false
+        } else if self.tour.is_some() {
+            // A click anywhere goes on (spec), the veil included.
+            return self.tour_input(norte_frontend::tour::TourInput::Next);
         } else if self.desktop.output.is_some() || self.desktop.program.is_some() {
             true
         } else if let Some(h) = self.help.as_mut() {
@@ -310,6 +314,10 @@ impl State {
         // asking which keys to have, so its own are fixed.
         if self.wizard.is_some() {
             return Some(self.key_in_wizard(k, backend, mailbox));
+        }
+        // The tour (ADR 0210): it shows the screen, so no key reaches it.
+        if self.tour.is_some() {
+            return Some(self.key_in_tour(k));
         }
         // An extension command's OUTPUT keeps ALL the keys while it is up: it
         // paints full screen, so a modal that let through a key it does not
