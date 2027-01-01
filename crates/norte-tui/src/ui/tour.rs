@@ -77,7 +77,7 @@ pub(crate) fn draw_tour(frame: &mut Frame<'_>, tour: &Tour, app: &App) {
         let room = inner_w.saturating_sub(cells(&chord) + 2);
         let label = super::text::take_width(&k.label, room);
         lines.push(Line::from(vec![
-            Span::styled(format!("{chord:>w$}  ", w = cells(&chord)), title),
+            Span::styled(format!("{chord}  "), title),
             Span::raw(label),
         ]));
     }
@@ -116,9 +116,9 @@ fn place_note(screen: Rect, lit: Option<Rect>, width: u16, height: u16) -> Rect 
         .x
         .saturating_add(2)
         .min(screen.right().saturating_sub(width));
-    if area.bottom() + height <= screen.bottom() {
+    if area.bottom().saturating_add(height) <= screen.bottom() {
         Rect::new(x, area.bottom(), width, height)
-    } else if area.y >= screen.y + height {
+    } else if area.y >= screen.y.saturating_add(height) {
         Rect::new(x, area.y - height, width, height)
     } else {
         let top = area.bottom().saturating_sub(height).max(screen.y);

@@ -1591,6 +1591,9 @@ fn context_menu_gesture(app: &mut App, ev: MouseEvent) -> Option<After> {
 
 /// The tour keeps every click: one anywhere goes on (ADR 0210).
 fn tour_gesture(app: &mut App, ev: MouseEvent) -> Option<After> {
+    if crate::overlays::modal_wins(app) {
+        return None;
+    }
     crate::tour::on_mouse(app, ev).then_some(After::Nothing)
 }
 

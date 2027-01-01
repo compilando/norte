@@ -820,10 +820,7 @@ impl State {
                 name.clone(),
             ));
         }
-        for write in writes {
-            let (_, envelopes) = self.write_setting(write, mailbox);
-            outgoing.extend(envelopes);
-        }
+        outgoing.extend(self.write_settings(writes, true, mailbox).1);
         if let Some(icons) = icons {
             let style = if icons { "emoji" } else { "ascii" };
             let backend = Arc::clone(backend);

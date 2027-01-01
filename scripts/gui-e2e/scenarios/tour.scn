@@ -22,20 +22,21 @@ expect-dom welcome Ready
 key Tab Tab Return
 expect-dom-lacks open wizard
 expect-dom-has open tour
-expect-dom tour 1/6
+expect-dom-has tour 1/6
 shot listings
 key Return
-expect-dom tour 2/6
+expect-dom-has tour 2/6
 key Return
-expect-dom tour 3/6
+expect-dom-has tour 3/6
 shot menu
 key Return
-expect-dom tour 4/6
+expect-dom-has tour 4/6
+expect-dom-has tourwhere Places
 shot places
 key BackSpace
-expect-dom tour 3/6
+expect-dom-has tour 3/6
 key Return Return Return
-expect-dom tour 6/6
+expect-dom-has tour 6/6
 shot undo
 key Escape
 expect-dom-lacks open tour

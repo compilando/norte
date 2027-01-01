@@ -356,6 +356,31 @@ fn app_tour_opens_and_esc_leaves() {
     assert!(app.tour.is_none());
 }
 
+/// A question that arrives during the tour is never hidden under it, and a
+/// click on it does not move the tour on.
+#[test]
+fn a_question_during_the_tour_stays_on_top() {
+    let mut app = app(norte_i18n::Lang::En);
+    app.wizard = None;
+    norte_tui::tour::open(&mut app);
+    app.modal = Some(norte_tui::app::Modal::ConfirmQuit);
+    let shown = painted(&mut app, 120, 40).join("\n");
+    assert!(!shown.contains("1/6"), "the tour waits:\n{shown}");
+    let _ = norte_tui::mouse::handle(
+        &mut app,
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 3,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        },
+    );
+    assert_eq!(
+        app.tour.as_ref().map(norte_frontend::tour::Tour::stop),
+        Some(Stop::Listings)
+    );
+}
+
 /// In each of the five layouts, every stop either lights something on
 /// screen or says where to find it — never neither.
 #[test]

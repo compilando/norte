@@ -210,3 +210,4 @@ edits.
 | [0207](0207-a-symbolic-link-is-absolute-and-human-only.md) | A symbolic link is absolute, and only the human creates one | accepted |
 | [0208](0208-ejecting-a-drive-goes-through-udisksctl.md) | Ejecting a drive goes through `udisksctl`, as a plain request | accepted |
 | [0209](0209-the-first-run-is-a-full-screen-welcome.md) | The first run is a full-screen welcome, run again from the Help menu | accepted |
+| [0210](0210-a-tour-of-six-stops-over-the-real-screen.md) | A tour of six stops over the real screen | accepted |

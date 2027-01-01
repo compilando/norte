@@ -1015,10 +1015,7 @@ fn start(
             // The real size is set by the renderer when it says which slot it
             // got; this is the startup one.
             tam: (80, 24),
-            env: &[(
-                norte_frontend::shell::LEVEL_VAR.into(),
-                norte_frontend::shell::next_norte_level().into(),
-            )],
+            env: &norte_frontend::shell::inner_shell_env(),
             unset: &norte_frontend::shell::agent_vars(),
         },
         norte_frontend::subshell::terminal_reply,

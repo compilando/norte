@@ -380,6 +380,18 @@ async fn show_me_around_finishes_then_tours() {
     .await;
     assert!(t.title.starts_with("1/6"), "{t:?}");
     assert!(toml_de(root.path()).is_some(), "the welcome wrote first");
+    // One sentence for the whole welcome, not "<title> saved: false" for
+    // its last write.
+    let done =
+        [norte_i18n::Lang::En, norte_i18n::Lang::Es].map(|l| norte_i18n::t_in(l, "wizard-done"));
+    snapshot_until(&h, &mut sub, "the welcome's saved message", |s| {
+        s.status
+            .message
+            .as_ref()
+            .filter(|m| done.contains(m))
+            .map(drop)
+    })
+    .await;
 }
 
 /// Whether the welcome now shows `at`. Settled and drained first: a

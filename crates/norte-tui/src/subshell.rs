@@ -146,10 +146,10 @@ impl Subshell {
         // The child knows it is INSIDE norte, like a suspension's does: it
         // is the same `NORTE_LEVEL` contract and the reader's prompt reads
         // it.
-        cmd.env(
-            norte_frontend::shell::LEVEL_VAR,
-            norte_frontend::shell::next_norte_level(),
-        );
+        // With the reader's `SHELL`, not an agent's (`inner_shell_env`).
+        for (k, v) in norte_frontend::shell::inner_shell_env() {
+            cmd.env(k, v);
+        }
         // The reader's shell, not an agent's (`scrub_child_env`).
         for name in norte_frontend::shell::agent_vars() {
             cmd.env_remove(name);

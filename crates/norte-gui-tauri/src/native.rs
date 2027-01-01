@@ -528,6 +528,7 @@ fn run(argv: &[Vec<u8>], cwd: Option<&[u8]>) -> Ran {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    norte_frontend::shell::scrub_child_env(&mut cmd);
     if let Some(d) = cwd {
         cmd.current_dir(d);
     }

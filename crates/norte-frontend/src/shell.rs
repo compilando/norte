@@ -194,14 +194,17 @@ pub const LEVEL_VAR: &str = "NORTE_LEVEL";
 #[must_use]
 pub fn login_shell() -> std::path::PathBuf {
     // Read ONCE per process: a login shell does not change under a running
-    // program, and callers sit on async paths — one small local read at the
-    // first terminal, never one per keystroke.
+    // program. The first caller may be on an async path (the command box);
+    // a deliberate exception to rule 2 — one small local read per process,
+    // never one per keystroke.
     #[cfg(unix)]
     {
         static PASSWD: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
         if let Some(shell) = PASSWD.get_or_init(|| {
             let uid = current_uid()?;
-            passwd_shell(&std::fs::read("/etc/passwd").ok()?, uid)
+            // A shell passwd names but the system lacks (a container, an
+            // uninstalled one) would fail every terminal: `$SHELL` then.
+            passwd_shell(&std::fs::read("/etc/passwd").ok()?, uid).filter(|s| s.is_file())
         }) {
             return shell.clone();
         }
@@ -210,7 +213,7 @@ pub fn login_shell() -> std::path::PathBuf {
     login_shell_from(std::env::var_os(var).as_deref())
 }
 
-/// The real uid without `unsafe` (rule 5): `/proc/self` belongs to it.
+/// The effective uid without `unsafe` (rule 5): `/proc/self` belongs to it.
 /// `None` where there is no `/proc` (macOS), and `$SHELL` decides there.
 #[cfg(unix)]
 fn current_uid() -> Option<u32> {
@@ -230,6 +233,7 @@ pub fn passwd_shell(passwd: &[u8], uid: u32) -> Option<std::path::PathBuf> {
         fields.nth(2) == Some(want.as_bytes())
     })?;
     let shell = line.split(|b| *b == b':').nth(6)?;
+    let shell = shell.strip_suffix(b"\r").unwrap_or(shell);
     if shell.first() != Some(&b'/') {
         return None;
     }
@@ -254,20 +258,28 @@ pub fn passwd_shell(passwd: &[u8], uid: u32) -> Option<std::path::PathBuf> {
 /// tell its own children apart. A program norte launches is the reader's,
 /// not the agent's: a shell that inherited `CLAUDECODE` behaves as if an
 /// agent were driving it (prompts, hooks, tools that change mode).
+///
+/// Hygiene, not a boundary: a hostile parent controls far more of the
+/// environment (`PATH`, `LD_PRELOAD`) than any list can scrub.
 pub const AGENT_VAR_PREFIXES: [&str; 2] = ["CLAUDECODE", "CLAUDE_CODE_"];
 
-/// Of `names`, the ones a launched program must not inherit.
+/// Of `names`, the ones a launched program must not inherit: the agent's
+/// markers, and only when `CLAUDECODE` says an agent is there — without
+/// it, a `CLAUDE_CODE_*` is a setting the reader exported themselves.
 #[must_use]
 pub fn agent_vars_from(
     names: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Vec<std::ffi::OsString> {
-    names
+    let starts = |n: &std::ffi::OsString, p: &str| n.as_encoded_bytes().starts_with(p.as_bytes());
+    let marked: Vec<_> = names
         .into_iter()
-        .filter(|n| {
-            n.to_str()
-                .is_some_and(|n| AGENT_VAR_PREFIXES.iter().any(|p| n.starts_with(p)))
-        })
-        .collect()
+        .filter(|n| AGENT_VAR_PREFIXES.iter().any(|p| starts(n, p)))
+        .collect();
+    if marked.iter().any(|n| starts(n, AGENT_VAR_PREFIXES[0])) {
+        marked
+    } else {
+        Vec::new()
+    }
 }
 
 /// The agent variables in norte's own environment: what
@@ -276,6 +288,18 @@ pub fn agent_vars_from(
 #[must_use]
 pub fn agent_vars() -> Vec<std::ffi::OsString> {
     agent_vars_from(std::env::vars_os().map(|(k, _)| k))
+}
+
+/// The variables a shell norte starts in its OWN terminal gets: the
+/// `NORTE_LEVEL` contract and, on unix, `SHELL` set to the reader's
+/// [`login_shell`] — what tmux or `:sh` inside it start.
+#[must_use]
+pub fn inner_shell_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let mut env = vec![(LEVEL_VAR.into(), next_norte_level().into())];
+    if cfg!(unix) {
+        env.push(("SHELL".into(), login_shell().into_os_string()));
+    }
+    env
 }
 
 /// Prepares the environment of a program norte launches for the reader (a
@@ -1105,6 +1129,22 @@ pub fn spawn_detached(
     args: &[std::ffi::OsString],
     cwd: &std::path::Path,
 ) -> std::io::Result<()> {
+    let mut child = detached_command(program, args, cwd).spawn()?;
+    // A reaper that cannot be created costs one zombie, not a crash.
+    let _ = std::thread::Builder::new()
+        .name("norte-reap".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(())
+}
+
+/// The command [`spawn_detached`] starts, scrubbed like every launch.
+fn detached_command(
+    program: &std::path::Path,
+    args: &[std::ffi::OsString],
+    cwd: &std::path::Path,
+) -> std::process::Command {
     use std::process::Stdio;
     let mut cmd = std::process::Command::new(program);
     cmd.args(args)
@@ -1112,6 +1152,7 @@ pub fn spawn_detached(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    scrub_child_env(&mut cmd);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
@@ -1123,14 +1164,7 @@ pub fn spawn_detached(
         const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
         cmd.creation_flags(CREATE_NEW_CONSOLE);
     }
-    let mut child = cmd.spawn()?;
-    // A reaper that cannot be created costs one zombie, not a crash.
-    let _ = std::thread::Builder::new()
-        .name("norte-reap".into())
-        .spawn(move || {
-            let _ = child.wait();
-        });
-    Ok(())
+    cmd
 }
 
 /// Testable core of [`has_desktop`]; `var` reads one environment variable.
@@ -1330,6 +1364,42 @@ mod child_env_tests {
                 OsString::from("CLAUDECODE"),
                 "CLAUDE_CODE_ENTRYPOINT".into()
             ]
+        );
+    }
+
+    /// Without `CLAUDECODE` no agent started norte: a `CLAUDE_CODE_*` the
+    /// reader exported themselves (`CLAUDE_CODE_USE_BEDROCK`) is theirs.
+    #[test]
+    fn the_readers_own_settings_stay_when_no_agent_started_norte() {
+        let names = ["CLAUDE_CODE_USE_BEDROCK", "PATH"].map(OsString::from);
+        assert!(agent_vars_from(names).is_empty());
+    }
+
+    /// A passwd written with CRLF still names the shell, without the `\r`.
+    #[test]
+    fn a_crlf_passwd_names_the_shell() {
+        assert_eq!(
+            passwd_shell(b"oscar:x:1000:1000::/home/oscar:/usr/bin/fish\r\n", 1000),
+            Some(std::path::PathBuf::from("/usr/bin/fish"))
+        );
+    }
+
+    /// A detached launch (the terminal-here path) is scrubbed too: it
+    /// carries the login shell as `SHELL`.
+    #[cfg(unix)]
+    #[test]
+    fn a_detached_launch_is_scrubbed() {
+        let cmd = detached_command(
+            std::path::Path::new("/bin/true"),
+            &[],
+            std::path::Path::new("/"),
+        );
+        let shell = login_shell();
+        assert!(
+            cmd.get_envs()
+                .any(|(k, v)| k == "SHELL" && v == Some(shell.as_os_str())),
+            "{:?}",
+            cmd.get_envs().collect::<Vec<_>>()
         );
     }
 

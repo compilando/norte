@@ -27,6 +27,8 @@ pub(super) struct SettingWritten {
     /// wrote it —, so "saved" is said and the window keeps the configuration
     /// it had until it restarts.
     pub(super) result: Result<Option<norte_frontend::config::FrontendConfig>, &'static str>,
+    /// The welcome's batch: saying it is one sentence, not the last write's.
+    pub(super) from_welcome: bool,
 }
 
 /// An F11 key is NO LONGER set (or could not be removed), and the
@@ -573,30 +575,44 @@ impl State {
         write: norte_frontend::settings::PendingWrite,
         mailbox: &mpsc::Sender<Message>,
     ) -> (Option<&'static str>, Vec<BridgeEnvelope<UiUpdate>>) {
+        self.write_settings(vec![write], false, mailbox)
+    }
+
+    /// Writes `writes` in order in ONE blocking job, stopping at the first
+    /// that fails, and rereads once: one answer for the batch. The
+    /// welcome's finish goes this way — several answers racing would
+    /// reread out of order and say "<title> saved: <value>" for the last.
+    pub(super) fn write_settings(
+        &mut self,
+        writes: Vec<norte_frontend::settings::PendingWrite>,
+        from_welcome: bool,
+        mailbox: &mpsc::Sender<Message>,
+    ) -> (Option<&'static str>, Vec<BridgeEnvelope<UiUpdate>>) {
+        let Some(last) = writes.last() else {
+            return (None, Vec::new());
+        };
         let Some(dir) = self.write_dir() else {
             return (Some("host-no-config-dir"), self.say("host-no-config-dir"));
         };
+        let (name, valor) = (last.name.clone(), last.display.clone());
         let layers = self.layers_actuales();
         let mailbox = mailbox.clone();
-        let norte_frontend::settings::PendingWrite {
-            section,
-            key,
-            value,
-            name,
-            display,
-        } = write;
         tokio::task::spawn_blocking(move || {
-            let result = match norte_config::persist_set(&dir, section, &key, value) {
+            let result = writes
+                .into_iter()
+                .try_for_each(|w| {
+                    norte_config::persist_set(&dir, w.section, &w.key, w.value).map(drop)
+                })
                 // The error does NOT travel: it can carry the file's path,
                 // and what the bar says comes from the catalogue (#73). The
                 // category is enough to know what happened.
-                Err(e) => Err(io_key(&e)),
-                Ok(_) => Ok(norte_frontend::config::load(&layers).ok()),
-            };
+                .map_err(|e| io_key(&e))
+                .map(|()| norte_frontend::config::load(&layers).ok());
             let done = SettingWritten {
                 name,
-                valor: display,
+                valor,
                 result,
+                from_welcome,
             };
             let _ = mailbox.blocking_send(Message::Background(Box::new(
                 Background::SettingWritten(Box::new(done)),
@@ -622,6 +638,7 @@ impl State {
             name,
             valor,
             result,
+            from_welcome,
         } = done;
         let cfg = match result {
             Err(key) => {
@@ -654,7 +671,9 @@ impl State {
         if let Some(settings) = self.settings.as_mut() {
             settings.refresh(&self.config, self.lang);
         }
-        self.status.message = Some(clamp_display(if unapplied.is_empty() {
+        self.status.message = Some(clamp_display(if from_welcome {
+            norte_i18n::t_in(self.lang, "wizard-done")
+        } else if unapplied.is_empty() {
             norte_i18n::ta_in(
                 self.lang,
                 "msg-settings-saved",

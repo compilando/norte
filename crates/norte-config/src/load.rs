@@ -180,7 +180,7 @@ pub fn reset_keeping_favorites(dir: &Path, stamp: &str) -> std::io::Result<Optio
     use std::io::{Error, ErrorKind};
     // No directory, no file: nothing to reset — and taking the lock would
     // fail (or create the directory) for a question that has an answer.
-    if !dir.join(NORTE_TOML).exists() && !dir.exists() {
+    if !dir.exists() {
         return Ok(None);
     }
     let lock = lock_config_file(dir, NORTE_TOML)?;
@@ -239,11 +239,13 @@ pub fn reset_keeping_favorites(dir: &Path, stamp: &str) -> std::io::Result<Optio
 fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut src = std::fs::File::open(from)?;
     let perms = src.metadata()?.permissions();
-    let mut dst = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(to)?;
-    // Private before the first byte lands, not after.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Owner-only from its creation, so nobody can hold it open from the
+    // umask window; then the source's own mode, before the first byte.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut dst = options.open(to)?;
     dst.set_permissions(perms)?;
     std::io::copy(&mut src, &mut dst)?;
     dst.sync_all()

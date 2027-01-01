@@ -60,6 +60,7 @@ pub(crate) fn panel_keys(app: &App) -> bool {
         && app.search_dialog.is_none()
         && app.splash.is_none()
         && app.wizard.is_none()
+        && app.tour.is_none()
         && app.sync.is_none()
         && app.compare.is_none()
         && app.shortcuts.is_none()

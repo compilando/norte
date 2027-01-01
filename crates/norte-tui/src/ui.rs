@@ -493,7 +493,12 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
     POPUP_BOX.with(|b| b.set(None));
     draw_frame(frame, app);
     // The tour goes over the finished frame: it SHOWS the screen (ADR 0210).
-    if let Some(t) = &app.tour {
+    // Not over a question: a modal is never hidden, and it has the keys.
+    if let Some(t) = app
+        .tour
+        .as_ref()
+        .filter(|_| !crate::overlays::modal_wins(app))
+    {
         tour::draw_tour(frame, t, app);
     }
     app.painted_popup.set(POPUP_BOX.with(std::cell::Cell::get));
