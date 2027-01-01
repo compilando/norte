@@ -455,8 +455,10 @@ fn keyring_lookup(account: &str) -> Option<Secret> {
     }
 }
 
-/// Whether `e` means there is no keyring to use here at all — no backend,
-/// no D-Bus, a locked store — as opposed to one that refused this entry.
+/// Whether `e` may mean there is no keyring to use here — no backend, no
+/// D-Bus, no usable collection, a locked store — as opposed to one that
+/// refused this entry. "May": a failure on an entry the keyring holds is
+/// told apart by [`keyring_lacks`].
 fn no_keyring(e: &keyring_core::Error) -> bool {
     matches!(
         e,
@@ -472,23 +474,55 @@ fn no_keyring(e: &keyring_core::Error) -> bool {
 /// the keyring, which `resolve` reads first. The error never carries the
 /// value.
 fn keyring_store(account: &str, value: &str) -> Result<bool, ConnectError> {
-    let refused = |e: &keyring_core::Error| {
-        tracing::warn!(error = %e, "the keyring refused the key");
-        ConnectError::SecretStore("the keyring refused the key")
-    };
-    let entry = match keyring_entry(account) {
-        Ok(e) => e,
-        Err(e) if no_keyring(&e) => return Ok(false),
-        Err(e) => return Err(refused(&e)),
-    };
+    match keyring_entry(account) {
+        Ok(entry) => keyring_store_in(&entry, value),
+        Err(e) if no_keyring(&e) => Ok(false),
+        Err(e) => {
+            tracing::warn!(error = %e, "the keyring refused the key");
+            Err(ConnectError::SecretStore("the keyring refused the key"))
+        }
+    }
+}
+
+/// [`keyring_store`] over an entry already made.
+fn keyring_store_in(entry: &keyring_core::Entry, value: &str) -> Result<bool, ConnectError> {
     match entry.set_password(value) {
         Ok(()) => Ok(true),
-        Err(e) if no_keyring(&e) => {
-            tracing::debug!(error = %e, "keyring unavailable; storing in secrets.age");
-            Ok(false)
-        }
-        Err(e) => Err(refused(&e)),
+        Err(e) => store_failed(&e, || entry.get_attributes()),
     }
+}
+
+/// What a failed keyring write means. It falls back to `secrets.age` only
+/// when the keyring answers that it does not hold the entry: a locked one
+/// that does hold an older key would shadow the file, since `resolve` reads
+/// the keyring first, and the new secret would never be used.
+fn store_failed<T>(
+    e: &keyring_core::Error,
+    probe: impl FnOnce() -> keyring_core::Result<T>,
+) -> Result<bool, ConnectError> {
+    if no_keyring(e) && keyring_lacks(&probe()) {
+        tracing::debug!(error = %e, "keyring unavailable; storing in secrets.age");
+        return Ok(false);
+    }
+    tracing::warn!(error = %e, "the keyring refused the key");
+    Err(ConnectError::SecretStore(
+        if matches!(e, keyring_core::Error::NoStorageAccess(_)) {
+            "the keyring is locked: unlock it and try again"
+        } else {
+            "the keyring refused the key"
+        },
+    ))
+}
+
+/// Whether a probe of the entry answered "not there". Only `NoEntry`
+/// counts: a probe that could not ask (the bus dropped, access denied) says
+/// nothing, and reading it as "absent" is the lie these callers avoid.
+///
+/// The probe is `get_attributes`, which on the Secret Service and the
+/// macOS Keychain fetches the secret to answer, and may show an access
+/// prompt; nothing here reads or logs what it returns.
+fn keyring_lacks<T>(probe: &keyring_core::Result<T>) -> bool {
+    matches!(probe, Err(keyring_core::Error::NoEntry))
 }
 
 /// Removes `account` from the OS keyring; `true` if it was there. Only
@@ -496,21 +530,45 @@ fn keyring_store(account: &str, value: &str) -> Result<bool, ConnectError> {
 /// refused the delete (locked, a dismissed prompt) still holds the key, and
 /// saying "forgotten" then would be the lie a revocation cannot afford.
 fn keyring_delete(account: &str) -> Result<bool, ConnectError> {
-    let gone = keyring_entry(account).and_then(|e| e.delete_credential());
-    match gone {
-        Ok(()) => Ok(true),
-        Err(
-            keyring_core::Error::NoEntry
-            | keyring_core::Error::PlatformFailure(_)
-            | keyring_core::Error::NoDefaultStore,
-        ) => Ok(false),
-        Err(e) => {
-            tracing::warn!(error = %e, "the keyring refused to delete the key");
-            Err(ConnectError::SecretStore(
-                "the keyring refused to delete the key",
-            ))
+    match keyring_entry(account) {
+        Ok(entry) => keyring_delete_in(&entry),
+        // No store could be opened: no entry can be in it.
+        Err(keyring_core::Error::PlatformFailure(_) | keyring_core::Error::NoDefaultStore) => {
+            Ok(false)
         }
+        Err(e) => Err(delete_refused(&e)),
     }
+}
+
+/// [`keyring_delete`] over an entry already made.
+fn keyring_delete_in(entry: &keyring_core::Entry) -> Result<bool, ConnectError> {
+    match entry.delete_credential() {
+        Ok(()) => Ok(true),
+        Err(e) => delete_failed(&e, || entry.get_attributes()),
+    }
+}
+
+/// What a failed keyring delete means. A platform failure is "was not
+/// there" only if the probe then answers so: a failure AFTER finding the
+/// entry used to answer "was not there" while the key stayed.
+fn delete_failed<T>(
+    e: &keyring_core::Error,
+    probe: impl FnOnce() -> keyring_core::Result<T>,
+) -> Result<bool, ConnectError> {
+    let maybe_absent = match e {
+        keyring_core::Error::NoEntry => return Ok(false),
+        keyring_core::Error::PlatformFailure(_) | keyring_core::Error::NoDefaultStore => true,
+        _ => false,
+    };
+    if maybe_absent && keyring_lacks(&probe()) {
+        return Ok(false);
+    }
+    Err(delete_refused(e))
+}
+
+fn delete_refused(e: &keyring_core::Error) -> ConnectError {
+    tracing::warn!(error = %e, "the keyring refused to delete the key");
+    ConnectError::SecretStore("the keyring refused to delete the key")
 }
 
 /// Removes `conn` from `secrets.age`; `true` if it was there. No file = no
@@ -679,6 +737,86 @@ mod tests {
             .and_then(|e| e.get_password())
             .expect("the anchor in the keyring");
         assert!(decode_anchor_key(&hexed).is_some(), "the anchor decodes");
+    }
+
+    /// An entry in a private mock store (never the developer's keyring),
+    /// and its mock, to make the next call fail.
+    fn mock_entry(account: &str) -> keyring_core::Entry {
+        let store: std::sync::Arc<keyring_core::CredentialStore> =
+            keyring_core::mock::Store::new().expect("mock store");
+        keyring_core::Entry::new_in_store(&store, KEYRING_SERVICE, account).expect("entry")
+    }
+
+    fn fail_next(entry: &keyring_core::Entry, err: keyring_core::Error) {
+        let mock: &keyring_core::mock::Cred = entry.as_any().downcast_ref().expect("a mock");
+        mock.set_error(err);
+    }
+
+    fn platform() -> keyring_core::Error {
+        keyring_core::Error::PlatformFailure("mock".into())
+    }
+
+    /// A platform failure while DELETING an entry the keyring holds is a
+    /// refusal, not "was not there": the key stays, and saying it was
+    /// forgotten is what a revocation cannot afford. Without an entry, the
+    /// same failure still reads as "was not there".
+    #[test]
+    fn a_failed_delete_of_a_held_key_is_not_was_not_there() {
+        let held = mock_entry("held");
+        held.set_password("s3cret").expect("set");
+        fail_next(&held, platform());
+        assert!(keyring_delete_in(&held).is_err(), "the key is still there");
+        assert!(
+            keyring_delete_in(&held).expect("deleted"),
+            "and then it goes"
+        );
+
+        let absent = mock_entry("absent");
+        fail_next(&absent, platform());
+        assert!(!keyring_delete_in(&absent).expect("nothing to delete"));
+    }
+
+    /// A probe that could not ASK says nothing: when the delete and the
+    /// probe both fail (the bus dropped), the answer is a refusal, never
+    /// "was not there".
+    #[test]
+    fn a_probe_that_fails_too_is_not_absence() {
+        let probe_fails = || -> keyring_core::Result<()> { Err(platform()) };
+        assert!(delete_failed(&platform(), probe_fails).is_err());
+        assert!(store_failed(&platform(), probe_fails).is_err());
+        let locked = keyring_core::Error::NoStorageAccess("mock".into());
+        assert!(store_failed(&locked, probe_fails).is_err());
+    }
+
+    /// A keyring that cannot take the key falls back to the file only if
+    /// it answers that it does not hold the entry; one holding an older
+    /// key, locked or failing, refuses, or that key would shadow the file.
+    #[test]
+    fn a_keyring_that_holds_an_older_key_refuses_the_store() {
+        let empty = mock_entry("locked-empty");
+        fail_next(&empty, keyring_core::Error::NoStorageAccess("mock".into()));
+        assert!(
+            !keyring_store_in(&empty, "new").expect("falls back"),
+            "locked and empty (no `default` collection, headless): the file"
+        );
+
+        let gone = mock_entry("no-keyring");
+        fail_next(&gone, platform());
+        assert!(!keyring_store_in(&gone, "new").expect("falls back"));
+
+        for err in [
+            platform(),
+            keyring_core::Error::NoStorageAccess("mock".into()),
+        ] {
+            let older = mock_entry("older");
+            older.set_password("old").expect("set");
+            fail_next(&older, err);
+            assert!(
+                keyring_store_in(&older, "new").is_err(),
+                "the old one would win"
+            );
+            assert!(keyring_store_in(&older, "new").expect("stored"));
+        }
     }
 
     #[test]
