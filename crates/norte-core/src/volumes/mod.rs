@@ -280,6 +280,29 @@ pub enum Error {
     MountTable(#[from] std::io::Error),
 }
 
+/// Unmounts the REMOVABLE volume mounted at `mount` and powers its drive
+/// off (`host.eject`, ADR 0208). Linux only, through `udisksctl`. `true`
+/// when the drive was powered off; `false` when it is unmounted but still
+/// on (another part of it is mounted, or the reader refused).
+///
+/// # Errors
+/// `NotFound` (not in the mount table), `Unsupported` (not removable, not
+/// a device, FUSE, another OS, no `UDisks`), `Busy` (something has it
+/// open), `PermissionDenied` (the system's policy refused this session),
+/// `ProviderUnavailable` (timed out), `Io` otherwise.
+#[tracing::instrument(level = "debug", skip_all)]
+pub async fn eject(mount: &VPath) -> Result<bool, norte_proto::Error> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::eject(mount).await
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = mount;
+        Err(norte_proto::Error::Unsupported)
+    }
+}
+
 /// Every volume the host mounts. `include_pseudo` is the picker's "show
 /// everything" toggle (design §E); with it `false`, anything in
 /// [`PSEUDO_FS`] is left out.

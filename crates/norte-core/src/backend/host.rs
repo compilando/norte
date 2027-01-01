@@ -58,6 +58,18 @@ impl Backend {
         }
     }
 
+    /// Unmounts and powers off the removable volume at `mount`
+    /// (`host.eject`, ADR 0208); `true` if it was powered off.
+    ///
+    /// # Errors
+    /// Protocol taxonomy; see [`crate::volumes::eject`].
+    pub async fn eject(&self, mount: &VPath) -> Result<bool, Error> {
+        match self {
+            Self::Embedded(_) => crate::volumes::eject(mount).await,
+            Self::Remote(r) => r.eject(mount).await,
+        }
+    }
+
     /// The DAEMON's log from `cursor` (`log.tail`, 0.65.0, #328, ADR 0092).
     ///
     /// `cursor: None` means "give me whatever there is" and is NOT the same

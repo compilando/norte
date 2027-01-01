@@ -1448,7 +1448,7 @@ fn current_version_window() {
     // 1.3.0: `ApprovalDetail::organize` (#432). A 1.2 client ignores it and
     // shows the flat path list; a 1.2 daemon does not negotiate with a 1.3
     // client.
-    // 1.4.0: `fs.symlink`. A 1.3 client never asks; a 1.3 daemon does not
+    // 1.4.0: `fs.symlink`, `host.eject`. A 1.3 client never asks; a 1.3 daemon does not
     // negotiate with a 1.4 client.
     assert!(version_compatible(PROTOCOL_VERSION, "1.4.2"), "N");
     assert!(version_compatible(PROTOCOL_VERSION, "1.3.0"), "N-1");

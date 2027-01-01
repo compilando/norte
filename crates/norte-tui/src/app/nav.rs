@@ -367,6 +367,41 @@ impl App {
         }
     }
 
+    /// `dialog.remove` over a volume: asks whether to eject it (ADR 0208).
+    pub fn nav_popup_ask_eject(&mut self) {
+        if let Some(p) = &mut self.nav_popup {
+            let shown = p
+                .selected()
+                .filter(|it| it.target.is_some())
+                .map(|it| it.display.clone());
+            p.confirm_remove = shown;
+        }
+    }
+
+    /// Starts ejecting `mount` in the background, unless one is running.
+    pub fn start_eject(&mut self, backend: &norte_core::backend::Backend, mount: VPath) {
+        if self.eject.as_ref().is_some_and(|e| !e.handle.is_finished()) {
+            self.message = Some(t("volume-eject-running"));
+            return;
+        }
+        let b = backend.clone();
+        let m = mount.clone();
+        let handle = tokio::spawn(async move { b.eject(&m).await });
+        self.eject = Some(crate::app::Eject { mount, handle });
+        self.message = Some(t("volume-ejecting"));
+    }
+
+    /// The ejection that ended, if one did.
+    pub fn take_finished_eject(&mut self) -> Option<(VPath, Result<bool, norte_proto::Error>)> {
+        if !self.eject.as_ref()?.handle.is_finished() {
+            return None;
+        }
+        let e = self.eject.take()?;
+        let res = futures::FutureExt::now_or_never(e.handle)?
+            .unwrap_or(Err(norte_proto::Error::Io { retryable: false }));
+        Some((e.mount, res))
+    }
+
     /// The favorites list with the cursor on `name` and its removal already
     /// asked: how a context menu's "remove" gets the same question.
     pub fn open_hotlist_confirm_remove(&mut self, name: &str) {

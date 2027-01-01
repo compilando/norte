@@ -395,8 +395,10 @@ pub(crate) struct Selector {
 /// Which list a picker is, as far as its verbs are concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SelectorKind {
-    /// Volumes, connections: they are chosen and nothing more.
+    /// Connections: they are chosen and nothing more.
     Other,
+    /// Volumes: chosen, and a removable one ejected (ADR 0208).
+    Volumes,
     /// Favorites: they are added and removed (#309).
     Hotlist,
     /// A slot's history: it is removed and cleared.
@@ -467,7 +469,7 @@ impl Selector {
             empty_key: "picker-volumes-loading",
             title,
             slot,
-            kind: SelectorKind::Other,
+            kind: SelectorKind::Volumes,
             filter: None,
         }
     }
@@ -808,6 +810,20 @@ impl Selector {
     /// A history list's filter, if it is being filtered.
     pub(crate) fn filter(&self) -> Option<&str> {
         self.filter.as_deref()
+    }
+
+    /// The volume under the cursor, in the volumes list: its mount point and
+    /// its painted label and that label's hostile mark, for the question.
+    pub(crate) fn volume_under_cursor(&self) -> Option<(VPath, String, bool)> {
+        if self.kind != SelectorKind::Volumes {
+            return None;
+        }
+        let row = self.rows.get(self.cursor)?;
+        Some((
+            row.destination.clone()?,
+            row.view.label.clone(),
+            row.view.hostile,
+        ))
     }
 
     /// The cursor row's RAW NAME, unpainted.

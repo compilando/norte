@@ -186,6 +186,19 @@ inside the picker toggles between the everyday list and every mount the host
 has, system filesystems included, and the footer says which one you are
 looking at.
 
+## Ejecting a drive
+
+On Linux, the key that removes a favorite from its list ejects the highlighted
+volume from this one: it asks first, and Enter cancels — only the approval key
+(`y`) ejects. Ejecting unmounts the drive and powers it off through UDisks, the
+way the desktop does, and takes a few seconds or, with a lot still to write,
+minutes: keep working meanwhile, and pull it out when the status line says you
+can. A pane that was inside goes to the folder that held it. If another
+part of the same drive is still mounted, the volume is unmounted but the drive
+stays on, and the status line says not to pull it out yet. Only removable
+drives can be ejected; a fixed disk, a network mount or a drive something still
+has open says so and stays where it was.
+
 # Arranging the screen
 
 Panels can be resized and closed. {{cmd:layout.grow}} and

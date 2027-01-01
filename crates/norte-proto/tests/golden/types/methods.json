@@ -1311,6 +1311,12 @@
     "request_id": 3
   },
   "grant_scope_result": {},
+  "host_eject_params": {
+    "mount": "file:///media/USB-%FF"
+  },
+  "host_eject_result": {
+    "powered_off": true
+  },
   "host_volumes_params": {
     "include_pseudo": false
   },

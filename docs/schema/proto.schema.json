@@ -4956,6 +4956,30 @@
       "description": "Result of [`POLICY_GRANT_SCOPE`].",
       "type": "object"
     },
+    "HostEjectParams": {
+      "description": "Params of [`HOST_EJECT`] (1.4.0).\n\n```\nuse norte_proto::methods::HostEjectParams;\nlet p: HostEjectParams =\n    serde_json::from_str(r#\"{\"mount\":\"file:///run/media/u/USB\"}\"#).expect(\"params\");\nassert_eq!(p.mount.file_name().expect(\"name\").as_bytes(), b\"USB\");\n```",
+      "properties": {
+        "mount": {
+          "$ref": "#/$defs/VPath",
+          "description": "The volume's mount point, as [`Volume::mount`] gave it."
+        }
+      },
+      "required": [
+        "mount"
+      ],
+      "type": "object"
+    },
+    "HostEjectResult": {
+      "description": "Result of [`HOST_EJECT`].\n\n```\nuse norte_proto::methods::HostEjectResult;\nlet r: HostEjectResult = serde_json::from_str(r#\"{\"powered_off\":true}\"#).expect(\"wire\");\nassert!(r.powered_off);\n```",
+      "properties": {
+        "powered_off": {
+          "default": false,
+          "description": "The drive was powered off, so it can be pulled out. `false`: the\nvolume is unmounted but the drive is still on — another part of it\nis mounted, or the reader refused — and pulling it is not yet safe.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "HostVolumesParams": {
       "description": "Params of [`HOST_VOLUMES`].",
       "properties": {
@@ -9264,6 +9288,12 @@
     "grant_scope_result": {
       "$ref": "#/$defs/GrantScopeResult"
     },
+    "host_eject_params": {
+      "$ref": "#/$defs/HostEjectParams"
+    },
+    "host_eject_result": {
+      "$ref": "#/$defs/HostEjectResult"
+    },
     "host_volumes_params": {
       "$ref": "#/$defs/HostVolumesParams"
     },
@@ -9749,6 +9779,8 @@
     "grant_scope_params",
     "grant_scope_result",
     "host_volumes_params",
+    "host_eject_params",
+    "host_eject_result",
     "host_volumes_result",
     "connection_entry",
     "connection_list_result",

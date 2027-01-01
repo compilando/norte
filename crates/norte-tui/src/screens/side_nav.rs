@@ -533,7 +533,7 @@ pub async fn on_nav_popup_key(
     };
     let kind = popup.kind;
     if popup.confirm_remove.is_some() {
-        confirm_remove_key(app, resolver, mods, code).await;
+        confirm_remove_key(app, backend, resolver, mods, code).await;
         return Cd::Cancelled;
     }
     // SHIFT passes through (uppercase arrives as Char+SHIFT); ctrl/alt do
@@ -580,6 +580,8 @@ pub async fn on_nav_popup_key(
             app.nav_popup_open_name_input();
         }
         "dialog.remove" if kind == NavPopupKind::Hotlist => app.nav_popup_ask_remove(),
+        // ADR 0208: in the volumes list, removing a volume is ejecting it.
+        "dialog.remove" if kind == NavPopupKind::Volumes => app.nav_popup_ask_eject(),
         // The favorites list's add row: Enter names the folder, it does not
         // navigate.
         "dialog.confirm" if app.nav_popup_on_add_row() => app.nav_popup_open_name_input(),
@@ -673,6 +675,7 @@ async fn confirm_nav_popup(
 /// on it.
 async fn confirm_remove_key(
     app: &mut App,
+    backend: &Backend,
     resolver: &mut Resolver,
     mods: KeyModifiers,
     code: KeyCode,
@@ -681,9 +684,61 @@ async fn confirm_remove_key(
         matches!(resolver.push(c), Resolution::Run { command, .. } if command == "dialog.approve")
     });
     resolver.reset();
-    let name = app.nav_popup.as_mut().and_then(|p| p.confirm_remove.take());
+    let Some(popup) = app.nav_popup.as_mut() else {
+        return;
+    };
+    let name = popup.confirm_remove.take();
+    if popup.kind == NavPopupKind::Volumes {
+        let mount = popup.selected().and_then(|it| it.target.clone());
+        if approve && let Some(mount) = mount {
+            app.nav_popup = None;
+            app.start_eject(backend, mount);
+        }
+        return;
+    }
     if approve && let Some(name) = name {
         hotlist_remove(app, &name).await;
+    }
+}
+
+/// A finished ejection, if one finished (ADR 0208): say how it went and,
+/// when it went, take every pane that was inside the volume to the folder
+/// that held it.
+pub async fn after_eject(
+    app: &mut App,
+    backend: &Backend,
+    events: &mut crate::console::Console<'_>,
+) {
+    let Some((mount, res)) = app.take_finished_eject() else {
+        return;
+    };
+    match res {
+        Ok(powered_off) => {
+            let out = mount.parent().unwrap_or_else(|| mount.clone());
+            for i in 0..app.panes.len() {
+                if norte_proto::methods::RelPath::under(&mount, app.panes[i].dir()).is_some() {
+                    let _ = crate::navigate::cd_in(
+                        app,
+                        backend,
+                        events,
+                        i,
+                        out.clone(),
+                        crate::app::Trail::Record,
+                    )
+                    .await;
+                }
+            }
+            app.message = Some(norte_i18n::t(if powered_off {
+                "volume-ejected"
+            } else {
+                "volume-unmounted-still-on"
+            }));
+        }
+        Err(norte_proto::Error::Busy) => app.message = Some(norte_i18n::t("volume-eject-busy")),
+        Err(norte_proto::Error::Unsupported) => {
+            app.message = Some(norte_i18n::t("volume-eject-unsupported"));
+        }
+        Err(e) => app.message = Some(crate::app::error_message(&e)),
     }
 }
 

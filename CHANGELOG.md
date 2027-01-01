@@ -19,6 +19,14 @@ independently through `PROTOCOL_VERSION`.
   refused, and `symlink` cannot be granted in a scope (ADR 0207). A
   `policy.toml` rule with no `op` now also covers `symlink`. The task
   board calls a creation "create" instead of "create file".
+- **Ejecting a drive from the volumes list (Linux).** The key that
+  removes a favorite (`d`/`Delete` in most presets) ejects the
+  highlighted removable drive: it asks first and Enter cancels. It
+  unmounts and powers off through UDisks, runs in the background, and the
+  status line says when the drive can be pulled out. A pane inside moves
+  to the folder that held it. Fixed disks, network mounts and other
+  systems say they cannot. Protocol 1.4.0 adds `host.eject`, for the
+  human only (ADR 0208).
 - **Copying a folder now warns when it will not fit.** The space warning
   in the copy/move confirmation only knew files, because a folder's size
   is not in the listing. Now the dialog counts the folders while you read

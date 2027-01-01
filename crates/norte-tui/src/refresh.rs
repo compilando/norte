@@ -64,6 +64,7 @@ pub async fn on_tick(
     events: &mut crate::console::Console<'_>,
 ) -> [bool; 2] {
     app.poll_space_count();
+    crate::screens::after_eject(app, backend, events).await;
     let finished = app.board.tick(app.now_ms());
     // Every tick, not just when something finishes: the row that expires
     // finished on a PREVIOUS tick, so hanging `finished`'s cleanup off it

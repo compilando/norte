@@ -2653,6 +2653,9 @@ fn is_cancelable(method: &str) -> bool {
             | methods::FS_MKDIR
             | methods::FS_CREATE
             | methods::FS_SYMLINK
+            // ADR 0208: waits on the system's flush for minutes; withdrawing
+            // it stops waiting (the child is killed on drop).
+            | methods::HOST_EJECT
             // #314: gates the WHOLE batch before touching anything, so it can
             // be left suspended in an Ask just like a mkdir.
             | methods::FS_SET_MODE
@@ -3143,6 +3146,20 @@ async fn dispatch(req: Request, conn_id: u64, conn: &mut ConnState, shared: &Arc
                     .or_else(|| Some(serde_json::json!({}))),
             )?;
             handle_host_volumes(p).await
+        }
+        // 1.4.0 (ADR 0208): the human's removable media, same gate as the
+        // listing that named it.
+        methods::HOST_EJECT => {
+            if !matches!(conn.actor, Actor::User) {
+                return Err(RpcError::from(norte_proto::Error::PolicyDenied {
+                    rule: "not-approved".into(),
+                }));
+            }
+            let p: methods::HostEjectParams = parse_params(req.params)?;
+            let powered_off = crate::volumes::eject(&p.mount)
+                .await
+                .map_err(RpcError::from)?;
+            to_value(&methods::HostEjectResult { powered_off })
         }
         // `connection.list` (0.56.0, #264): the names from
         // `connections.toml`, so a frontend can offer a selector without

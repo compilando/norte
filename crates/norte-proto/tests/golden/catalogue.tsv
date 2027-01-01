@@ -49,6 +49,7 @@ fs.search	Request	Stream	methods::FsSearchParams	methods::FsTaskResult	search.hi
 fs.set_mode	Request	Task	methods::FsSetModeParams	methods::FsTaskResult	
 fs.stat	Request	Direct	methods::FsStatParams	methods::FsStatResult	
 fs.symlink	Request	Task	methods::FsSymlinkParams	methods::FsTaskResult	
+host.eject	Request	Direct	methods::HostEjectParams	methods::HostEjectResult	
 host.volumes	Request	Direct	methods::HostVolumesParams	methods::HostVolumesResult	
 index.build	Request	Task	methods::IndexBuildParams	methods::FsTaskResult	
 index.embed	Request	Task	methods::IndexEmbedParams	methods::FsTaskResult	

@@ -556,6 +556,8 @@ pub struct Fake {
     pub created: std::sync::Mutex<Vec<VPath>>,
     /// The links asked for (`fs.symlink`), as `(link, target)`.
     pub links: std::sync::Mutex<Vec<(VPath, VPath)>>,
+    /// The mount points asked to be ejected (`host.eject`).
+    pub ejected: std::sync::Mutex<Vec<VPath>>,
     /// The turn an `ai.run` ends with (ADR 0186, 0199); `None` =
     /// `Unsupported`, like a daemon with no assistant.
     pub ai_turn: Option<norte_proto::methods::AiChatTurn>,
@@ -2418,6 +2420,11 @@ impl HostBackend for Fake {
                 foreign: false,
             })
         })
+    }
+
+    fn eject(&self, mount: VPath) -> BoxFuture<'static, Result<bool, Error>> {
+        self.ejected.lock().expect("ejected").push(mount);
+        Box::pin(async { Ok(true) })
     }
 
     fn symlink(&self, link: VPath, target: VPath) -> BoxFuture<'static, Result<HostTask, Error>> {

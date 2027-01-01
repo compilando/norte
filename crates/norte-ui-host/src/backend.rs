@@ -134,6 +134,11 @@ pub trait HostBackend: Send + Sync + 'static {
     /// (`fs.symlink`, protocol 1.4.0). Fails if `link` exists.
     fn symlink(&self, link: VPath, target: VPath) -> BoxFuture<'static, Result<HostTask, Error>>;
 
+    /// Unmounts and powers off the removable volume mounted at `mount`
+    /// (`host.eject`, protocol 1.4.0, ADR 0208). May take minutes. `true`
+    /// if the drive was powered off and can be pulled out.
+    fn eject(&self, mount: VPath) -> BoxFuture<'static, Result<bool, Error>>;
+
     /// Computes the sha256 of a batch's CONTENT, as a Task (#311).
     ///
     /// The digests do NOT come back here: they do not fit in a Task's
@@ -1181,6 +1186,11 @@ impl HostBackend for norte_client::RemoteBackend {
                 foreign: false,
             })
         })
+    }
+
+    fn eject(&self, mount: VPath) -> BoxFuture<'static, Result<bool, Error>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.eject(&mount).await })
     }
 
     fn symlink(&self, link: VPath, target: VPath) -> BoxFuture<'static, Result<HostTask, Error>> {

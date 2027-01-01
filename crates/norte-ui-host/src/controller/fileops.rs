@@ -1159,6 +1159,9 @@ impl State {
                         | Pending::CreateFile { .. }
                         | Pending::Decide { .. }
                         | Pending::Rename { .. }
+                        // Ejecting changes no file, but it takes a disk away
+                        // from everything else on the machine.
+                        | Pending::Eject { .. }
                         // Granting capabilities is the security decision of
                         // the extensions system: a window declaring itself
                         // read-only does not make it.

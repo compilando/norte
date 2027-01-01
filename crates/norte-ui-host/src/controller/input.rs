@@ -95,7 +95,10 @@ impl State {
         let chosen = match verb {
             // Enter over "remove this favorite?" CANCELS (see the pending).
             Some("dialog.confirm")
-                if matches!(d.on_confirm, Some(Pending::RemoveFavorite { .. })) =>
+                if matches!(
+                    d.on_confirm,
+                    Some(Pending::RemoveFavorite { .. } | Pending::Eject { .. })
+                ) =>
             {
                 d.vista.choices.iter().find(|c| c.id == "cancel")
             }

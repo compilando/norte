@@ -1538,7 +1538,11 @@ use crate::{
 /// rules: it is NOT grantable in [`RequestScopeParams::ops`], where a 1.4
 /// daemon drops it like any unknown name (fail-closed).
 ///
-/// A **1.3 client against a 1.4 daemon** loses nothing: it never asks, and
+/// New method [`HOST_EJECT`] ([`HostEjectParams`] → [`HostEjectResult`]):
+/// unmount and power off a removable volume (ADR 0208).
+///
+/// A **1.3 client against a 1.4 daemon** loses nothing: it never asks for a
+/// link or an eject, and
 /// an approval naming `symlink` is painted with the raw name. A **1.4
 /// client against a 1.3 daemon** does not negotiate
 /// ([`version_compatible`]).
@@ -1601,6 +1605,35 @@ pub const FS_CAPABILITIES: &str = "fs.capabilities";
 /// (`agent_session` in `initialize`) sees it as `Error::PolicyDenied` —
 /// information a path scope needs for nothing (design §C).
 pub const HOST_VOLUMES: &str = "host.volumes";
+/// `host.eject` — unmounts a REMOVABLE volume and powers its drive off, so
+/// it can be pulled out (1.4.0, ADR 0208). Linux only, through `UDisks`
+/// (`udisksctl`), the way the desktop does it: no root, no prompt.
+///
+/// `mount` is a [`Volume::mount`] from [`HOST_VOLUMES`]. Only a `User`
+/// connection may ask (`PolicyDenied` otherwise, like the listing). A mount
+/// that is not in the table is `NotFound`; one that is not
+/// [`VolumeKind::Removable`], another OS, or a host without `UDisks` is
+/// `Unsupported`; a volume something still has open is `Busy` and stays
+/// mounted; one the system's policy will not let this session unmount is
+/// `PermissionDenied`. Success is read from the mount table, not from the
+/// tool's words. The drive is powered off only when nothing else of it is
+/// still mounted, and [`HostEjectResult::powered_off`] says whether it was:
+/// only then may the human be told to pull it out. Asking again once it
+/// left answers `NotFound`.
+///
+/// Not a Task: an unmount cannot be stopped halfway and reports no
+/// progress. It answers when the system has flushed the volume (the whole
+/// call within [`HOST_EJECT_TIMEOUT_SECS`]). `Cancelled` and
+/// `ProviderUnavailable` do NOT mean it stayed mounted: the system may
+/// still finish, so list the volumes again. Nothing is journaled: no file
+/// changes, and plugging the drive back in is the undo. It holds the
+/// connection it travels on for as long as it takes, so a client sends it
+/// on one of its own.
+pub const HOST_EJECT: &str = "host.eject";
+/// How long [`HOST_EJECT`] waits for the system to flush and unmount before
+/// answering `ProviderUnavailable`: a slow USB stick with a large write
+/// cache can take minutes.
+pub const HOST_EJECT_TIMEOUT_SECS: u64 = 300;
 
 /// `connection.list` — the NAMED connections the daemon has configured
 /// (0.56.0, #264): `(name, url)` in alphabetical order.
@@ -6958,6 +6991,52 @@ pub struct HostVolumesParams {
     /// default), a [`Volume`] classified [`VolumeKind::Pseudo`] is left out.
     #[serde(default)]
     pub include_pseudo: bool,
+}
+
+/// Params of [`HOST_EJECT`] (1.4.0).
+///
+/// ```
+/// use norte_proto::methods::HostEjectParams;
+/// let p: HostEjectParams =
+///     serde_json::from_str(r#"{"mount":"file:///run/media/u/USB"}"#).expect("params");
+/// assert_eq!(p.mount.file_name().expect("name").as_bytes(), b"USB");
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostEjectParams {
+    /// The volume's mount point, as [`Volume::mount`] gave it.
+    pub mount: VPath,
+}
+
+impl HostEjectParams {
+    /// The params for one volume, every later field at its default.
+    ///
+    /// ```
+    /// use norte_proto::{VPath, methods::HostEjectParams};
+    /// let m = VPath::parse("file:///media/usb").expect("wire");
+    /// assert_eq!(HostEjectParams::new(m.clone()).mount, m);
+    /// ```
+    #[must_use]
+    pub fn new(mount: VPath) -> Self {
+        Self { mount }
+    }
+}
+
+/// Result of [`HOST_EJECT`].
+///
+/// ```
+/// use norte_proto::methods::HostEjectResult;
+/// let r: HostEjectResult = serde_json::from_str(r#"{"powered_off":true}"#).expect("wire");
+/// assert!(r.powered_off);
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostEjectResult {
+    /// The drive was powered off, so it can be pulled out. `false`: the
+    /// volume is unmounted but the drive is still on — another part of it
+    /// is mounted, or the reader refused — and pulling it is not yet safe.
+    #[serde(default)]
+    pub powered_off: bool,
 }
 
 /// Result of [`HOST_VOLUMES`].

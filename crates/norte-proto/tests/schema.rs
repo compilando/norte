@@ -102,6 +102,8 @@ struct ProtocolSchema {
     grant_scope_params: GrantScopeParams,
     grant_scope_result: GrantScopeResult,
     host_volumes_params: HostVolumesParams,
+    host_eject_params: HostEjectParams,
+    host_eject_result: HostEjectResult,
     host_volumes_result: HostVolumesResult,
     connection_entry: ConnectionEntry,
     connection_list_result: ConnectionListResult,

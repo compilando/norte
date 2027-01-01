@@ -486,6 +486,9 @@ impl State {
                 refused = motivo;
                 outputs.extend(parts);
             }
+            Some(Pending::Eject { mount }) => {
+                outputs.extend(self.start_eject(mount, backend, mailbox));
+            }
             Some(Pending::RemoveFavorite { name }) => {
                 let (ack, parts) = self.remove_favorite_named(name, mailbox);
                 // Its only refusal: nowhere to write.
