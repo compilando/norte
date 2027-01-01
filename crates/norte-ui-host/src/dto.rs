@@ -93,6 +93,9 @@ pub struct ViewSnapshot {
     /// The first-launch wizard (spec 2026-09-10), if open. Bridge 63.
     #[serde(default)]
     pub wizard: Option<WizardView>,
+    /// The tour (ADR 0210), if up. Bridge 136.
+    #[serde(default)]
+    pub tour: Option<TourView>,
     /// The splash screen (spec 2026-09-15, ADR 0115), if it is up. Bridge 69
     /// (with `RowView::progress` and `TaskView`'s pace).
     ///
@@ -824,6 +827,39 @@ pub struct WizardView {
     pub icons: bool,
     /// The keys line.
     pub hint: String,
+}
+
+/// One stop of the tour (ADR 0210, bridge 136), translated, with the
+/// reader's chords. The renderer lights the element marked
+/// `data-tour="<area>"`; when there is none on screen it shows `where_`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TourView {
+    /// `n/6 · title`.
+    pub title: String,
+    /// What the area is for.
+    pub text: String,
+    /// The commands it teaches.
+    pub keys: Vec<TourKeyView>,
+    /// `listings`, `menubar`, `places` or `commandbox`; `None` = light
+    /// nothing.
+    pub area: Option<String>,
+    /// Where to find the area when it is not on screen; empty when the stop
+    /// has no area.
+    pub where_: String,
+    /// The keys line.
+    pub hint: String,
+}
+
+/// A command the tour names: what it does and the reader's chord, or
+/// where it is when the preset binds none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TourKeyView {
+    /// What it does.
+    pub label: String,
+    /// The chord, or the "in the menu" text when unbound.
+    pub chord: String,
+    /// `true` when `chord` is a real chord (painted as a key).
+    pub bound: bool,
 }
 
 /// One entry of the welcome's step list.
@@ -4784,6 +4820,11 @@ pub enum ViewChange {
     Wizard {
         /// The wizard, or `None` if it closed.
         wizard: Option<WizardView>,
+    },
+    /// The tour opened, moved, or closed (bridge 136).
+    Tour {
+        /// The stop, or `None` if it closed.
+        tour: Option<TourView>,
     },
     /// The which-key panel appeared, changed, or went away.
     WhichKey {

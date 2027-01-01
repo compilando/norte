@@ -102,6 +102,8 @@ pub enum Button {
     Test,
     /// Finish and start using norte (last step).
     Start,
+    /// Finish, then the tour (last step, ADR 0210).
+    Tour,
 }
 
 impl Button {
@@ -116,6 +118,7 @@ impl Button {
                 Self::Skip => "wizard-button-skip",
                 Self::Test => "wizard-button-test",
                 Self::Start => "wizard-button-start",
+                Self::Tour => "wizard-button-tour",
             },
         )
     }
@@ -129,15 +132,23 @@ impl Button {
             Self::Skip => "skip",
             Self::Test => "test",
             Self::Start => "start",
+            Self::Tour => "tour",
         }
     }
 
     /// The button a wire name names.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
-        [Self::Back, Self::Next, Self::Skip, Self::Test, Self::Start]
-            .into_iter()
-            .find(|b| b.id() == id)
+        [
+            Self::Back,
+            Self::Next,
+            Self::Skip,
+            Self::Test,
+            Self::Start,
+            Self::Tour,
+        ]
+        .into_iter()
+        .find(|b| b.id() == id)
     }
 }
 
@@ -243,6 +254,8 @@ pub struct Choices {
     /// The provider to save (its key inside, never displayed): the frontend
     /// turns it into a `SavePlan` against the real AI status.
     pub ai: Option<ProviderDialog>,
+    /// "Show me around": the tour opens once this is written.
+    pub tour: bool,
 }
 
 /// What a key or a click asks the frontend to do.
@@ -487,7 +500,7 @@ impl Wizard {
             Step::Assistant if self.assistant.dialog.is_some() => {
                 vec![Button::Back, Button::Test, Button::Next]
             }
-            Step::Done => vec![Button::Back, Button::Start],
+            Step::Done => vec![Button::Back, Button::Tour, Button::Start],
             _ => vec![Button::Back, Button::Next],
         }
     }
@@ -876,6 +889,10 @@ impl Wizard {
                 None => Outcome::Continue,
             },
             Button::Start => Outcome::Done(self.choices.clone()),
+            Button::Tour => Outcome::Done(Choices {
+                tour: true,
+                ..self.choices.clone()
+            }),
             Button::Next => self.next(),
         }
     }
@@ -1210,6 +1227,24 @@ mod tests {
         let o = w.press(Button::Test);
         assert!(matches!(o, Outcome::Test(..)));
         assert!(!format!("{o:?}").contains("SECRET"), "{o:?}");
+    }
+
+    /// "Show me around" finishes like Start, and says to start the tour.
+    #[test]
+    fn done_offers_the_tour_and_it_finishes_with_the_choices() {
+        let mut w = Wizard::new(init());
+        walk_to(&mut w, Step::Done);
+        assert!(w.buttons().contains(&Button::Tour), "{:?}", w.buttons());
+        let Outcome::Done(c) = w.press(Button::Tour) else {
+            panic!("the tour finishes the welcome first");
+        };
+        assert!(c.tour);
+        walk_to(&mut w, Step::Done);
+        let Outcome::Done(c) = w.press(Button::Start) else {
+            panic!("start finishes");
+        };
+        assert!(!c.tour, "Start is not the tour");
+        assert_eq!(Button::from_id("tour"), Some(Button::Tour));
     }
 
     /// Test pressed again while one runs starts nothing: each press is a

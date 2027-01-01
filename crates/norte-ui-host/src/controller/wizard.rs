@@ -772,6 +772,7 @@ impl State {
         // With `Dismissed`, the theme the wizard OPENED with is written: the
         // model carries it, so the terminal and the window write the same
         // thing (ADR 0077, revision B1).
+        let tour = matches!(&outcome, Outcome::Done(c) if c.tour);
         let (preset, theme, layout, icons, updates, ai) = match outcome {
             Outcome::Done(c) => (
                 c.preset,
@@ -838,6 +839,10 @@ impl State {
                     tracing::info!(error = %e, "no file-icons plugin: the wizard's icons do not apply");
                 }
             });
+        }
+        // "Show me around": over the screen the reader just chose.
+        if tour {
+            outgoing.extend(self.open_tour().1);
         }
         outgoing
     }

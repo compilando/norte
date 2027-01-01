@@ -52,6 +52,7 @@ import * as settings from "./render/settings";
 import * as viewer from "./render/viewer";
 import * as help from "./render/help";
 import * as splash from "./render/splash";
+import * as tour from "./render/tour";
 import * as log from "./render/log";
 import * as assistant from "./render/assistant";
 import * as diskMap from "./render/diskmap";
@@ -414,6 +415,9 @@ export class Screen {
     };
     layer("goto", view.goto ?? null, this.paintGoto);
     layer("wizard", view.wizard ?? null, this.paintWizard);
+    // Not a cached layer: the lit area follows the listings as they are
+    // resized or reflowed, so the tour repaints with every frame.
+    this.paintTour(view.tour ?? null);
     layer("whichkey", view.whichkey, this.paintWhichKey);
     layer("help", view.help, this.paintHelp);
     layer("settings", view.settings, this.paintSettings);
@@ -462,6 +466,9 @@ export class Screen {
           this.aiRenameRoot,
           this.organizeRoot,
           this.helpRoot,
+          // The tour keeps the keys too: Enter must not reach the assistant's
+          // line through `goHome`.
+          ...tour.tourLayer(this.root.ownerDocument),
         ],
         this.dialogsRoot,
       ),
@@ -484,6 +491,9 @@ export class Screen {
   /** In `render/menus.ts`. */
   readonly paintGoto = menus.paintGoto;
   readonly paintWizard = menus.paintWizard;
+
+  /** In `render/tour.ts`. */
+  readonly paintTour = tour.paintTour;
 
   /** In `render/menus.ts`. */
   readonly paintWhichKey = menus.paintWhichKey;

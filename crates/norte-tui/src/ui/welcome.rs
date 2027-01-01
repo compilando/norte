@@ -63,7 +63,7 @@ struct Plan {
 
 /// Word wrap by cells; a word wider than `width` is split. Never cuts a
 /// word that fits on a line of its own.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {

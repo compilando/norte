@@ -1430,6 +1430,28 @@
       ]
     }
   },
+  "tour": {
+    "change": "tour",
+    "tour": {
+      "area": "listings",
+      "hint": "Enter next · Backspace back · Esc leave",
+      "keys": [
+        {
+          "bound": true,
+          "chord": "F5",
+          "label": "copy selection to the other pane"
+        },
+        {
+          "bound": false,
+          "chord": "in the menu",
+          "label": "move selection to the other pane"
+        }
+      ],
+      "text": "Mark files in one listing and send them to the other.",
+      "title": "2/6 · Copy and move",
+      "where_": "The listings are hidden right now."
+    }
+  },
   "viewer": {
     "change": "viewer",
     "viewer": {

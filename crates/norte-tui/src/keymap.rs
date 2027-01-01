@@ -216,6 +216,7 @@ commands! {
     "app.undo" => AppUndo,
     "app.setup" => AppSetup,
     "app.setup-reset" => AppSetupReset,
+    "app.tour" => AppTour,
     "layout.timeline" => LayoutTimeline,
     "layout.search" => LayoutSearch,
     "layout.terminal" => LayoutTerminal,

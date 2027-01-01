@@ -367,6 +367,10 @@ pub async fn finish(
         .unwrap_or_else(|_| Err(norte_frontend::layout::LayoutError::NotFound(String::new())));
         app.apply_loaded_layout(&name, loaded);
     }
+    // "Show me around": over the screen the reader just chose.
+    if c.tour {
+        crate::tour::open(app);
+    }
     if let Some(icons) = c.icons {
         let style = if icons { "emoji" } else { "ascii" };
         if let Err(e) = backend

@@ -168,6 +168,7 @@ describe("the contract with the host", () => {
       "tasks_vacio",
       "terminal",
       "theme",
+      "tour",
       "viewer",
       "which_key",
       "wizard",

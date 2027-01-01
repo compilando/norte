@@ -1357,6 +1357,8 @@ pub struct App {
     /// Boxed: an `Outcome` carries a whole provider form, and `App` lives
     /// inside every future the run loop awaits (`clippy::large_futures`).
     pub pending_wizard: Option<Box<norte_frontend::wizard::Outcome>>,
+    /// The tour (ADR 0210), while up: it keeps every key and click.
+    pub tour: Option<norte_frontend::tour::Tour>,
     /// The splash screen (spec 2026-09-15, phase 2), while up. It is a
     /// LAYER, not an overlay with its own keys: any key removes it, and the
     /// wizard wins over it —if both wanted to leave, the one asking something
@@ -1639,6 +1641,7 @@ impl App {
             palette_rows: Vec::new(),
             wizard: None,
             pending_wizard: None,
+            tour: None,
             splash: None,
             splash_until_ms: None,
             needs_frame: false,

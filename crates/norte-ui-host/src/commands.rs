@@ -135,6 +135,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "app.undo",
     "app.setup",
     "app.setup-reset",
+    "app.tour",
     "app.help",
     "app.settings",
     "app.extensions",
@@ -506,6 +507,8 @@ pub enum Effect {
     /// Asks, then starts `norte.toml` over keeping the favorites and opens
     /// the welcome (ADR 0209). Enter cancels the question.
     SetupReset,
+    /// The tour over the screen as it is (ADR 0210).
+    Tour,
     /// Opens settings: they are read, cycled and written.
     Settings,
     /// Opens the extension manager, read-only.
@@ -1015,6 +1018,7 @@ pub fn effect_of(command: &str, times: u32) -> Option<Effect> {
         "app.undo" => Effect::Undo,
         "app.setup" => Effect::Setup,
         "app.setup-reset" => Effect::SetupReset,
+        "app.tour" => Effect::Tour,
         "app.help" => Effect::Help,
         "app.settings" => Effect::Settings,
         "app.quit" => Effect::Exit,

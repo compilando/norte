@@ -316,3 +316,78 @@ async fn a_read_only_window_refuses_the_reset_from_the_menu() {
     let snap = next_snapshot(&mut sub).await;
     assert!(snap.dialogs.is_empty(), "no reset question in read-only");
 }
+
+/// `app.tour` opens on the first stop; Enter, a click on the veil and the
+/// buttons move it; the note names the reader's chord; Esc leaves.
+#[tokio::test]
+async fn the_tour_walks_its_stops_with_the_readers_chords() {
+    let (h, _snap) = host(vec!["a"]).await;
+    let mut sub = h.subscribe();
+    super::search::run_by_palette(&h, &mut sub, "app.tour").await;
+    let first = snapshot_until(&h, &mut sub, "the tour up", |s| s.tour.clone()).await;
+    assert!(first.title.starts_with("1/6"), "{first:?}");
+    assert_eq!(first.area.as_deref(), Some("listings"));
+    h.dispatch(press("Enter")).await.expect("host alive");
+    let copy = snapshot_until(&h, &mut sub, "stop 2", |s| {
+        s.tour.clone().filter(|t| t.title.starts_with("2/6"))
+    })
+    .await;
+    assert!(
+        copy.keys.iter().any(|k| k.bound && k.chord == "F5"),
+        "orthodox copies with F5: {copy:?}"
+    );
+    h.dispatch(UiAction::OverlayDismiss)
+        .await
+        .expect("host alive");
+    snapshot_until(&h, &mut sub, "a click goes on", |s| {
+        s.tour.clone().filter(|t| t.title.starts_with("3/6"))
+    })
+    .await;
+    h.dispatch(UiAction::TourBack).await.expect("host alive");
+    snapshot_until(&h, &mut sub, "back", |s| {
+        s.tour.clone().filter(|t| t.title.starts_with("2/6"))
+    })
+    .await;
+    h.dispatch(press("Escape")).await.expect("host alive");
+    snapshot_until(&h, &mut sub, "left", |s| s.tour.is_none().then_some(())).await;
+}
+
+/// "Show me around" on the last step finishes the welcome, then the tour.
+#[tokio::test]
+async fn show_me_around_finishes_then_tours() {
+    let root = tempfile::tempdir().expect("temp");
+    let (h, _snap) = host_with_layers(root.path()).await;
+    let mut sub = h.subscribe();
+    h.dispatch(UiAction::WizardOpen).await.expect("host alive");
+    // Enter through every step with its default answer.
+    let mut there = false;
+    for _ in 0..12 {
+        h.dispatch(press("Enter")).await.expect("host alive");
+        if on_step_or_done(&h, &mut sub, DONE).await {
+            there = true;
+            break;
+        }
+    }
+    assert!(there, "Enter reaches the last step");
+    h.dispatch(UiAction::WizardButton {
+        button: "tour".to_owned(),
+    })
+    .await
+    .expect("host alive");
+    let t = snapshot_until(&h, &mut sub, "the tour after the welcome", |s| {
+        s.wizard.is_none().then(|| s.tour.clone()).flatten()
+    })
+    .await;
+    assert!(t.title.starts_with("1/6"), "{t:?}");
+    assert!(toml_de(root.path()).is_some(), "the welcome wrote first");
+}
+
+/// Whether the welcome now shows `at`. Settled and drained first: a
+/// snapshot already queued would answer for the step before.
+async fn on_step_or_done(h: &UiHost, sub: &mut norte_ui_host::UiSubscription, at: usize) -> bool {
+    settle().await;
+    super::search::drain_snapshots(sub).await;
+    h.dispatch(UiAction::Resync).await.expect("host alive");
+    let snap = next_snapshot(sub).await;
+    snap.wizard.is_some_and(|w| current(&w) == at)
+}

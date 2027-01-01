@@ -8300,3 +8300,67 @@ describe("the first-run welcome", () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe("the tour", () => {
+  function withTour(area: string | null): ViewSnapshot {
+    const v = view({});
+    v.tour = {
+      title: "4/6 · Places",
+      text: "Your disks.",
+      keys: [
+        { label: "favorites", chord: "Ctrl+D", bound: true },
+        { label: "places", chord: "in the menu", bound: false },
+      ],
+      area,
+      where_: "View → Places shows it.",
+      hint: "Enter next",
+    };
+    return v;
+  }
+
+  it("says where the area is when it is not on screen, and names the keys", () => {
+    const { screen } = mount();
+    screen.paint(withTour("places"));
+    expect(document.getElementById("tour")?.dataset["open"]).toBe("true");
+    expect(document.querySelector(".tour-where")?.textContent).toBe(
+      "View → Places shows it.",
+    );
+    expect(document.querySelector("kbd.tour-chord")?.textContent).toBe("Ctrl+D");
+    expect(document.querySelectorAll("kbd.tour-chord")).toHaveLength(1);
+  });
+
+  it("lights the area when it is painted", () => {
+    const { screen } = mount();
+    const places = document.createElement("div");
+    places.className = "slot";
+    places.dataset["kind"] = "places";
+    places.getBoundingClientRect = () => new DOMRect(10, 20, 200, 300);
+    document.body.append(places);
+    screen.paint(withTour("places"));
+    const spot = document.querySelector<HTMLElement>(".tour-spot");
+    expect(spot?.style.left).toBe("10px");
+    expect(spot?.style.height).toBe("300px");
+    expect(document.querySelector(".tour-where")).toBeNull();
+    places.remove();
+  });
+
+  it("goes on with a click anywhere and closes with ✕", () => {
+    const { screen, sent } = mount();
+    screen.paint(withTour(null));
+    document.querySelector<HTMLElement>(".tour-text")?.click();
+    document.querySelector<HTMLElement>(".tour-close")?.click();
+    expect(sent).toEqual([{ action: "tour_next" }, { action: "tour_close" }]);
+  });
+
+  it("sits before the dialogs and closes when the host says so", () => {
+    const { screen } = mount();
+    screen.paint(withTour(null));
+    const root = document.getElementById("tour");
+    expect(
+      (root?.compareDocumentPosition(screen.dialogsRoot) ?? 0) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    screen.paint({ ...withTour(null), tour: null });
+    expect(root?.dataset["open"]).toBe("false");
+  });
+});

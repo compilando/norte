@@ -540,6 +540,9 @@ pub async fn on_key(
         if let Some((cmd, arg)) = crate::splash::on_key(app, key.code) {
             app.pending_splash_row = Some((cmd, arg));
         }
+    } else if app.tour.is_some() && !modal_wins(app) {
+        // The tour (ADR 0210): it shows the screen, so no key reaches it.
+        crate::tour::apply_key(app, key);
     } else if app.wizard.is_some() && !modal_wins(app) {
         // The first-boot wizard (spec 2026-09-10): FIXED keys, like the
         // palette —there is no preset yet, that is exactly what it asks

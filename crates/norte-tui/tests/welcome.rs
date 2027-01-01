@@ -2,6 +2,7 @@
 //! click hits, and that the API key never reaches the screen.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use norte_frontend::tour::Stop;
 use norte_frontend::wizard::{Button, Outcome, Step, Wizard, WizardInit};
 use norte_proto::{Entry, EntryKind, Segment, VPath};
 use norte_tui::app::{App, Pane};
@@ -323,6 +324,71 @@ async fn setup_reset_approved_backs_up_keeps_favorites_and_opens_the_welcome() {
     assert!(app.reload_soon);
     let msg = app.message.clone().expect("said");
     assert!(msg.contains("norte.toml.bak-20270101-120000"), "{msg}");
+}
+
+/// The tour: over the screen, the reader's chord in its note, Enter goes
+/// on, a click too, Esc leaves.
+#[test]
+fn app_tour_opens_and_esc_leaves() {
+    let mut app = app(norte_i18n::Lang::En);
+    app.wizard = None;
+    norte_tui::tour::open(&mut app);
+    let first = painted(&mut app, 120, 40).join("\n");
+    assert!(first.contains("1/6"), "{first}");
+    assert!(
+        first.contains("listed00"),
+        "the screen stays under it:\n{first}"
+    );
+    norte_tui::tour::apply_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let copy = painted(&mut app, 120, 40).join("\n");
+    assert!(copy.contains("2/6") && copy.contains("F5"), "{copy}");
+    let _ = norte_tui::mouse::handle(
+        &mut app,
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 3,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        },
+    );
+    assert!(painted(&mut app, 120, 40).join("\n").contains("3/6"));
+    norte_tui::tour::apply_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(app.tour.is_none());
+}
+
+/// In each of the five layouts, every stop either lights something on
+/// screen or says where to find it — never neither.
+#[test]
+fn every_stop_lights_its_area_or_says_where_it_is() {
+    let screen = Rect::new(0, 0, 120, 40);
+    for name in norte_frontend::wizard::LAYOUTS {
+        let mut app = app(norte_i18n::Lang::En);
+        app.wizard = None;
+        app.set_layout(norte_frontend::layout::presets::tree(name).expect("preset"));
+        let _ = painted(&mut app, 120, 40);
+        let mut tour = norte_frontend::tour::Tour::new();
+        loop {
+            let (v, lit) = norte_tui::tour::view(&app, &tour, screen);
+            if tour.stop().area().is_some() {
+                assert!(
+                    lit.is_some() != v.where_.is_some(),
+                    "{name} {:?}: lit {lit:?}, where {:?}",
+                    tour.stop(),
+                    v.where_
+                );
+            }
+            // And the RIGHT answer, not just one of the two.
+            let expect_lit = match tour.stop() {
+                Stop::Listings | Stop::CopyMove => true,
+                Stop::Places => ["krusader", "explorer", "full"].contains(&name),
+                _ => lit.is_some(),
+            };
+            assert_eq!(lit.is_some(), expect_lit, "{name} {:?}", tour.stop());
+            if !tour.apply(norte_frontend::tour::TourInput::Next) {
+                break;
+            }
+        }
+    }
 }
 
 /// A second reset in the same second must not overwrite the first backup:

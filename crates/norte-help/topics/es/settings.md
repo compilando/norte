@@ -3,7 +3,7 @@ id = "settings"
 title = "Ajustes y temas"
 tags = ["basics"]
 see_also = ["appearance", "dialogs", "mouse", "help"]
-commands = ["app.settings", "app.theme", "app.setup", "app.setup-reset"]
+commands = ["app.settings", "app.theme", "app.setup", "app.setup-reset", "app.tour"]
 +++
 {{cmd:app.settings}} abre la pantalla de ajustes: todas las opciones de norte,
 con su valor actual y una línea que dice para qué sirven. Cambiar una la
@@ -45,6 +45,15 @@ bienvenida. Tus favoritos se quedan, y también los límites del asistente
 (carpetas vetadas, solo local, órdenes); antes se guarda el fichero viejo a su
 lado como `norte.toml.bak-<fecha>`. Pregunta antes de hacer nada, e Intro
 responde que no: solo restablece la tecla que nombra la pregunta.
+
+# El recorrido
+
+{{cmd:app.tour}} (en el menú Ayuda, y ofrecido al final de la bienvenida)
+ilumina cada parte de la pantalla por turno —los listados, copiar y mover, el
+menú, los lugares, la caja de órdenes y el asistente, deshacer— y nombra TUS
+teclas para cada una. Intro sigue, Retroceso vuelve, Esc sale; un clic también
+sigue. Una parte que tu disposición no muestra no se ilumina: la nota dice
+dónde encontrarla.
 
 # Idioma
 

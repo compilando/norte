@@ -50,6 +50,9 @@ export function traceProbes(doc: Document): Record<string, string> {
     chatline: doc.querySelector<HTMLInputElement>("input.assistant-input")?.value ?? "",
     // The first-run welcome's current step (ADR 0209).
     welcome: flat(q('.welcome-step[aria-current="step"]')),
+    // The tour's stop and where it points (ADR 0210).
+    tour: flat(q(".tour-title")),
+    tourwhere: flat(q(".tour-where")),
     // What the slots are, in order: a layout change is seen here.
     kinds: [...doc.querySelectorAll<HTMLElement>(".slot[data-kind]")]
       .map((s) => s.dataset["kind"] ?? "")
