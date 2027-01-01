@@ -1,0 +1,37 @@
+# ADR 0209: the first run opens the full-screen welcome instead of a popup
+# over empty listings. Walked with the keyboard: a theme, the krusader
+# panels (which bring krusader's keys), no assistant, no update checks.
+# Finishing writes the answers and shows the new panels at once; the next
+# start does not ask again.
+fresh
+start
+expect-dom-has open wizard
+expect-dom welcome Welcome
+shot welcome
+key Return
+expect-dom welcome Language
+key Return
+expect-dom welcome Look
+key Down
+key Return
+expect-dom welcome Panels
+shot panels
+key Down
+key Return
+expect-dom welcome Keys
+key Return
+expect-dom welcome Assistant
+key Return
+expect-dom welcome Privacy
+key Return
+expect-dom welcome Ready
+shot done
+key Return
+expect-dom-lacks open wizard
+expect-config layout = "krusader"
+expect-config preset = "krusader"
+expect-config check = false
+expect-dom-has kinds places
+shot after
+restart
+expect-dom-lacks open wizard

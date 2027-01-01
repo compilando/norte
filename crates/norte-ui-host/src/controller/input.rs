@@ -97,7 +97,11 @@ impl State {
             Some("dialog.confirm")
                 if matches!(
                     d.on_confirm,
-                    Some(Pending::RemoveFavorite { .. } | Pending::Eject { .. })
+                    Some(
+                        Pending::RemoveFavorite { .. }
+                            | Pending::Eject { .. }
+                            | Pending::SetupReset
+                    )
                 ) =>
             {
                 d.vista.choices.iter().find(|c| c.id == "cancel")

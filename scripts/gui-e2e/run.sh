@@ -16,6 +16,7 @@
 #
 # A scenario is one step per line (`#` comments):
 #   config <toml line>     appended to norte.toml before the window starts
+#   fresh                  no norte.toml at all: the first run (ADR 0209)
 #   env <NAME>=<value>     set in the window's environment (GDK_SCALE=2)
 #   file <path>            an empty file under ~/data (folders are made)
 #   files <n> <prefix>     n empty files <prefix>1..n in ~/data
@@ -43,11 +44,12 @@
 #   expect-dom-lacks <probe> <text> a probe does not contain <text>
 #                          probes: goto active cursor slots menu menubar lang context
 #                          dialog default open focus tone dpr viewport chat chatpick
-#                          chatline
+#                          chatline welcome kinds
 #                          (`ui/src/probes.ts`)
 #   expect-clip <text>     the CLIPBOARD contains <text>
 #   expect-jq <filter>     `jq -s -e <filter>` over the trace holds
 #   expect-file <path>     ~/data/<path> exists (expect-no-file: does not)
+#   expect-config <text>   the user's norte.toml contains <text>
 #   expect-tab <text>      some tab, in the layout last painted, is titled <text>
 set -euo pipefail
 
@@ -185,6 +187,8 @@ jq_holds() { jq -s -e "$1" "$trace" > /dev/null 2>&1 && echo yes || echo no; }
 
 file_exists() { [ -e "$home/data/$1" ] && echo yes || echo no; }
 
+user_config() { cat "$home/.config/norte/norte.toml" 2> /dev/null || true; }
+
 # expect <label> <exact|has|lacks> <want> <getter…>: polls the getter for up
 # to 10 s. A wall-clock oracle that checked once lost its race under load,
 # and at GDK_SCALE=2 a software-rendered frame took longer than 3 s.
@@ -230,6 +234,11 @@ for scn in "${scenarios[@]}"; do
 		[ "$ptext" != "$text" ] || ptext=
 		case $verb in
 		config) printf '%s\n' "$rest" >> "$home/.config/norte/norte.toml" ;;
+		fresh)
+			rm -f "$home/.config/norte/norte.toml"
+			extra_env+=(--unsetenv NORTE_NO_WIZARD)
+			;;
+		expect-config) expect "config $text" has "$text" user_config ;;
 		env) extra_env+=(--setenv "${rest%%=*}" "${rest#*=}") ;;
 		file) mkdir -p "$(dirname "$home/data/$rest")" && : > "$home/data/$rest" ;;
 		files) for ((i = 1; i <= pname; i++)); do : > "$home/data/$ptext$i"; done ;;

@@ -66,6 +66,8 @@ impl State {
             Background::AiStatus(res) => self.ai_status_arrived(*res),
             Background::AiTested(seq, res) => self.ai_tested(seq, res),
             Background::AiApplied(done) => self.ai_applied(&done),
+            Background::WizardTested(seq, res) => self.wizard_tested(seq, res),
+            Background::SetupReset(res) => self.setup_reset_done(*res, backend, mailbox),
             Background::AiConsents { consents, revoked } => {
                 self.ai_consents_arrived(consents, revoked)
             }

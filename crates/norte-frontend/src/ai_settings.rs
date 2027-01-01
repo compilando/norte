@@ -750,6 +750,7 @@ impl ProviderDialog {
     /// Takes the last typed character off the key.
     pub fn pop_key_char(&mut self) {
         self.key.pop();
+        self.test = TestState::Idle;
     }
 
     /// The key field as it may be shown: one dot per character, at most
@@ -809,8 +810,13 @@ impl ProviderDialog {
         (self.spec(), self.typed_key())
     }
 
-    /// The answer to the test.
+    /// The answer to the test — only while one is running: an answer that
+    /// arrives after the key or the provider changed belongs to a form
+    /// that no longer exists, and would vouch for a key nobody tested.
     pub fn apply_test(&mut self, r: &AiProviderTestResult) {
+        if self.test != TestState::Running {
+            return;
+        }
         self.test = match r {
             AiProviderTestResult::Ok {
                 models,
@@ -1405,6 +1411,8 @@ mod tests {
     #[test]
     fn a_test_lists_models_and_picking_one_sets_it() {
         let mut d = ProviderDialog::new(Preset::Ollama);
+        // Every caller marks the test running before it asks.
+        d.test = TestState::Running;
         d.apply_test(&AiProviderTestResult::Ok {
             models: vec![AiModel {
                 id: "llama3".into(),
@@ -1415,6 +1423,7 @@ mod tests {
         });
         d.pick_model(0);
         assert_eq!(d.model, "llama3");
+        d.test = TestState::Running;
         d.apply_test(&AiProviderTestResult::Unknown);
         assert_eq!(d.test, TestState::Failed(AiTestReason::Unknown));
     }

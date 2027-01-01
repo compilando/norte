@@ -3,7 +3,7 @@ id = "settings"
 title = "Settings and themes"
 tags = ["basics"]
 see_also = ["appearance", "dialogs", "mouse", "help"]
-commands = ["app.settings", "app.theme"]
+commands = ["app.settings", "app.theme", "app.setup", "app.setup-reset"]
 +++
 {{cmd:app.settings}} opens the settings screen: every option norte has, with
 its current value and a line saying what it does. Changing one writes it to
@@ -32,6 +32,19 @@ overrides goes on being overridden after you change it: the screen wrote what
 you asked, and the more specific file still wins.
 
 > 💡 A few options only take effect on a restart — a font, for one. Their row says so instead of pretending the change landed.
+
+# The welcome, again
+
+The first run opens a welcome that walks through language, look, panels,
+keys, the assistant and updates, with a preview of what you are choosing.
+{{cmd:app.setup}} (in the Help menu) opens it again on what you use now;
+`esc` keeps whatever you have not changed yet.
+
+{{cmd:app.setup-reset}} starts your `norte.toml` over and then opens the
+welcome. Your favorites stay, and so do the assistant's limits (denied
+folders, local only, commands); the old file is kept next to it as
+`norte.toml.bak-<date>` first. It asks before doing anything, and Enter
+answers no: only the key the question names resets.
 
 # Language
 

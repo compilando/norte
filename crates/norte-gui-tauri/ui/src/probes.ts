@@ -48,6 +48,12 @@ export function traceProbes(doc: Document): Record<string, string> {
     chatpick: flat(q(".assistant-skills:not([hidden])")),
     // What the assistant's line holds: where typed letters landed.
     chatline: doc.querySelector<HTMLInputElement>("input.assistant-input")?.value ?? "",
+    // The first-run welcome's current step (ADR 0209).
+    welcome: flat(q('.welcome-step[aria-current="step"]')),
+    // What the slots are, in order: a layout change is seen here.
+    kinds: [...doc.querySelectorAll<HTMLElement>(".slot[data-kind]")]
+      .map((s) => s.dataset["kind"] ?? "")
+      .join(" "),
     // The overlays that are up (help, settings, theme, menu…), by id.
     open: [...doc.querySelectorAll<HTMLElement>('[id][data-open="true"]')]
       .map((el) => el.id)

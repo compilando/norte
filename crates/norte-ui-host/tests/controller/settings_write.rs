@@ -540,8 +540,8 @@ async fn the_wizard_writes_the_release_check_off_when_enter_is_all_it_got() {
     let (h, _snap) = host_with_layers(root.path()).await;
     let mut sub = h.subscribe();
     h.dispatch(UiAction::WizardOpen).await.expect("host alive");
-    // Language, keys, theme, icons, updates.
-    for _ in 0..5 {
+    // Welcome, language, look, panels, keys, assistant, privacy, start.
+    for _ in 0..8 {
         h.dispatch(press("Enter")).await.expect("host alive");
     }
     let written = snapshot_until(&h, &mut sub, "the wizard's answers written", |_| {
@@ -564,7 +564,9 @@ async fn the_wizard_switches_the_language_at_once() {
     let mut sub = h.subscribe();
     let mut native = h.native_effects();
     h.dispatch(UiAction::WizardOpen).await.expect("host alive");
-    // Rows are English then Spanish; Down lands on Spanish from either.
+    // Past the welcome; rows are English then Spanish, and Down lands on
+    // Spanish from either.
+    h.dispatch(press("Enter")).await.expect("host alive");
     h.dispatch(press("ArrowDown")).await.expect("host alive");
     h.dispatch(press("Enter")).await.expect("host alive");
     let effect = tokio::time::timeout(std::time::Duration::from_secs(5), native.recv())
@@ -579,10 +581,11 @@ async fn the_wizard_switches_the_language_at_once() {
     assert!(written.contains("lang = \"es\""), "{written}");
     h.dispatch(UiAction::WizardOpen).await.expect("host alive");
     let snap = snapshot_until(&h, &mut sub, "the wizard, still open", |s| s.wizard.clone()).await;
-    assert!(
-        snap.title.contains("2/5"),
-        "the keys step, in Spanish: {}",
-        snap.title
-    );
-    assert!(snap.title.contains("teclas"), "{}", snap.title);
+    let current: Vec<_> = snap
+        .steps
+        .iter()
+        .filter(|s| s.state == "current")
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(current, ["Aspecto"], "the look step, in Spanish");
 }

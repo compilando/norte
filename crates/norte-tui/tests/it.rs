@@ -128,6 +128,8 @@ mod tree;
 mod viewer;
 #[path = "viewer_image.rs"]
 mod viewer_image;
+#[path = "welcome.rs"]
+mod welcome;
 #[path = "which_key.rs"]
 mod which_key;
 

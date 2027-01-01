@@ -61,6 +61,7 @@ mod usability;
 mod user_commands;
 mod viewer;
 mod watch;
+mod welcome;
 
 use attributes_processes::*;
 use base::*;

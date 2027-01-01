@@ -1243,7 +1243,7 @@ pub(super) async fn run_by_palette(
 /// it is given one millisecond, which is plenty for what is already
 /// published and far too little to wait for something that has not happened
 /// yet.
-async fn drain_snapshots(sub: &mut norte_ui_host::controller::UiSubscription) {
+pub(super) async fn drain_snapshots(sub: &mut norte_ui_host::controller::UiSubscription) {
     while tokio::time::timeout(std::time::Duration::from_millis(1), sub.recv())
         .await
         .is_ok()

@@ -140,7 +140,7 @@ a very large number.
 `"home"` turns it into a start screen that stays until you touch it, listing
 the directories you go to most and your bookmarks, each opened by its number
 (1-9); clicking the row does the same. `"off"` shows nothing at all. The
-first-start wizard wins: with no `norte.toml` yet, it asks first and the
+first-run welcome wins: with no `norte.toml` yet, it asks first and the
 screen stays away.
 
 The jobs panel

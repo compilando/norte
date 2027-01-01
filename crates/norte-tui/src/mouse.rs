@@ -585,6 +585,10 @@ pub enum After {
     /// is activated through the SAME path as its `Enter`
     /// (`searchpanel::activate`), which needs the backend.
     SearchPanelActivate,
+    /// A click on the welcome asked for something (`App::pending_wizard`):
+    /// the run loop writes or tests, through the same `wizard::act` as the
+    /// keys.
+    Wizard,
     /// The status bar's detached-session indicator was pressed: the run loop
     /// opens help on the page that explains it. Cannot be done here: help
     /// opens with the key sheet and the language, which belong to the run
@@ -1584,14 +1588,28 @@ fn context_menu_gesture(app: &mut App, ev: MouseEvent) -> Option<After> {
     Some(After::Nothing)
 }
 
+/// The welcome is the whole screen: nothing under it takes a click.
+fn welcome_gesture(app: &mut App, ev: MouseEvent) -> Option<After> {
+    if app.wizard.is_none() || app.modal.is_some() {
+        return None;
+    }
+    app.pending_wizard = crate::wizard::on_mouse(app, ev).map(Box::new);
+    Some(if app.pending_wizard.is_some() {
+        After::Wizard
+    } else {
+        After::Nothing
+    })
+}
+
 /// Like [`handle`] with the instant injected: the double click is a time
 /// window, and a test that depended on the machine's clock would be a test
 /// that fails in CI on a Tuesday.
 pub fn handle_at(app: &mut App, ev: MouseEvent, now: Instant) -> After {
-    if let Some(after) = command_bar_press(app, ev).or_else(|| context_menu_gesture(app, ev)) {
-        return after;
-    }
-    if let Some(after) = above_the_panes(app, ev) {
+    if let Some(after) = welcome_gesture(app, ev)
+        .or_else(|| command_bar_press(app, ev))
+        .or_else(|| context_menu_gesture(app, ev))
+        .or_else(|| above_the_panes(app, ev))
+    {
         return after;
     }
     // #324: the panel bar, for the same reason as the menu bar's — that row
@@ -2452,6 +2470,13 @@ pub async fn on_mouse(
         // painted; only saving it with the SAME function the window uses is
         // left.
         self::After::ColumnWidth => save_column_width(app).await,
+        self::After::Wizard => {
+            if let Some(outcome) = app.pending_wizard.take() {
+                let ops: std::sync::Arc<dyn crate::ai_screen::AiOps> =
+                    std::sync::Arc::new(backend.clone());
+                crate::wizard::act(app, backend, &ops, work, *outcome).await;
+            }
+        }
         // The detached-session indicator: the explanation is in help, and it
         // opens through the SAME constructor as `F1` over a palette row — a
         // page in hand, not a context to resolve.

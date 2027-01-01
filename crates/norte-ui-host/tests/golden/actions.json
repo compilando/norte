@@ -639,7 +639,23 @@
     "action": "wizard_activate_row",
     "row": 1
   },
+  "wizard_button": {
+    "action": "wizard_button",
+    "button": "next"
+  },
+  "wizard_jump": {
+    "action": "wizard_jump",
+    "step": 2
+  },
   "wizard_open": {
     "action": "wizard_open"
+  },
+  "wizard_toggle": {
+    "action": "wizard_toggle",
+    "option": 1
+  },
+  "wizard_type": {
+    "action": "wizard_type",
+    "secret": "sk"
   }
 }

@@ -1085,6 +1085,15 @@ enum Background {
     ),
     /// An AI change landed (or did not): key, config, reload.
     AiApplied(Box<settings_ai::AiApplied>),
+    /// The welcome's provider test answered (ADR 0209): which test, and
+    /// what it said.
+    WizardTested(
+        u64,
+        Result<norte_proto::methods::AiProviderTestResult, Error>,
+    ),
+    /// `app.setup-reset` landed: the backup and the reread configuration,
+    /// or why not.
+    SetupReset(Box<SetupResetResult>),
     /// `ai.consents` answered (ADR 0200); with `revoked`, after taking one
     /// back, and what that answered.
     AiConsents {
@@ -2639,6 +2648,9 @@ enum Pending {
         /// The mount point, frozen when asked.
         mount: VPath,
     },
+    /// Start `norte.toml` over keeping the favorites, then the welcome (ADR
+    /// 0209). Enter cancels: a stray one must not cost the settings.
+    SetupReset,
     /// Save the workspace as a profile (#318, ADR 0079).
     ///
     /// Carries nothing: what gets saved is what is SEEN, and that is read on
@@ -2796,6 +2808,16 @@ impl FollowUp {
     }
 }
 
+/// What `app.setup-reset` comes back with: where the old file went (none =
+/// there was no file) and the configuration reread, or the error's text.
+type SetupResetResult = Result<
+    (
+        Option<std::path::PathBuf>,
+        Option<norte_frontend::config::FrontendConfig>,
+    ),
+    String,
+>;
+
 /// The Fluent key for a LOCAL io error.
 ///
 /// The KEY and not the text: the host localizes with ITS OWN language
@@ -2856,8 +2878,9 @@ struct State {
     /// against a provider that costs time and can cost money.
     go_to_index: Option<tokio::task::JoinHandle<()>>,
     /// The first-run wizard (spec 2026-09-10), while it is open. One more
-    /// overlay: it keeps the keys.
-    wizard: Option<norte_frontend::wizard::Wizard>,
+    /// overlay: it keeps the keys. Boxed: the whole model inline pushed the
+    /// host's start future past `clippy::large_futures`.
+    wizard: Option<Box<norte_frontend::wizard::Wizard>>,
     /// The splash screen (spec 2026-09-15, ADR 0115), while it is up. A LAYER
     /// and not an overlay with its own keys: any key or click removes it, and
     /// the wizard beats it.
@@ -2877,6 +2900,9 @@ struct State {
     /// (ADR 0188), whose `wizard_open` must neither restart it nor reopen
     /// one already answered.
     wizard_seen: bool,
+    /// Which welcome provider test is the live one: an answer for an
+    /// earlier one is dropped.
+    wizard_test_seq: u64,
     /// The processes panel was opened by the AUTOMATIC trigger
     /// (`[ui] processes_panel`), so the automatic trigger can close it. One
     /// the reader opened stays.
@@ -3634,6 +3660,7 @@ impl State {
             splash_until_ms: None,
             splash_seen: false,
             wizard_seen: false,
+            wizard_test_seq: 0,
             processes_auto: false,
             strip: norte_frontend::task_strip::TaskStrip::default(),
             enqueue: false,
@@ -4426,6 +4453,10 @@ impl State {
                 self.activate_splash_row(*number, backend, mailbox)
             }
             UiAction::WizardActivateRow { row } => self.activate_wizard_row(*row, backend, mailbox),
+            UiAction::WizardJump { step } => self.wizard_jump(*step),
+            UiAction::WizardButton { button } => self.wizard_button(button, backend, mailbox),
+            UiAction::WizardType { secret } => self.wizard_type(&secret.0),
+            UiAction::WizardToggle { option } => self.wizard_toggle(*option, mailbox),
             UiAction::PanelBarActivate { button } => self.click_pane_bar(*button, backend, mailbox),
             UiAction::StatusItemActivate { id } => self.click_status_item(id, backend, mailbox),
             UiAction::LayoutButtonActivate { id } => self.click_layout_button(id, backend, mailbox),

@@ -3,7 +3,7 @@ id = "settings"
 title = "Ajustes y temas"
 tags = ["basics"]
 see_also = ["appearance", "dialogs", "mouse", "help"]
-commands = ["app.settings", "app.theme"]
+commands = ["app.settings", "app.theme", "app.setup", "app.setup-reset"]
 +++
 {{cmd:app.settings}} abre la pantalla de ajustes: todas las opciones de norte,
 con su valor actual y una línea que dice para qué sirven. Cambiar una la
@@ -32,6 +32,19 @@ capa de proyecto en la que confías sigue pisado después de cambiarlo: la
 pantalla escribió lo que le pediste, y el fichero más específico sigue ganando.
 
 > 💡 Unas pocas opciones solo hacen efecto al reiniciar —una fuente, por ejemplo—. Su fila lo dice, en vez de fingir que el cambio aterrizó.
+
+# La bienvenida, otra vez
+
+El primer arranque abre una bienvenida que recorre idioma, aspecto, paneles,
+teclas, el asistente y las actualizaciones, con una vista previa de lo que
+eliges. {{cmd:app.setup}} (en el menú Ayuda) la vuelve a abrir sobre lo que
+usas ahora; `esc` conserva lo que aún no hayas cambiado.
+
+{{cmd:app.setup-reset}} deja tu `norte.toml` como nuevo y luego abre la
+bienvenida. Tus favoritos se quedan, y también los límites del asistente
+(carpetas vetadas, solo local, órdenes); antes se guarda el fichero viejo a su
+lado como `norte.toml.bak-<fecha>`. Pregunta antes de hacer nada, e Intro
+responde que no: solo restablece la tecla que nombra la pregunta.
 
 # Idioma
 

@@ -12,3 +12,4 @@ pub mod palette;
 pub mod profile_picker;
 pub mod whichkey;
 pub mod wizard;
+pub mod wizard_preview;

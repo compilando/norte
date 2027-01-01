@@ -133,6 +133,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "app.goto",
     "app.orders",
     "app.undo",
+    "app.setup",
+    "app.setup-reset",
     "app.help",
     "app.settings",
     "app.extensions",
@@ -499,6 +501,11 @@ pub enum Effect {
     /// `undo 1` on one key: asks the journal, then the order's own
     /// confirmation.
     Undo,
+    /// The first-run welcome again, on what is in use (ADR 0209).
+    Setup,
+    /// Asks, then starts `norte.toml` over keeping the favorites and opens
+    /// the welcome (ADR 0209). Enter cancels the question.
+    SetupReset,
     /// Opens settings: they are read, cycled and written.
     Settings,
     /// Opens the extension manager, read-only.
@@ -1006,6 +1013,8 @@ pub fn effect_of(command: &str, times: u32) -> Option<Effect> {
         "app.goto" => Effect::IrA,
         "app.orders" => Effect::Orders,
         "app.undo" => Effect::Undo,
+        "app.setup" => Effect::Setup,
+        "app.setup-reset" => Effect::SetupReset,
         "app.help" => Effect::Help,
         "app.settings" => Effect::Settings,
         "app.quit" => Effect::Exit,
@@ -1181,6 +1190,8 @@ mod tests {
             removed,
             [
                 "app.handoff",
+                // It rewrites the user's norte.toml.
+                "app.setup-reset",
                 "app.terminal",
                 // Its approval undoes through the journal.
                 "app.undo",

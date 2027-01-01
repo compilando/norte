@@ -321,6 +321,14 @@ pub async fn confirm_modal(
         // detects it in its `app.quit` check on every turn
         // (main.rs, top of the `loop`).
         Modal::ConfirmQuit => app.quit = true,
+        Modal::ConfirmSetupReset => {
+            if let Some(dir) = norte_config::user_config_dir() {
+                let stamp = norte_frontend::wizard::backup_stamp_now();
+                crate::wizard::reset_and_open(app, dir, stamp).await;
+            } else {
+                app.message = Some(norte_i18n::t("msg-settings-no-config-dir"));
+            }
+        }
         // ADR 0177: a yes queues the launch; the run loop starts it.
         Modal::ConfirmUserCommand { launch } => app.pending_user = Some(launch),
         Modal::ApproveAgentOp { req } => {

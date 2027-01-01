@@ -133,7 +133,7 @@ async fn enter_measures_a_lazy_listing_before_selecting_by_size() {
     assert_eq!(marked(listing(&snap)), ["a.txt", "b.txt"]);
 }
 
-async fn host_read_only(backend: Arc<Fake>) -> (UiHost, norte_ui_host::ViewSnapshot) {
+pub(super) async fn host_read_only(backend: Arc<Fake>) -> (UiHost, norte_ui_host::ViewSnapshot) {
     UiHost::start(UiHostOptions {
         backend,
         initial_dir: dir(),

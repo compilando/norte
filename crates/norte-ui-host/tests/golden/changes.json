@@ -1514,14 +1514,82 @@
   "wizard": {
     "change": "wizard",
     "wizard": {
-      "cursor": 0,
-      "hint": "[Intro] siguiente · [Esc] salir",
-      "question": "¿Qué gestor de ficheros tienes en los dedos?",
-      "rows": [
-        "orthodox — estilo mc",
-        "vim — hjkl"
+      "buttons": [
+        {
+          "id": "next",
+          "label": "Siguiente"
+        }
       ],
-      "title": "Bienvenido a norte · 1/3 · teclas"
+      "cursor": 0,
+      "field": {
+        "focused": false,
+        "label": "Clave",
+        "masked": "••••"
+      },
+      "focused_button": null,
+      "heading": "Teclas",
+      "hint": "[Esc] terminar aquí [Intro] siguiente",
+      "icons": true,
+      "lead": "¿Qué gestor de ficheros tienes en los dedos?",
+      "preview": [
+        {
+          "active": true,
+          "h": 34,
+          "kind": "browser",
+          "rows": [
+            {
+              "badge": "[d]",
+              "dir": true,
+              "icon": "📁",
+              "name": "fotos",
+              "right": "",
+              "selected": true
+            }
+          ],
+          "w": 60,
+          "x": 0,
+          "y": 0
+        }
+      ],
+      "preview_h": 36,
+      "preview_w": 120,
+      "rows": [
+        {
+          "detail": "estilo mc",
+          "keys": [
+            [
+              "copiar",
+              "F5"
+            ]
+          ],
+          "label": "orthodox"
+        }
+      ],
+      "rows_focused": true,
+      "status": "",
+      "steps": [
+        {
+          "name": "Bienvenida",
+          "state": "done"
+        },
+        {
+          "name": "Teclas",
+          "state": "current"
+        },
+        {
+          "name": "Listo",
+          "state": "pending"
+        }
+      ],
+      "title": "Bienvenido a norte",
+      "toggle": {
+        "label": "Iconos",
+        "on": 0,
+        "options": [
+          "Dibujos",
+          "ASCII"
+        ]
+      }
     }
   }
 }

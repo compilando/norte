@@ -1272,61 +1272,6 @@ fn draw_splash_cover(
     );
 }
 
-pub(crate) fn draw_wizard(
-    frame: &mut Frame<'_>,
-    wizard: &norte_frontend::wizard::Wizard,
-    theme: &TuiTheme,
-) {
-    let lang = norte_i18n::active();
-    let rows = wizard.rows(lang);
-    let question = wizard.question(lang);
-    let hint = t("wizard-hint");
-    let width = 70.min(frame.area().width.max(20));
-    let inner = usize::from(width.saturating_sub(4));
-    // Question + air + rows + air + keys, plus the two borders.
-    let height = u16::try_from(rows.len())
-        .unwrap_or(u16::MAX)
-        .saturating_add(6)
-        .min(frame.area().height.max(3));
-    let area = centered(frame.area(), width, height);
-    clear_modal(frame, area, theme);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(format!(" {} ", wizard.title(lang)))
-        .title_style(theme.role(Role::Title))
-        .border_style(theme.role(Role::ModalBorder));
-    let inner_area = block.inner(area);
-    frame.render_widget(block, area);
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(1),
-        ])
-        .split(inner_area);
-    frame.render_widget(
-        Paragraph::new(format!(" {}", middle_ellipsis(&question, inner))),
-        chunks[0],
-    );
-    let items: Vec<ListItem<'_>> = rows
-        .iter()
-        .map(|r| ListItem::new(Line::raw(format!(" {}", middle_ellipsis(r, inner)))))
-        .collect();
-    let mut state = ListState::default();
-    state.select(Some(wizard.cursor()));
-    frame.render_stateful_widget(
-        List::new(items).highlight_style(theme.role(Role::Selection)),
-        chunks[2],
-        &mut state,
-    );
-    frame.render_widget(
-        Paragraph::new(format!(" {}", middle_ellipsis(&hint, inner))).style(theme.role(Role::Info)),
-        chunks[3],
-    );
-}
-
 /// Settings overlay (`app.settings`, S3): same visual idiom as
 /// [`draw_extensions`] (a Paragraph with interspersed section headers, NOT
 /// `List`/`ListState` — there are TWO heterogeneous groups, General and
@@ -1841,26 +1786,6 @@ pub fn draw_shortcuts(frame: &mut Frame<'_>, sc: &crate::app::Shortcuts, theme: 
         Paragraph::new(detail_line).style(theme.role(Role::BorderUnfocused)),
         split[1],
     );
-}
-
-#[cfg(test)]
-mod wizard_hint_tests {
-    /// The wizard's footer fits WHOLE in its box (70 wide, 66 inside, one of
-    /// margin), in both languages. Truncated in the middle — with
-    /// `middle_ellipsis` — it lost exactly `[Esc]`: the only key that says
-    /// how to skip the questions, on the first screen anyone new sees.
-    #[test]
-    fn the_wizards_footer_fits_whole() {
-        for lang in [norte_i18n::Lang::Es, norte_i18n::Lang::En] {
-            let hint = norte_i18n::t_in(lang, "wizard-hint");
-            let width = unicode_width::UnicodeWidthStr::width(hint.as_str());
-            assert!(
-                width <= 65,
-                "{lang:?}: {width} cells do not fit in 65: {hint}"
-            );
-            assert!(hint.contains("[Esc]"), "{lang:?}: {hint}");
-        }
-    }
 }
 
 #[cfg(test)]

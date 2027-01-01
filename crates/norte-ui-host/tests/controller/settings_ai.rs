@@ -10,7 +10,7 @@ use norte_ui_host::dto::{AiRowView, SettingsSectionView, SettingsView};
 // ---------------------------------------------------------------------------
 
 /// `ai.status` of a machine with AI configured but no provider yet.
-fn empty_status() -> norte_proto::methods::AiStatusResult {
+pub(super) fn empty_status() -> norte_proto::methods::AiStatusResult {
     norte_proto::methods::AiStatusResult {
         enabled: false,
         local_only: false,
@@ -23,7 +23,7 @@ fn empty_status() -> norte_proto::methods::AiStatusResult {
 }
 
 /// A host over `fake`, writing its configuration to `root`.
-async fn host_ai(fake: Arc<Fake>, root: &std::path::Path) -> UiHost {
+pub(super) async fn host_ai(fake: Arc<Fake>, root: &std::path::Path) -> UiHost {
     use norte_ui_host::settings::{ConfigLayer, HostPath, HostPaths};
     *fake.ai.config.lock().expect("lock") = Some(root.to_path_buf());
     let (h, _snap) = UiHost::start(UiHostOptions {

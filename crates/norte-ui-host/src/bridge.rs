@@ -692,7 +692,13 @@ use serde::{Deserialize, Serialize};
 ///   `AssistantSlotView.context` (the panes and whether each is in reach)
 ///   and `.mentions` (the `@` picker's candidates, filtered by the
 ///   renderer like `skills`).
-pub const BRIDGE_VERSION: u32 = 134;
+/// - **135**: the first-run welcome, full screen (ADR 0209). `WizardView`
+///   is replaced: `steps`, `heading`, `lead`, rows with `detail` and
+///   `keys`, `rows_focused`, `toggle`, a masked `field`, `status`,
+///   `buttons`, `focused_button` and the `preview` miniature
+///   (`preview_w`×`preview_h` grid, `icons`). New actions `wizard_jump`,
+///   `wizard_button`, `wizard_type { secret }` and `wizard_toggle`.
+pub const BRIDGE_VERSION: u32 = 135;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

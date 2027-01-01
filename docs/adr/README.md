@@ -209,3 +209,4 @@ edits.
 | [0206](0206-an-agents-organize-is-approved-as-a-plan.md) | An agent's organize is approved as a plan | accepted |
 | [0207](0207-a-symbolic-link-is-absolute-and-human-only.md) | A symbolic link is absolute, and only the human creates one | accepted |
 | [0208](0208-ejecting-a-drive-goes-through-udisksctl.md) | Ejecting a drive goes through `udisksctl`, as a plain request | accepted |
+| [0209](0209-the-first-run-is-a-full-screen-welcome.md) | The first run is a full-screen welcome, run again from the Help menu | accepted |

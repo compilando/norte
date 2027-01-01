@@ -546,7 +546,9 @@ pub async fn on_key(
         // about—. What is chosen is written on finish, through the same
         // path as the settings screen.
         if let Some(outcome) = crate::wizard::apply_key(app, key) {
-            crate::wizard::finish(app, backend, outcome).await;
+            let ops: std::sync::Arc<dyn crate::ai_screen::AiOps> =
+                std::sync::Arc::new(backend.clone());
+            crate::wizard::act(app, backend, &ops, work, outcome).await;
         }
     } else if app.sync.is_some() && !modal_wins(app) {
         // Sync panel: FIXED keys, like the diff panel's. It

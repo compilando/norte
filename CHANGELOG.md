@@ -9,6 +9,21 @@ independently through `PROTOCOL_VERSION`.
 
 ### Added
 
+- **A real first-run welcome.** The small box over empty listings is
+  replaced by a full screen in both the terminal and the window. Steps are
+  listed on the left, and a live miniature of norte in the layout, theme
+  and icons you are choosing is on the right. It covers language, look,
+  panels, keys, the AI assistant (provider, key tested only when you press
+  Test, key kept in the system keyring) and update checks. Esc finishes
+  with what you answered so far. The panels you pick are shown at once.
+- **Run the welcome again, or start over.** The Help menu has "Run the
+  welcome again" (`app.setup`) and "Reset settings and start over…"
+  (`app.setup-reset`).
+  The reset asks first, and Enter answers no. It keeps your favorites
+  and the assistant's limits (denied folders, local only, commands),
+  saves the old `norte.toml` next to it as `norte.toml.bak-<date>`, and
+  then opens the welcome (ADR 0209).
+
 - **A symbolic link in the other panel (`pane.link`).** It links the
   entry under the cursor under its own name, holding its full path, with
   nothing asked: it never overwrites, and `app.undo` takes it back.
@@ -100,6 +115,9 @@ independently through `PROTOCOL_VERSION`.
 
 ### Changed
 
+- **No "watching degraded to polling" in the status bar.** The terminal
+  now logs it instead. Settings still reload without a restart; the
+  message was often the first thing a new user saw.
 - **Tab reaches the assistant.** With the chat open, Tab goes through the
   listings and then the chat, in the window and in the terminal, in every
   preset. In the chat, Tab still completes an `@` or a `/` being typed;

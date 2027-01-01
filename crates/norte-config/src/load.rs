@@ -160,6 +160,74 @@ pub fn persist_set_at(
     Ok(path)
 }
 
+/// Starts the user file over, keeping only the favorites (`[[hotlist]]`)
+/// and the assistant's limits (`[ai]` `local_only`, `commands`,
+/// `denied_prefixes`): the first-run reset (`app.setup-reset`). The old file is COPIED to
+/// `norte.toml.bak-<stamp>` first and then replaced atomically, so there is
+/// never a moment without a file, and a reader who regrets it has it all.
+/// Keyring secrets, profiles and keymaps live elsewhere and are untouched.
+///
+/// `stamp` is `YYYYMMDD-HHMMSS`, chosen by the caller. Returns the backup's
+/// path, or `None` when there was no file (nothing to reset).
+///
+/// BLOCKING, under the same lock as [`persist_set`].
+///
+/// # Errors
+/// `InvalidData` if the file does not parse (nothing is moved: the reader
+/// must see why first), `AlreadyExists` if the backup name is taken, or the
+/// I/O error.
+pub fn reset_keeping_favorites(dir: &Path, stamp: &str) -> std::io::Result<Option<PathBuf>> {
+    use std::io::{Error, ErrorKind};
+    let lock = lock_config_file(dir, NORTE_TOML)?;
+    let path = lock.target().to_path_buf();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    // Named, never quoted: see `persist_set_at`'s security note.
+    let old = text.parse::<toml_edit::DocumentMut>().map_err(|_| {
+        Error::new(
+            ErrorKind::InvalidData,
+            format!("{} does not parse: invalid TOML", path.display()),
+        )
+    })?;
+    let mut backup_name = std::ffi::OsString::from(NORTE_TOML);
+    backup_name.push(format!(".bak-{stamp}"));
+    let backup = path.with_file_name(backup_name);
+    match std::fs::symlink_metadata(&backup) {
+        Ok(_) => {
+            return Err(Error::new(
+                ErrorKind::AlreadyExists,
+                format!("{} already exists", backup.display()),
+            ));
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    std::fs::copy(&path, &backup)?;
+    let mut fresh = toml_edit::DocumentMut::new();
+    // What NARROWS the assistant survives: a deny never disappears
+    // (ADR 0035), and a reset followed by the welcome turning the
+    // assistant back on must not widen what it reaches.
+    if let Some(ai) = old.get("ai").and_then(toml_edit::Item::as_table_like) {
+        let mut kept = toml_edit::Table::new();
+        for key in ["local_only", "commands", "denied_prefixes"] {
+            if let Some(v) = ai.get(key) {
+                kept.insert(key, v.clone());
+            }
+        }
+        if !kept.is_empty() {
+            fresh.insert("ai", toml_edit::Item::Table(kept));
+        }
+    }
+    if let Some(hotlist) = old.get("hotlist") {
+        fresh.insert("hotlist", hotlist.clone());
+    }
+    write_config_file(&lock, &fresh)?;
+    Ok(Some(backup))
+}
+
 /// The table at `path` under `t`. `create` makes missing levels (implicit
 /// on the way, explicit at the end; inline under an inline parent);
 /// without it a missing level is `Ok(None)`. `Err(())` = a level exists
@@ -6545,5 +6613,85 @@ mod project_layer_tests {
             load(&layers(user.path(), project.path())).is_err(),
             "a broken user config is said loudly"
         );
+    }
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::reset_keeping_favorites;
+    use std::io::ErrorKind;
+
+    const STAMP: &str = "20270101-120000";
+
+    #[test]
+    fn reset_keeps_only_the_favorites_and_leaves_a_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("norte.toml"),
+            "[ui]\ntheme = \"nord\"\n\n[[hotlist]]\nname = \"work\"\npath = \"/w\"\n\n[[hotlist]]\nname = \"src\"\npath = \"/s\"\n",
+        )
+        .unwrap();
+        let backup = reset_keeping_favorites(dir.path(), STAMP).unwrap().unwrap();
+        assert_eq!(backup, dir.path().join("norte.toml.bak-20270101-120000"));
+        assert!(
+            std::fs::read_to_string(&backup)
+                .unwrap()
+                .contains("theme = \"nord\"")
+        );
+        let now = std::fs::read_to_string(dir.path().join("norte.toml")).unwrap();
+        assert!(now.contains("name = \"work\""), "{now}");
+        assert!(now.contains("name = \"src\""), "{now}");
+        assert!(!now.contains("theme"), "{now}");
+    }
+
+    /// A deny never disappears (ADR 0035): what NARROWS the assistant
+    /// survives a reset, while enabling it and its providers do not.
+    #[test]
+    fn reset_keeps_the_assistants_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("norte.toml"),
+            "[ai]\nenabled = true\nlocal_only = true\ncommands = \"off\"\n\
+             denied_prefixes = [\"/home/ada/private\"]\nchat_provider = \"a\"\n",
+        )
+        .unwrap();
+        reset_keeping_favorites(dir.path(), STAMP).unwrap().unwrap();
+        let now = std::fs::read_to_string(dir.path().join("norte.toml")).unwrap();
+        assert!(now.contains("/home/ada/private"), "{now}");
+        assert!(now.contains("local_only = true"), "{now}");
+        assert!(now.contains("commands = \"off\""), "{now}");
+        assert!(!now.contains("enabled"), "{now}");
+        assert!(!now.contains("chat_provider"), "{now}");
+    }
+
+    #[test]
+    fn reset_without_a_file_does_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(reset_keeping_favorites(dir.path(), STAMP).unwrap(), None);
+        assert!(!dir.path().join("norte.toml").exists());
+    }
+
+    #[test]
+    fn reset_refuses_an_unparsable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("norte.toml");
+        std::fs::write(&file, "[ui\ntheme = ").unwrap();
+        let err = reset_keeping_favorites(dir.path(), STAMP).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidData);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[ui\ntheme = ");
+        assert!(!dir.path().join("norte.toml.bak-20270101-120000").exists());
+    }
+
+    #[test]
+    fn reset_refuses_to_overwrite_an_existing_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("norte.toml");
+        std::fs::write(&file, "[ui]\ntheme = \"nord\"\n").unwrap();
+        let taken = dir.path().join("norte.toml.bak-20270101-120000");
+        std::fs::write(&taken, "older").unwrap();
+        let err = reset_keeping_favorites(dir.path(), STAMP).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&taken).unwrap(), "older");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("nord"));
     }
 }

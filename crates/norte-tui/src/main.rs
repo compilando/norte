@@ -460,8 +460,11 @@ async fn main() -> Result<()> {
         }
     }
     let watch = config::watch(&config::Layers { dirs: watch_dirs }, cfg_tx).await;
+    // To the log, not the bar (ADR 0209): polling still reloads, so the
+    // reader can do nothing with it — and on a first run it was the first
+    // thing said, over the welcome, in words that read like a fault.
     if watch.mode == WatchMode::Polling {
-        app.message = Some(t("msg-config-polling"));
+        tracing::warn!("config watching degraded to polling");
     }
     // A project layer that failed to load (#260): before Lua's, which is
     // the one that must not be overridden.

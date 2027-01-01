@@ -629,6 +629,46 @@ pub async fn run_job(ops: Arc<dyn AiOps>, job: AiJob, dir: PathBuf) -> Applied {
     }
 }
 
+/// Saves a provider the welcome set up (ADR 0209): `ai.status` for the
+/// section the plan is checked against, then [`run_job`] — the same key,
+/// writes and reload as Settings → AI. Setting a provider up there means
+/// using it, so a first one also turns the assistant on.
+pub async fn save_dialog(ops: Arc<dyn AiOps>, dialog: ProviderDialog, dir: PathBuf) -> Applied {
+    let failed = |key| Applied {
+        result: Err(key),
+        status: None,
+        done_key: "ai-saved",
+        ask_enable: false,
+        from_dialog: false,
+    };
+    let section = match ops.status().await {
+        Ok(s) => AiSection::from_status(&s),
+        Err(e) => return failed(norte_frontend::error::error_key(&e)),
+    };
+    let plan = match dialog.save_plan(&section) {
+        Ok(p) => p,
+        Err(e) => return failed(e.key()),
+    };
+    let mut writes = plan.writes;
+    if plan.ask_enable {
+        writes.push(AiWrite::Set {
+            table: vec!["ai".to_owned()],
+            key: "enabled",
+            value: true.into(),
+        });
+    }
+    let name = dialog.test_request().0.name;
+    let job = AiJob {
+        secret: plan.secret.map(|k| (name, k)),
+        forget: None,
+        writes,
+        done_key: "ai-saved",
+        ask_enable: false,
+        from_dialog: false,
+    };
+    run_job(ops, job, dir).await
+}
+
 /// `ctrl+a` from settings: opens the screen and asks `ai.status`.
 pub fn open(app: &mut App, ops: &Arc<dyn AiOps>, work: &mut InFlight) {
     app.ai_screen = Some(AiScreen::new());
@@ -724,6 +764,10 @@ pub fn harvest(app: &mut App, res: Result<AiOutcome, tokio::task::JoinError>) {
         Ok(AiOutcome::Tested(r)) => {
             if let Some(screen) = app.ai_screen.as_mut() {
                 screen.land_tested(r);
+            } else if let Some(w) = app.wizard.as_mut() {
+                // The welcome's Assistant step: a failed call reads as a
+                // failed test, which is what the reader can act on.
+                w.apply_test(&r.unwrap_or(AiProviderTestResult::Unknown));
             }
         }
         Ok(AiOutcome::Consents(r)) => {
