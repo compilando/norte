@@ -54,6 +54,9 @@ pub struct Skill {
     /// SHA-256 of the whole file, hex: what a consent is given to (ADR
     /// 0200), so an edited skill asks again.
     pub hash: String,
+    /// Picked by the client, never offered to the reader nor to the model
+    /// (ADR 0211).
+    pub hidden: bool,
 }
 
 /// A skill's parameter.
@@ -106,6 +109,8 @@ struct Front {
     tools: Vec<String>,
     #[serde(default = "none")]
     content: String,
+    #[serde(default)]
+    hidden: bool,
 }
 
 fn basic() -> String {
@@ -142,6 +147,16 @@ pub fn parse(file: &str, bytes: &[u8], source: AiSkillSource) -> Result<Skill, S
     if !name_ok {
         return Err(format!(
             "{file}: the name must be 1 to {AI_SKILL_NAME_MAX} of a-z, 0-9 and -"
+        ));
+    }
+    // A skill the reader cannot see, and the one the router picks on its
+    // own, are norte's (ADR 0211): never a file someone else put there.
+    if source != AiSkillSource::Builtin
+        && (front.hidden || front.name == norte_proto::methods::AI_HELP_SKILL)
+    {
+        return Err(format!(
+            "{file}: `hidden` and the name {} are reserved for norte's own skill",
+            norte_proto::methods::AI_HELP_SKILL
         ));
     }
     if let Some(t) = front
@@ -184,6 +199,7 @@ pub fn parse(file: &str, bytes: &[u8], source: AiSkillSource) -> Result<Skill, S
         params: front.params,
         body,
         hash: sha256_hex(bytes),
+        hidden: front.hidden,
     })
 }
 
@@ -215,6 +231,7 @@ pub fn builtins() -> Vec<Skill> {
         ),
         ("find.md", include_str!("../skills/find.md")),
         ("largest.md", include_str!("../skills/largest.md")),
+        ("norte-help.md", include_str!("../skills/norte-help.md")),
         ("read.md", include_str!("../skills/read.md")),
         ("summarise.md", include_str!("../skills/summarise.md")),
     ]
@@ -338,7 +355,7 @@ impl Catalogue {
             content: s.content,
             source: s.source,
             broken: None,
-            hidden: false,
+            hidden: s.hidden,
         });
         let broken = self.broken.iter().map(|(file, why)| AiSkillInfo {
             name: stem(file).to_owned(),
@@ -479,10 +496,17 @@ mod tests {
                 "extract-fields",
                 "find",
                 "largest",
+                "norte-help",
                 "read",
                 "summarise"
             ]
         );
+        let hidden: Vec<&str> = b
+            .iter()
+            .filter(|s| s.hidden)
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(hidden, [norte_proto::methods::AI_HELP_SKILL]);
         for s in &b {
             let sends = s.tools.iter().any(|t| TOOLS_SENDING.contains(&t.as_str()));
             assert_eq!(s.content == AiSkillContent::Send, sends, "{}", s.name);
@@ -524,6 +548,25 @@ mod tests {
         assert_eq!(count.source, AiSkillSource::Overrides);
         assert_eq!(count.body.trim(), "mine");
         assert_eq!(c.skills.iter().filter(|s| s.name == "count").count(), 1);
+    }
+
+    /// ADR 0211, review: `hidden` and the help skill's name belong to the
+    /// built-in. A user file using either is broken, so a skill the reader
+    /// cannot see is never theirs, and the router never sends "how do I…"
+    /// to a file the reader wrote.
+    #[test]
+    fn hidden_and_the_help_name_are_the_builtins_own() {
+        let hidden = "+++\nname = \"mine\"\ntitle = \"t\"\ndescription = \"d\"\n\
+                      tools = [\"list\"]\nhidden = true\n+++\nbody\n";
+        let dir = user_dir(&[
+            ("mine.md", hidden),
+            ("norte-help.md", &file("norte-help", "\"list\"", "mine")),
+        ]);
+        let c = load(dir.path());
+        assert!(c.get("mine").is_none());
+        let help = c.get(norte_proto::methods::AI_HELP_SKILL).expect("kept");
+        assert_eq!(help.source, AiSkillSource::Builtin);
+        assert_eq!(c.broken.len(), 2, "{:?}", c.broken);
     }
 
     #[test]

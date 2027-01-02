@@ -162,11 +162,13 @@ Called where `AiRunParams` is built (`assistant.rs:529`):
   `hidden = true`. A hidden skill is left out of the `/` popup and out
   of the model's `skill` catalogue. `/norte-help` typed by hand is
   refused as unknown. Only the router sets it.
-- **Old daemon (implementer's call):** the router routes only when the
-  daemon's `ai.skills` lists `norte-help`. The daemon lists hidden skills
-  with a new `hidden: true` on `AiSkillInfo`, so only a 1.5 daemon does.
-  Against a 1.4 daemon it does nothing, which is what makes "degrades to
-  today" true. This takes the place of a protocol-version check.
+- **The router's gate (implementer's call, corrected in review):** a 1.5
+  client never negotiates with a 1.4 daemon (`version_compatible`), so
+  there is no old daemon to guard against. The router routes only when
+  `ai.skills` lists `norte-help` as built-in and not broken. `hidden` and
+  the name `norte-help` are reserved for norte's own file: a user skill
+  using either is broken, and the model can never pick a hidden skill by
+  name.
 
 ## Tests (the RED first)
 

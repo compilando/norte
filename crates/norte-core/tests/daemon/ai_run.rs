@@ -325,6 +325,73 @@ async fn too_many_panes_or_mentions_are_refused_before_the_task() {
     let _ = drain_run(&mut c, started.task_id.get()).await;
 }
 
+/// Help pages (1.5.0, ADR 0211) are client input: only under the help
+/// skill, capped in number and bytes, each a built-in topic. Refused before
+/// any task; exactly at the caps, the run starts.
+#[tokio::test]
+async fn help_pages_are_checked_before_the_task() {
+    let d = spawn_daemon_ai(ANSWER).await;
+    let mut c = connected_client(&d).await;
+    let page = |topic: &str, bytes: usize| methods::AiHelpPage {
+        topic: topic.to_owned(),
+        title: "t".to_owned(),
+        text: "x".repeat(bytes),
+    };
+    // Titles and texts count together: three one-byte titles.
+    let third = methods::AI_MAX_HELP_BYTES / 3;
+    let rest = methods::AI_MAX_HELP_BYTES - 2 * third - 3;
+    let help = |pages: Vec<methods::AiHelpPage>| methods::AiRunParams {
+        help: pages,
+        ..run(Some(methods::AI_HELP_SKILL))
+    };
+    for over in [
+        // Pages with no skill, and with another one.
+        methods::AiRunParams {
+            help: vec![page("copying", 10)],
+            ..run(None)
+        },
+        methods::AiRunParams {
+            help: vec![page("copying", 10)],
+            ..run(Some("count"))
+        },
+        help(vec![page("copying", 1); methods::AI_MAX_HELP_PAGES + 1]),
+        help(vec![
+            page("copying", third),
+            page("shell", third),
+            page("index", rest + 1),
+        ]),
+        help(vec![page("nope", 10)]),
+        // The title rides in every request too: it counts.
+        help(vec![methods::AiHelpPage {
+            title: "t".repeat(methods::AI_MAX_HELP_BYTES),
+            ..page("copying", 1)
+        }]),
+    ] {
+        let err = c
+            .call::<_, FsTaskResult>(methods::AI_RUN, &over)
+            .await
+            .expect_err("refused");
+        assert_eq!(rpc_code(err).0, codes::INVALID_PARAMS);
+    }
+    let list: methods::TaskListResult = c
+        .call(methods::TASK_LIST, &methods::TaskListParams {})
+        .await
+        .expect("task.list");
+    assert!(list.tasks.is_empty(), "{:?}", list.tasks);
+    let started: FsTaskResult = c
+        .call(
+            methods::AI_RUN,
+            &help(vec![
+                page("copying", third),
+                page("shell", third),
+                page("index", rest),
+            ]),
+        )
+        .await
+        .expect("starts");
+    let _ = drain_run(&mut c, started.task_id.get()).await;
+}
+
 // ---------- ai.answer, ai.consents, ai.consent_revoke (ADR 0200) ----------
 
 /// A remote provider that answers from a script, one reply per request.
