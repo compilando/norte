@@ -16,6 +16,7 @@ use norte_proto::methods::{
 };
 use norte_proto::{TaskId, VPath};
 
+mod about;
 mod mentions;
 pub use mentions::{
     MENTION_MATCHES_MAX, MentionError, MentionItem, PaneRef, PaneWords, PanesCtx,
