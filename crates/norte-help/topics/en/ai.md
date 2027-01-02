@@ -145,3 +145,13 @@ name it:
 every language. So "unzip @photos.zip into @2" is one message.
 
 > 💡 This is not the same thing as an agent driving norte from outside. That is a different door with its own approvals and its own undo, and it is on [[agents]].
+
+# Asking about norte itself
+
+Ask "which key opens the terminal?" and the assistant answers from these
+help pages, with your own keys. It does this on its own when the question
+is about a key, a command, a menu or a setting. To be sure, write
+`@norte` in the message: "@norte how do I compare two folders?". `@norte`
+alone asks where to start. A line in the conversation says which pages went
+with the question. A file called `norte` is still yours: write it
+`@./norte`.
