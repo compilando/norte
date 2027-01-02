@@ -145,3 +145,13 @@ se convierte en `@2` al escribirlo. Las palabras tras `@` van en inglés en
 cualquier idioma. Así, «descomprime @fotos.zip en @2» es un solo mensaje.
 
 > 💡 Esto no es lo mismo que un agente pilotando norte desde fuera. Aquello es otra puerta, con sus propias aprobaciones y su propio deshacer, y está en [[agents]].
+
+# Preguntar por norte
+
+Pregunta «¿qué tecla abre la terminal?» y el asistente responde desde estas
+páginas de ayuda, con tus propias teclas. Lo hace solo cuando la pregunta
+va de una tecla, una orden, un menú o un ajuste. Para asegurarte, escribe
+`@norte` en el mensaje: «@norte ¿cómo comparo dos carpetas?». `@norte`
+solo pregunta por dónde empezar. Una línea en la conversación dice qué
+páginas acompañaron la pregunta. Un fichero llamado `norte` sigue siendo
+tuyo: escríbelo `@./norte`.

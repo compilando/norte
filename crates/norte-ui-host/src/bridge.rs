@@ -703,7 +703,10 @@ use serde::{Deserialize, Serialize};
 ///   chords, `area`, `where_`, `hint`); new actions `tour_next`,
 ///   `tour_back` and `tour_close`; the welcome's last step gains the
 ///   `tour` button.
-pub const BRIDGE_VERSION: u32 = 136;
+/// - **137**: the assistant knows norte (ADR 0211). A turn of kind `help`
+///   (which help pages went with the question) and a `@` candidate of
+///   kind `norte` (`@norte`, first, kept by no category).
+pub const BRIDGE_VERSION: u32 = 137;
 
 /// Cap on a string that crosses to the renderer, in bytes.
 ///

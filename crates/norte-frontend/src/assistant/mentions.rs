@@ -98,6 +98,8 @@ pub enum MentionItem {
         /// A folder (picking it descends) or not.
         dir: bool,
     },
+    /// `@norte`: ask norte's own help (ADR 0211).
+    Norte,
 }
 
 impl MentionItem {
@@ -111,6 +113,7 @@ impl MentionItem {
             Self::Entry { name, dir, .. } => {
                 format!("@{}{}", spell(name), if *dir { "/" } else { "" })
             }
+            Self::Norte => "@norte".to_owned(),
         }
     }
 }
@@ -339,10 +342,12 @@ fn typable(e: &Entry) -> Option<String> {
 }
 
 /// A name as a mention writes it: escaped, and behind `./` when bare it
-/// would read as a pane (`2`, `left`), a category word or the home folder.
+/// would read as a pane (`2`, `left`), a category word, the home folder or
+/// `@norte`.
 fn spell(name: &str) -> String {
     let reserved = name.bytes().all(|b| b.is_ascii_digit())
         || matches!(name, "left" | "right" | "file" | "folder" | "pane")
+        || reads_as_norte(name)
         || name.starts_with('~');
     if reserved {
         format!("./{}", escape(name))
@@ -420,6 +425,22 @@ fn under_cursor(input: &str) -> Option<(usize, Option<Category>, String)> {
         _ if ends_in_space || !after.is_empty() => None,
         _ => Some((start, None, word)),
     }
+}
+
+/// A mention word (what follows `@`, up to a space) that reads as `@norte`
+/// and not as a file: `norte`, then at most sentence punctuation, so
+/// `@norte?` asks norte and `@norte.txt` names a file (ADR 0211).
+pub(crate) fn reads_as_norte(word: &str) -> bool {
+    word.strip_prefix("norte")
+        .is_some_and(|rest| rest.chars().all(|c| "?!,;:.".contains(c)))
+}
+
+/// `@norte` is what is being typed at the end of `input` (`@n`, `@nor`…),
+/// with no category word in front.
+pub(crate) fn typing_norte(input: &str) -> bool {
+    under_cursor(input).is_some_and(|(_, category, prefix)| {
+        category.is_none() && !prefix.is_empty() && "norte".starts_with(prefix.as_str())
+    })
 }
 
 /// The picker's rows for what is typed at the end of `input`.
@@ -509,7 +530,7 @@ pub(crate) fn complete(input: &str, ctx: &PanesCtx<'_>) -> Option<String> {
                 .iter()
                 .filter_map(|m| match m {
                     MentionItem::Entry { name, .. } => Some(name.as_str()),
-                    MentionItem::Pane { .. } => None,
+                    MentionItem::Pane { .. } | MentionItem::Norte => None,
                 })
                 .collect();
             if names.len() != many.len() {
@@ -803,6 +824,7 @@ mod tests {
                 .map(|m| match m {
                     MentionItem::Pane { n, .. } => format!("@{n}"),
                     MentionItem::Entry { name, .. } => name,
+                    MentionItem::Norte => "@norte".into(),
                 })
                 .collect::<Vec<_>>()
         };
@@ -900,7 +922,7 @@ mod tests {
             .into_iter()
             .filter_map(|m| match m {
                 MentionItem::Entry { name, .. } => Some(name),
-                MentionItem::Pane { .. } => None,
+                MentionItem::Pane { .. } | MentionItem::Norte => None,
             })
             .collect();
         assert_eq!(offered, vec!["a\u{FFFD}b"]);

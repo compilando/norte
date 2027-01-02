@@ -6282,6 +6282,45 @@ fn check_run_params(p: &methods::AiRunParams) -> Result<(), RpcError> {
             methods::AI_MAX_MENTIONS
         )));
     }
+    check_help_pages(p)
+}
+
+/// `ai.run`'s help pages (1.5.0, ADR 0211): under the help skill only,
+/// within both caps, each a built-in topic in either language.
+fn check_help_pages(p: &methods::AiRunParams) -> Result<(), RpcError> {
+    if p.help.is_empty() {
+        return Ok(());
+    }
+    if p.skill.as_deref() != Some(methods::AI_HELP_SKILL) {
+        return Err(invalid_params(format!(
+            "help pages ride only on the skill {}",
+            methods::AI_HELP_SKILL
+        )));
+    }
+    // The title rides in every request too.
+    let bytes: usize = p
+        .help
+        .iter()
+        .map(|page| page.title.len() + page.text.len())
+        .sum();
+    if p.help.len() > methods::AI_MAX_HELP_PAGES || bytes > methods::AI_MAX_HELP_BYTES {
+        return Err(invalid_params(format!(
+            "a run carries at most {} help pages and {} bytes of them",
+            methods::AI_MAX_HELP_PAGES,
+            methods::AI_MAX_HELP_BYTES
+        )));
+    }
+    let built_in = |id: &str| {
+        [norte_help::Lang::En, norte_help::Lang::Es]
+            .into_iter()
+            .any(|lang| norte_help::topic(lang, id).is_some())
+    };
+    if let Some(page) = p.help.iter().find(|page| !built_in(&page.topic)) {
+        return Err(invalid_params(format!(
+            "no built-in help topic is called {}",
+            page.topic
+        )));
+    }
     Ok(())
 }
 

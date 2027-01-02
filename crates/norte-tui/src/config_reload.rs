@@ -177,6 +177,7 @@ pub async fn reload_config(
                 // generated keyboard page right and every `{{cmd:…}}` mark in
                 // the prose teaching the OLD key.
                 app.help_chords = Arc::new(TuiChords::new(&browse, &viewer, &dialog, lang));
+                app.assistant.set_chords(Arc::clone(&app.help_chords));
                 app.help = None;
                 // Palette rows (H1 T4): rebuilt from the CURRENT keymap,
                 // BEFORE it moves into the resolver below — same criterion as

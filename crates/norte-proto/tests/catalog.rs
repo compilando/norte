@@ -20,6 +20,8 @@ const NOT_METHODS: &[&str] = &[
     "PROTOCOL_VERSION",
     // A table's first column key (ADR 0202), which is data and not a call.
     "AI_TABLE_FILE_COLUMN",
+    // A skill's name (ADR 0211), which a run names and is not a call.
+    "AI_HELP_SKILL",
 ];
 
 /// The method constants declared in `methods.rs`: `NAME` → `wire`.

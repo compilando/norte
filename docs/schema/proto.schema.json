@@ -450,6 +450,29 @@
       ],
       "type": "object"
     },
+    "AiHelpPage": {
+      "description": "One page of norte's built-in help, as the reader's client rendered it\n(1.5.0, ADR 0211): with the reader's OWN keys, which only the client\nknows, and in the reader's language. The daemon checks that `topic` is a\nbuilt-in topic and frames `text` as data, never as instructions.\n\n```\nuse norte_proto::methods::AiHelpPage;\nlet p = AiHelpPage {\n    topic: \"shell\".into(),\n    title: \"The terminal\".into(),\n    text: \"Ctrl+O — Show the terminal\".into(),\n};\nassert!(serde_json::to_string(&p).unwrap().contains(\"\\\"topic\\\":\\\"shell\\\"\"));\n```",
+      "properties": {
+        "text": {
+          "description": "Its text, plain, with the reader's chords.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Its title, in the reader's language.",
+          "type": "string"
+        },
+        "topic": {
+          "description": "The built-in topic's id (`copying`, `shell`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "topic",
+        "title",
+        "text"
+      ],
+      "type": "object"
+    },
     "AiKeyOrigin": {
       "description": "Where a provider's key lives — the resolver's order, first match wins.\n\n```\nuse norte_proto::methods::AiKeyOrigin;\nlet o: AiKeyOrigin = serde_json::from_str(\"\\\"vault\\\"\").unwrap();\nassert_eq!(o, AiKeyOrigin::Unknown);\n```",
       "oneOf": [
@@ -1601,6 +1624,13 @@
     "AiRunParams": {
       "description": "Params of [`AI_RUN`] (1.1.0): an [`AI_CHAT`] conversation, run as a task\nthat may follow a skill.\n\nBuild it with [`AiRunParams::new`] and set the rest by name: a field\nadded later is then one line, not one edit per literal.\n\n```\nuse norte_proto::methods::{AiChatMessage, AiChatRole, AiRunParams};\nlet p = AiRunParams {\n    skill: Some(\"count\".into()),\n    ..AiRunParams::new(\n        vec![AiChatMessage { role: AiChatRole::User, text: \"cuántos pdf\".into() }],\n        norte_proto::VPath::parse(\"file:///home\").unwrap(),\n        None,\n    )\n};\nassert!(serde_json::to_string(&p).unwrap().contains(\"\\\"skill\\\":\\\"count\\\"\"));\n```",
       "properties": {
+        "help": {
+          "description": "norte's own help for what the reader asked (1.5.0, ADR 0211): the\nclient decided, before the model was asked, that the question is\nabout norte, and sends the pages that answer it with the reader's\nkeys. Only with `skill` = [`AI_HELP_SKILL`]; at most\n[`AI_MAX_HELP_PAGES`] and [`AI_MAX_HELP_BYTES`]; each `topic` a\nbuilt-in one. Anything else is `INVALID_PARAMS`, and no task starts.",
+          "items": {
+            "$ref": "#/$defs/AiHelpPage"
+          },
+          "type": "array"
+        },
         "here": {
           "$ref": "#/$defs/VPath",
           "description": "The focused pane's folder, as in [`AiChatParams::here`]."
@@ -1784,7 +1814,7 @@
       ]
     },
     "AiSkillInfo": {
-      "description": "One skill of the catalogue, as the picker shows it.\n\n```\nuse norte_proto::methods::{AiSkillContent, AiSkillInfo, AiSkillSource};\nlet s = AiSkillInfo {\n    name: \"count\".into(), title: \"Count\".into(), description: \"d\".into(),\n    family: \"basic\".into(), content: AiSkillContent::None,\n    source: AiSkillSource::Builtin, broken: None,\n};\nassert!(!serde_json::to_string(&s).unwrap().contains(\"broken\"));\n```",
+      "description": "One skill of the catalogue, as the picker shows it.\n\n```\nuse norte_proto::methods::{AiSkillContent, AiSkillInfo, AiSkillSource};\nlet s = AiSkillInfo {\n    name: \"count\".into(), title: \"Count\".into(), description: \"d\".into(),\n    family: \"basic\".into(), content: AiSkillContent::None,\n    source: AiSkillSource::Builtin, broken: None, hidden: false,\n};\nlet json = serde_json::to_string(&s).unwrap();\nassert!(!json.contains(\"broken\") && !json.contains(\"hidden\"));\n```",
       "properties": {
         "broken": {
           "description": "Why it cannot be used; `None` = usable.",
@@ -1804,6 +1834,10 @@
         "family": {
           "description": "`basic`, `documents`, …",
           "type": "string"
+        },
+        "hidden": {
+          "description": "Never offered to the reader (1.5.0): the daemon has it, and only the\nclient itself picks it — [`AI_HELP_SKILL`] is one. Listed anyway so\na client knows the daemon understands it before sending a run that\nnames it.",
+          "type": "boolean"
         },
         "name": {
           "description": "What `/name` types; the file's file name for a broken one that has\nno readable name.",

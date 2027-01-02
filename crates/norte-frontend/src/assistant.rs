@@ -14,8 +14,12 @@ use norte_proto::methods::{
     AiFindQuery, AiMention, AiRowFailure, AiRunAnswer, AiRunAsk, AiRunCap, AiRunEvent, AiRunParams,
     AiScript, AiScriptLang, AiSkillInfo, AiTable, AiUndoRange, AiWrites,
 };
+use norte_proto::methods::{AI_HELP_SKILL, AiHelpPage, AiSkillSource};
 use norte_proto::{TaskId, VPath};
 
+use crate::help_chords::Chords;
+
+mod about;
 mod mentions;
 pub use mentions::{
     MENTION_MATCHES_MAX, MentionError, MentionItem, PaneRef, PaneWords, PanesCtx,
@@ -211,7 +215,29 @@ pub enum Turn {
         /// journal.
         undo: Option<AiUndoRange>,
     },
+    /// The question went with norte's own help (ADR 0211): the titles of
+    /// the pages sent, so the reader sees it happened. Never sent back.
+    Help {
+        /// The pages' titles, best first.
+        titles: Vec<String>,
+    },
 }
+
+/// The line a [`Turn::Help`] shows: which help pages went with the
+/// question, in `lang`.
+#[must_use]
+pub fn help_summary(titles: &[String], lang: norte_i18n::Lang) -> String {
+    norte_i18n::ta_in(
+        lang,
+        "assistant-help-used",
+        &[("topics", titles.join(", ").as_str())],
+    )
+}
+
+/// How many turns in a row the last help pages keep riding without a
+/// question of their own (ADR 0211): "and how do I change it?" still has
+/// them.
+const STICKY_TURNS: u8 = 3;
 
 /// What Apply acts on: an order runs in the panes, a command opens in a
 /// new terminal tab.
@@ -277,11 +303,22 @@ pub struct Assistant {
     /// The panes a message of this conversation mentioned, by slot: they
     /// stay in reach for the next ones (ADR 0204).
     reach: BTreeSet<u64>,
+    /// Set from outside, or rarely: boxed together because the TUI's `App`
+    /// holds this inline and its futures sit at clippy's `large_futures`
+    /// limit. A field added here costs nothing there.
+    extras: Box<Extras>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Extras {
     /// The words that turn "panel 3" into `@3` as it is typed: set, or the
     /// active language's, read when used so a language switch applies.
-    /// Boxed: the TUI's `App` holds this inline and its futures sit at
-    /// clippy's `large_futures` limit.
-    words: Option<Box<PaneWords>>,
+    words: Option<PaneWords>,
+    /// The reader's keys, to render norte's help with (ADR 0211); `None`
+    /// until the frontend sets them, and then nothing is routed.
+    chords: Option<std::sync::Arc<Chords>>,
+    /// The last help pages sent, and the quiet turns they have ridden since.
+    sticky: Option<(Vec<AiHelpPage>, u8)>,
 }
 
 /// `/name rest` → the name and the rest, when the name could be a skill's
@@ -370,7 +407,7 @@ impl Assistant {
         if c != ' ' {
             return;
         }
-        let words = match &self.words {
+        let words = match &self.extras.words {
             Some(w) => mentions::rewrite_words(&self.input, w, ctx),
             None => mentions::rewrite_words(
                 &self.input,
@@ -394,7 +431,21 @@ impl Assistant {
     /// The `@` picker's rows for the mention being typed.
     #[must_use]
     pub fn mention_matches(&self, ctx: &PanesCtx<'_>) -> Vec<MentionItem> {
-        mentions::matches(&self.input, ctx)
+        let mut out = mentions::matches(&self.input, ctx);
+        if self.knows_norte() && mentions::typing_norte(&self.input) {
+            out.insert(0, MentionItem::Norte);
+            out.truncate(MENTION_MATCHES_MAX);
+        }
+        out
+    }
+
+    /// Whether `@norte` means anything here: norte's own help skill is
+    /// listed, built in and usable, and the reader's keys are set
+    /// (ADR 0211). A picker that owns its text field offers
+    /// [`MentionItem::Norte`] only then.
+    #[must_use]
+    pub fn knows_norte(&self) -> bool {
+        self.extras.chords.is_some() && self.help_available()
     }
 
     /// Tab on a mention: the one match, or the prefix the matches share.
@@ -402,6 +453,16 @@ impl Assistant {
         match mentions::complete(&self.input, ctx) {
             Some(done) => {
                 self.input = done;
+                true
+            }
+            // `@no` and nothing else it could be: `@norte`.
+            None if self.knows_norte()
+                && mentions::typing_norte(&self.input)
+                && mentions::matches(&self.input, ctx).is_empty() =>
+            {
+                let start = self.input.rfind('@').unwrap_or(self.input.len());
+                self.input.truncate(start);
+                self.input.push_str("@norte ");
                 true
             }
             None => false,
@@ -417,7 +478,7 @@ impl Assistant {
     /// The reader's words for "pane", "left" and "right", instead of the
     /// active language's.
     pub fn set_pane_words(&mut self, words: PaneWords) {
-        self.words = Some(Box::new(words));
+        self.extras.words = Some(words);
     }
 
     /// The reader's Enter: the request to send, or `None` while one is in
@@ -432,7 +493,8 @@ impl Assistant {
         if self.pending.is_some() || self.input.trim().is_empty() || ctx.active().is_none() {
             return Ok(None);
         }
-        let scan = mentions::scan(&self.input, ctx)?;
+        // `@norte` asks for the help, never names a file (ADR 0211).
+        let scan = mentions::scan(&about::strip_norte(&self.input), ctx)?;
         let text = std::mem::take(&mut self.input);
         Ok(self.ask_scanned(&text, ctx, scan))
     }
@@ -452,8 +514,52 @@ impl Assistant {
         text: &str,
         ctx: &PanesCtx<'_>,
     ) -> Result<Option<AiRunParams>, MentionError> {
-        let scan = mentions::scan(text, ctx)?;
+        let scan = mentions::scan(&about::strip_norte(text), ctx)?;
         Ok(self.ask_scanned(text, ctx, scan))
+    }
+
+    /// The reader's keys, which norte's help is rendered with before it
+    /// goes with a question (ADR 0211). Until set, nothing is routed.
+    /// Set again whenever the keymap or the language changes.
+    pub fn set_chords(&mut self, chords: std::sync::Arc<Chords>) {
+        self.extras.chords = Some(chords);
+        // Rendered with the old keys: never sent again.
+        self.extras.sticky = None;
+    }
+
+    /// Whether the daemon has norte's own help skill, usable: built in,
+    /// not broken. A user file that took its name is never routed to.
+    fn help_available(&self) -> bool {
+        self.skills.iter().flatten().any(|s| {
+            s.name == AI_HELP_SKILL && s.source == AiSkillSource::Builtin && s.broken.is_none()
+        })
+    }
+
+    /// The help pages that go with `text`: this question's own, or the last
+    /// ones while they are still sticky and it `names` nothing (a message
+    /// with a mention is about that, and ends them). `None` sends the
+    /// question as is.
+    fn help_for(&mut self, text: &str, names: bool) -> Option<Vec<AiHelpPage>> {
+        let chords = self.extras.chords.clone().filter(|_| self.knows_norte())?;
+        let topics = match about::route(text, norte_i18n::active(), chords.as_ref()) {
+            about::Route::Words(t) | about::Route::Forced(t) => t,
+            about::Route::None => Vec::new(),
+        };
+        let pages = about::pages(&topics, chords.as_ref());
+        if !pages.is_empty() {
+            self.extras.sticky = Some((pages.clone(), 0));
+            return Some(pages);
+        }
+        match self.extras.sticky.as_mut() {
+            Some((pages, quiet)) if *quiet < STICKY_TURNS && !names => {
+                *quiet += 1;
+                Some(pages.clone())
+            }
+            _ => {
+                self.extras.sticky = None;
+                None
+            }
+        }
     }
 
     fn ask_scanned(
@@ -480,7 +586,25 @@ impl Assistant {
             }
             None => (None, text.clone()),
         };
+        // A skill the reader chose wins over the help, and ends it.
+        let help = if skill.is_none() {
+            self.help_for(&text, !scan.mentions.is_empty())
+        } else {
+            self.extras.sticky = None;
+            None
+        };
+        let skill = skill.or_else(|| help.as_ref().map(|_| AI_HELP_SKILL.to_owned()));
+        let body = match about::strip_norte(&body) {
+            // `@norte` alone: the question it stands for.
+            b if b.is_empty() => norte_i18n::t("assistant-norte-alone"),
+            b => b,
+        };
         self.push(Turn::Reader(text));
+        if let Some(pages) = &help {
+            self.push(Turn::Help {
+                titles: pages.iter().map(|p| p.title.clone()).collect(),
+            });
+        }
         self.pending = Some(here.clone());
         self.generation += 1;
         self.live.clear();
@@ -501,7 +625,8 @@ impl Assistant {
                     Turn::Failed(_)
                     | Turn::Steps { .. }
                     | Turn::Table { .. }
-                    | Turn::Imported { .. } => return None,
+                    | Turn::Imported { .. }
+                    | Turn::Help { .. } => return None,
                 };
                 Some(AiChatMessage {
                     role,
@@ -536,6 +661,7 @@ impl Assistant {
                 .cloned(),
             panes: mentions::wire_panes(ctx, &keep),
             mentions,
+            help: help.unwrap_or_default(),
             ..AiRunParams::new(messages, here, other)
         })
     }
@@ -554,7 +680,8 @@ impl Assistant {
     fn refusal(&self, name: &str) -> Option<String> {
         let listed = self.skills.as_ref()?;
         let lang = norte_i18n::active();
-        match listed.iter().find(|s| s.name == name) {
+        // A hidden skill is norte's to pick, never the reader's (ADR 0211).
+        match listed.iter().find(|s| s.name == name && !s.hidden) {
             Some(AiSkillInfo {
                 broken: Some(why), ..
             }) => Some(norte_i18n::ta_in(
@@ -582,10 +709,11 @@ impl Assistant {
         self.skills.is_none()
     }
 
-    /// Every listed skill, the broken ones included: `/` shows those with
-    /// their reason, so a file the reader wrote never vanishes unexplained.
+    /// Every listed skill the reader may pick, the broken ones included:
+    /// `/` shows those with their reason, so a file the reader wrote never
+    /// vanishes unexplained. Hidden ones are norte's own (ADR 0211).
     pub fn listed_skills(&self) -> impl Iterator<Item = &AiSkillInfo> {
-        self.skills.iter().flatten()
+        self.skills.iter().flatten().filter(|s| !s.hidden)
     }
 
     /// While the input is `/` and part of a name: the listed skills it
@@ -2080,6 +2208,7 @@ mod tests {
             content: AiSkillContent::None,
             source: AiSkillSource::Builtin,
             broken: broken.map(str::to_owned),
+            hidden: false,
         }
     }
 
@@ -3137,6 +3266,214 @@ mod tests {
             for lang in [EN, norte_i18n::Lang::Es] {
                 assert_ne!(norte_i18n::t_in(lang, id), id, "{id} in {lang:?}");
             }
+        }
+    }
+
+    // ---------- questions about norte (ADR 0211) ----------
+
+    fn orthodox_chords() -> std::sync::Arc<Chords> {
+        use crate::keymap::{CATALOGUE, Effective, Screen, parse_keymap, presets};
+        let kf = parse_keymap(presets::source("orthodox").expect("preset")).expect("parses");
+        let known: Vec<&str> = CATALOGUE.iter().map(|d| d.name).collect();
+        let eff = |s| Effective::build_for(&kf, &[], &known, s).expect("builds");
+        std::sync::Arc::new(Chords::new(
+            &eff(Screen::Browse),
+            &eff(Screen::Viewer),
+            &eff(Screen::Dialog),
+            EN,
+        ))
+    }
+
+    fn help_skill() -> AiSkillInfo {
+        AiSkillInfo {
+            hidden: true,
+            ..skill_info(AI_HELP_SKILL, None)
+        }
+    }
+
+    fn with_help() -> Assistant {
+        let mut a = Assistant::default();
+        a.set_skills(vec![skill_info("count", None), help_skill()]);
+        a.set_chords(orthodox_chords());
+        a
+    }
+
+    fn answered(a: &mut Assistant) {
+        a.land(Ok(AiChatTurn::Answer { text: "a".into() }));
+    }
+
+    #[test]
+    fn a_routed_question_sends_the_hidden_skill_and_pages() {
+        let mut a = with_help();
+        let p = a.ask2("what key opens the terminal?").expect("request");
+        assert_eq!(p.skill.as_deref(), Some(AI_HELP_SKILL));
+        assert!(!p.help.is_empty());
+        assert!(a.turns().iter().any(|t| matches!(t, Turn::Help { .. })));
+        let last = p.messages.last().expect("the question");
+        assert_eq!(last.text, "what key opens the terminal?");
+    }
+
+    /// No built-in, usable `norte-help` listed (a user file that took the
+    /// name, a broken one, none): no routing.
+    #[test]
+    fn without_the_builtin_help_skill_nothing_is_routed() {
+        let user = AiSkillInfo {
+            source: AiSkillSource::User,
+            ..help_skill()
+        };
+        let broken = AiSkillInfo {
+            broken: Some("x".into()),
+            ..help_skill()
+        };
+        for skills in [vec![skill_info("count", None)], vec![user], vec![broken]] {
+            let mut a = Assistant::default();
+            a.set_skills(skills);
+            a.set_chords(orthodox_chords());
+            let p = a.ask2("what key opens the terminal?").expect("request");
+            assert_eq!(p.skill, None);
+            assert!(p.help.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_chosen_skill_wins_over_at_norte() {
+        let mut a = with_help();
+        let p = a.ask2("/count @norte pdfs").expect("request");
+        assert_eq!(p.skill.as_deref(), Some("count"));
+        assert!(p.help.is_empty());
+        assert_eq!(p.messages.last().expect("msg").text, "pdfs");
+    }
+
+    #[test]
+    fn at_norte_alone_asks_about_norte() {
+        let mut a = with_help();
+        let p = a.ask2("@norte").expect("request");
+        assert_eq!(p.skill.as_deref(), Some(AI_HELP_SKILL));
+        assert_eq!(p.help[0].topic, "index");
+        let text = &p.messages.last().expect("msg").text;
+        assert!(!text.is_empty() && !text.contains("@norte"), "{text}");
+    }
+
+    #[test]
+    fn pages_stick_for_three_quiet_turns() {
+        let mut a = with_help();
+        a.ask2("what key opens the terminal?").expect("routed");
+        answered(&mut a);
+        for i in 0..3 {
+            let p = a.ask2("and the other one?").expect("request");
+            assert_eq!(p.skill.as_deref(), Some(AI_HELP_SKILL), "quiet turn {i}");
+            assert!(!p.help.is_empty(), "quiet turn {i}");
+            answered(&mut a);
+        }
+        let p = a.ask2("and now?").expect("request");
+        assert!(
+            p.help.is_empty() && p.skill.is_none(),
+            "dropped after three"
+        );
+        answered(&mut a);
+        // A chosen skill drops them at once.
+        a.ask2("what key opens the terminal?").expect("routed");
+        answered(&mut a);
+        a.ask2("/count pdfs").expect("request");
+        answered(&mut a);
+        let p = a.ask2("and the other one?").expect("request");
+        assert!(p.help.is_empty());
+    }
+
+    /// A message that names something is about that thing: it drops the
+    /// sticky pages, so it gets the generic run's tools.
+    #[test]
+    fn a_mention_ends_the_sticky_pages() {
+        let mut a = with_help();
+        a.ask2("what key opens the terminal?").expect("routed");
+        answered(&mut a);
+        let p = a.ask2("list @1").expect("request");
+        assert!(p.help.is_empty() && p.skill.is_none(), "{:?}", p.skill);
+        answered(&mut a);
+        let p = a.ask2("and the other one?").expect("request");
+        assert!(p.help.is_empty(), "ended, not skipped");
+    }
+
+    /// New keys or a new language: pages rendered with the old ones are
+    /// not sent again.
+    #[test]
+    fn new_chords_drop_the_sticky_pages() {
+        let mut a = with_help();
+        a.ask2("what key opens the terminal?").expect("routed");
+        answered(&mut a);
+        a.set_chords(orthodox_chords());
+        let p = a.ask2("and the other one?").expect("request");
+        assert!(p.help.is_empty());
+    }
+
+    /// What would read as `@norte` is spelled apart; any other name starting
+    /// with `norte` is a plain file mention.
+    #[test]
+    fn a_file_that_reads_as_at_norte_is_spelled_apart() {
+        let entry = |name: &str| MentionItem::Entry {
+            name: name.into(),
+            path: here(),
+            dir: false,
+        };
+        assert_eq!(entry("norte.").insert(), "@./norte.");
+        assert_eq!(entry("norte?").insert(), "@./norte?");
+        assert_eq!(entry("norte.txt").insert(), "@norte.txt");
+        assert_eq!(entry("nortes").insert(), "@nortes");
+    }
+
+    #[test]
+    fn the_norte_help_skill_is_hidden() {
+        let mut a = with_help();
+        assert!(!a.listed_skills().any(|s| s.name == AI_HELP_SKILL));
+        typed(&mut a, "/nor");
+        assert!(a.skill_matches().is_empty());
+        assert!(a.ask2("/norte-help hi").is_none(), "refused");
+        assert!(matches!(a.turns().last(), Some(Turn::Failed(_))));
+    }
+
+    #[test]
+    fn turn_help_is_never_sent_back() {
+        let mut a = with_help();
+        a.ask2("what key opens the terminal?").expect("routed");
+        answered(&mut a);
+        let p = a.ask2("thanks").expect("request");
+        let roles: Vec<_> = p.messages.iter().map(|m| m.role).collect();
+        assert_eq!(
+            roles,
+            [AiChatRole::User, AiChatRole::Assistant, AiChatRole::User]
+        );
+    }
+
+    /// `@norte` is the help; a FILE named `norte` is written `@./norte`.
+    #[test]
+    fn the_picker_offers_at_norte_and_spells_a_file_named_norte() {
+        let mut a = with_help();
+        typed(&mut a, "what is @no");
+        let ctx = PanesCtx::two(&here(), None);
+        assert_eq!(a.mention_matches(&ctx).first(), Some(&MentionItem::Norte));
+        assert_eq!(MentionItem::Norte.insert(), "@norte");
+        let file = MentionItem::Entry {
+            name: "norte".into(),
+            path: here(),
+            dir: false,
+        };
+        assert_eq!(file.insert(), "@./norte");
+        assert!(a.complete_mention(&ctx));
+        assert_eq!(a.input(), "what is @norte ");
+        // Without the help skill, `@no` is only a name.
+        let mut b = Assistant::default();
+        b.set_chords(orthodox_chords());
+        typed(&mut b, "@no");
+        assert!(b.mention_matches(&ctx).is_empty());
+        assert!(!b.complete_mention(&ctx));
+    }
+
+    #[test]
+    fn the_help_line_is_translated() {
+        for lang in [EN, norte_i18n::Lang::Es] {
+            let s = help_summary(&["Copying".into(), "Shell".into()], lang);
+            assert!(s.contains("Copying") && s.contains("Shell"), "{s}");
+            assert!(!s.contains("assistant-help-used"), "{s}");
         }
     }
 }

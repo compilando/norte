@@ -369,6 +369,7 @@ fn mention_picker(
                     format!("@{n} {}", norte_frontend::path_display(path).0)
                 }
                 MentionItem::Entry { .. } => m.insert(),
+                MentionItem::Norte => format!("@norte {}", t("assistant-mention-norte")),
             };
             let text = norte_encoding::mask_terminal_hazards(&label);
             Line::styled(
@@ -499,11 +500,8 @@ fn conversation(
                     push("  ", &t("assistant-command-non-ascii"), Role::Warning);
                 }
                 push("  ", why, Role::Info);
-                push(
-                    "  ",
-                    &norte_i18n::ta("assistant-command-for", &[("shell", shell)]),
-                    Role::Info,
-                );
+                let shell = norte_i18n::ta("assistant-command-for", &[("shell", shell)]);
+                push("  ", &shell, Role::Info);
                 if selected {
                     push("  ", &t("assistant-command-hint"), Role::Info);
                 }
@@ -529,10 +527,16 @@ fn conversation(
                 table_turn(table, unfolded, width, &mut push);
             }
             Turn::Imported { .. } => push("  ⇣ ", &imported_row(turn, selected), Role::Info),
+            Turn::Help { titles } => push("  ? ", &help_row(titles), Role::Info),
         }
     }
     after_the_turns(app, width, with_keyboard, &mut lines);
     (lines, selected_from)
+}
+
+/// Which of norte's help pages went with the question (ADR 0211).
+fn help_row(titles: &[String]) -> String {
+    norte_frontend::assistant::help_summary(titles, norte_i18n::active())
 }
 
 /// The most code rows a command card shows at once; ↑/↓ scroll the rest.

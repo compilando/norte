@@ -7,6 +7,28 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+### Added
+
+- **The assistant knows norte.** Ask "which key opens the terminal?" and
+  it answers from norte's own help pages, with your keys, in your
+  language, instead of guessing. It does this on its own for questions
+  about keys, commands, menus and settings. `@norte` in a message makes
+  sure, and `@norte` alone asks where to start. A line in the conversation
+  shows which pages went with the question (ADR 0211). Protocol 1.5.0:
+  `ai.run` takes `help` pages, and `AiSkillInfo` gains `hidden`.
+
+### Changed
+
+- **A file named `norte` is mentioned as `@./norte`**: `@norte` now means
+  norte's help.
+- **A skill file can no longer be called `norte-help` or set `hidden`.**
+  Both are reserved for norte's own skill; such a file is listed as broken.
+
+### Fixed
+
+- **A click in the welcome chooses; Next goes on.** A click on a row used
+  to skip straight to the next step.
+
 ## [1.0.0-beta.8] - 2027-01-01
 
 ### Added
