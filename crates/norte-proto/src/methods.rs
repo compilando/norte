@@ -4141,8 +4141,9 @@ pub const AI_HELP_SKILL: &str = "norte-help";
 /// `INVALID_PARAMS`, and no task starts.
 pub const AI_MAX_HELP_PAGES: usize = 3;
 
-/// The most bytes of [`AiHelpPage::text`], added over the pages, one run
-/// carries (1.5.0): every byte rides in every request of the run. More is
+/// The most bytes of [`AiHelpPage::title`] plus [`AiHelpPage::text`], added
+/// over the pages, one run carries (1.5.0): every byte rides in every
+/// request of the run. More is
 /// `INVALID_PARAMS`, and no task starts.
 pub const AI_MAX_HELP_BYTES: usize = 12 * 1024;
 

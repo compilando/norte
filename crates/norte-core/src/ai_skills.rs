@@ -507,6 +507,13 @@ mod tests {
             .map(|s| s.name.as_str())
             .collect();
         assert_eq!(hidden, [norte_proto::methods::AI_HELP_SKILL]);
+        // norte routes ANY question with the right words to it, and sticky
+        // pages ride the next ones: it must not take away what the generic
+        // run can do (ADR 0211).
+        let help = b.iter().find(|s| s.hidden).expect("the help skill");
+        for tool in ["run", "export"] {
+            assert!(help.tools.iter().any(|t| t == tool), "{tool}");
+        }
         for s in &b {
             let sends = s.tools.iter().any(|t| TOOLS_SENDING.contains(&t.as_str()));
             assert_eq!(s.content == AiSkillContent::Send, sends, "{}", s.name);

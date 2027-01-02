@@ -523,6 +523,8 @@ impl Assistant {
     /// Set again whenever the keymap or the language changes.
     pub fn set_chords(&mut self, chords: std::sync::Arc<Chords>) {
         self.extras.chords = Some(chords);
+        // Rendered with the old keys: never sent again.
+        self.extras.sticky = None;
     }
 
     /// Whether the daemon has norte's own help skill, usable: built in,
@@ -534,8 +536,10 @@ impl Assistant {
     }
 
     /// The help pages that go with `text`: this question's own, or the last
-    /// ones while they are still sticky. `None` sends the question as is.
-    fn help_for(&mut self, text: &str) -> Option<Vec<AiHelpPage>> {
+    /// ones while they are still sticky and it `names` nothing (a message
+    /// with a mention is about that, and ends them). `None` sends the
+    /// question as is.
+    fn help_for(&mut self, text: &str, names: bool) -> Option<Vec<AiHelpPage>> {
         let chords = self.extras.chords.clone().filter(|_| self.knows_norte())?;
         let topics = match about::route(text, norte_i18n::active(), chords.as_ref()) {
             about::Route::Words(t) | about::Route::Forced(t) => t,
@@ -547,7 +551,7 @@ impl Assistant {
             return Some(pages);
         }
         match self.extras.sticky.as_mut() {
-            Some((pages, quiet)) if *quiet < STICKY_TURNS => {
+            Some((pages, quiet)) if *quiet < STICKY_TURNS && !names => {
                 *quiet += 1;
                 Some(pages.clone())
             }
@@ -584,7 +588,7 @@ impl Assistant {
         };
         // A skill the reader chose wins over the help, and ends it.
         let help = if skill.is_none() {
-            self.help_for(&text)
+            self.help_for(&text, !scan.mentions.is_empty())
         } else {
             self.extras.sticky = None;
             None
@@ -3374,6 +3378,47 @@ mod tests {
         answered(&mut a);
         let p = a.ask2("and the other one?").expect("request");
         assert!(p.help.is_empty());
+    }
+
+    /// A message that names something is about that thing: it drops the
+    /// sticky pages, so it gets the generic run's tools.
+    #[test]
+    fn a_mention_ends_the_sticky_pages() {
+        let mut a = with_help();
+        a.ask2("what key opens the terminal?").expect("routed");
+        answered(&mut a);
+        let p = a.ask2("list @1").expect("request");
+        assert!(p.help.is_empty() && p.skill.is_none(), "{:?}", p.skill);
+        answered(&mut a);
+        let p = a.ask2("and the other one?").expect("request");
+        assert!(p.help.is_empty(), "ended, not skipped");
+    }
+
+    /// New keys or a new language: pages rendered with the old ones are
+    /// not sent again.
+    #[test]
+    fn new_chords_drop_the_sticky_pages() {
+        let mut a = with_help();
+        a.ask2("what key opens the terminal?").expect("routed");
+        answered(&mut a);
+        a.set_chords(orthodox_chords());
+        let p = a.ask2("and the other one?").expect("request");
+        assert!(p.help.is_empty());
+    }
+
+    /// What would read as `@norte` is spelled apart; any other name starting
+    /// with `norte` is a plain file mention.
+    #[test]
+    fn a_file_that_reads_as_at_norte_is_spelled_apart() {
+        let entry = |name: &str| MentionItem::Entry {
+            name: name.into(),
+            path: here(),
+            dir: false,
+        };
+        assert_eq!(entry("norte.").insert(), "@./norte.");
+        assert_eq!(entry("norte?").insert(), "@./norte?");
+        assert_eq!(entry("norte.txt").insert(), "@norte.txt");
+        assert_eq!(entry("nortes").insert(), "@nortes");
     }
 
     #[test]

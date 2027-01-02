@@ -342,13 +342,12 @@ fn typable(e: &Entry) -> Option<String> {
 }
 
 /// A name as a mention writes it: escaped, and behind `./` when bare it
-/// would read as a pane (`2`, `left`), a category word or the home folder.
+/// would read as a pane (`2`, `left`), a category word, the home folder or
+/// `@norte`.
 fn spell(name: &str) -> String {
     let reserved = name.bytes().all(|b| b.is_ascii_digit())
-        || matches!(
-            name,
-            "left" | "right" | "file" | "folder" | "pane" | "norte"
-        )
+        || matches!(name, "left" | "right" | "file" | "folder" | "pane")
+        || reads_as_norte(name)
         || name.starts_with('~');
     if reserved {
         format!("./{}", escape(name))
@@ -426,6 +425,14 @@ fn under_cursor(input: &str) -> Option<(usize, Option<Category>, String)> {
         _ if ends_in_space || !after.is_empty() => None,
         _ => Some((start, None, word)),
     }
+}
+
+/// A mention word (what follows `@`, up to a space) that reads as `@norte`
+/// and not as a file: `norte`, then at most sentence punctuation, so
+/// `@norte?` asks norte and `@norte.txt` names a file (ADR 0211).
+pub(crate) fn reads_as_norte(word: &str) -> bool {
+    word.strip_prefix("norte")
+        .is_some_and(|rest| rest.chars().all(|c| "?!,;:.".contains(c)))
 }
 
 /// `@norte` is what is being typed at the end of `input` (`@n`, `@nor`…),

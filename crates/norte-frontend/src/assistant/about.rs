@@ -78,7 +78,7 @@ pub(crate) enum Route {
 /// matched on.
 pub(crate) fn route(text: &str, lang: Lang, r: &impl ChordResolver) -> Route {
     let forced = token_at(text).is_some();
-    let query = words(&strip_norte(text));
+    let query = words(&without_mentions(text));
     let triggered = query.iter().any(|w| TRIGGERS.contains(&w.as_str()));
     let asked: Vec<&String> = query
         .iter()
@@ -122,15 +122,25 @@ pub(crate) fn strip_norte(text: &str) -> String {
     }
 }
 
-/// Where `@norte` stands as a word of its own: not `@norte/notas.txt`,
-/// which is a path the reader mentions.
+/// Where `@norte` stands as a mention word of its own, as
+/// [`super::mentions::reads_as_norte`] says: not `@norte/notas.txt` nor
+/// `@norte.txt`, which name files.
 fn token_at(text: &str) -> Option<usize> {
     text.match_indices(TOKEN).map(|(i, _)| i).find(|&i| {
         let before = text[..i].chars().next_back();
-        let after = text[i + TOKEN.len()..].chars().next();
-        before.is_none_or(char::is_whitespace)
-            && after.is_none_or(|c| c.is_whitespace() || (c.is_ascii_punctuation() && c != '/'))
+        let word = &text[i + 1..];
+        let word = &word[..word.find(char::is_whitespace).unwrap_or(word.len())];
+        before.is_none_or(char::is_whitespace) && super::mentions::reads_as_norte(word)
     })
+}
+
+/// `text` without its mention words: what `@settings.json` names is a
+/// file, not a question about the settings.
+fn without_mentions(text: &str) -> String {
+    text.split_whitespace()
+        .filter(|w| !w.starts_with('@'))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Lower case, no accents, letters and digits only.
@@ -359,6 +369,38 @@ mod tests {
         );
     }
 
+    /// A file whose name starts with `norte` is a file: the token is the
+    /// whole mention word, with at most sentence punctuation after it.
+    #[test]
+    fn a_file_named_norte_something_is_not_the_token() {
+        let en = default_chords(Lang::En);
+        for file in [
+            "summarise @norte.txt",
+            "open @norte-plan.md",
+            "read @norte_v2",
+            "read @norte\\ notes.txt",
+        ] {
+            assert!(matches!(route(file, Lang::En, &en), Route::None), "{file}");
+            assert_eq!(strip_norte(file), file);
+        }
+        for token in ["@norte?", "what is this, @norte.", "¿y esto @norte?"] {
+            assert!(
+                matches!(route(token, Lang::En, &en), Route::Forced(_)),
+                "{token}"
+            );
+        }
+        assert_eq!(strip_norte("¿y esto @norte?"), "¿y esto ?");
+    }
+
+    /// What a mention names is not a question about norte: "copy
+    /// @settings.json" names a file, not the settings.
+    #[test]
+    fn mentions_do_not_count_as_words() {
+        let en = default_chords(Lang::En);
+        let r = route("copy @settings.json to @2", Lang::En, &en);
+        assert!(matches!(r, Route::None), "{:?}", ids(&r));
+    }
+
     #[test]
     fn pages_carry_the_readers_own_chord() {
         let src = "[pane]\nkeymap = [{ on = [\"ctrl+k\"], run = \"pane.copy\" }]\n";
@@ -377,7 +419,9 @@ mod tests {
         let all: Vec<_> = norte_help::topics(Lang::En).iter().collect();
         let p = pages(&all, &default_chords(Lang::En));
         assert!(!p.is_empty() && p.len() <= AI_MAX_HELP_PAGES);
-        assert!(p.iter().map(|p| p.text.len()).sum::<usize>() <= AI_MAX_HELP_BYTES);
+        // As the daemon counts: titles too.
+        let bytes: usize = p.iter().map(|p| p.title.len() + p.text.len()).sum();
+        assert!(bytes <= AI_MAX_HELP_BYTES, "{bytes}");
         assert_eq!(p[0].topic, all[0].id.as_str(), "the best one is kept first");
     }
 }
