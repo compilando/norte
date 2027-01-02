@@ -402,6 +402,8 @@ async fn main() -> Result<()> {
     // reload — the obligation `TuiChords`' own rustdoc states: a rebind that
     // does not reach this resolver is a page that teaches the OLD key.
     app.help_chords = Arc::new(TuiChords::new(&browse_eff, &viewer_eff, &dialog_eff, lang));
+    // The same keys render the help a question about norte takes (ADR 0211).
+    app.assistant.set_chords(Arc::clone(&app.help_chords));
     // Command palette rows (H1 T4): PRECOMPUTED from the browse/viewer
     // effectives BEFORE they move into the `Resolver` below — same
     // criterion as `help_lines`/`dialog_hints`.

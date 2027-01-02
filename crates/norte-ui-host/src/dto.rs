@@ -577,6 +577,8 @@ pub struct MentionItemView {
     /// ends in `/`; anything else takes a space after it.
     pub insert: String,
     /// `pane`, `dir` or `file`: what `@pane`, `@folder` and `@file` keep.
+    /// `norte` (bridge 137) is `@norte`, norte's own help, always first;
+    /// no category keeps it.
     pub kind: String,
 }
 

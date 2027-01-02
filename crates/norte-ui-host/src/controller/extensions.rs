@@ -166,6 +166,7 @@ impl State {
             Background::AssistantEnded(generation, why) => self.assistant_ended(generation, &why),
             Background::AssistantSkills(skills) => {
                 self.assistant.set_skills(skills);
+                self.assistant_chords();
                 self.repaint_assistant()
             }
             Background::GoToConnections(opening, res) => {

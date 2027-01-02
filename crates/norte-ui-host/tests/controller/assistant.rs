@@ -769,6 +769,55 @@ async fn the_panel_asks_for_the_skills_when_it_opens() {
     );
 }
 
+/// A question about norte goes with its help (ADR 0211): `@norte` heads the
+/// picker, the run names the hidden skill, and a `help` turn says so. The
+/// skill itself stays out of `/`.
+#[tokio::test]
+async fn a_question_about_norte_goes_with_its_help() {
+    use norte_proto::methods::{AI_HELP_SKILL, AiSkillContent, AiSkillInfo, AiSkillSource};
+    let mut f = Fake {
+        ai_skill_list: vec![AiSkillInfo {
+            name: AI_HELP_SKILL.into(),
+            title: "help".into(),
+            description: "d".into(),
+            family: "basic".into(),
+            source: AiSkillSource::Builtin,
+            content: AiSkillContent::None,
+            broken: None,
+            hidden: true,
+        }],
+        ai_turn: Some(AiChatTurn::Answer { text: "F2".into() }),
+        ..Fake::default()
+    };
+    f.put("mem:///casa", vec![(b"notas.txt".to_vec(), false)]);
+    let fake = Arc::new(f);
+    let (h, _snap) = host_tree(Arc::clone(&fake)).await;
+    let mut sub = h.subscribe();
+    super::search::run_by_palette(&h, &mut sub, "layout.assistant").await;
+    let snap = wait_snapshot(&h, &mut sub, "@norte is offered", |s| {
+        assistant_of(s).is_some_and(|a| a.mentions.first().is_some_and(|m| m.kind == "norte"))
+    })
+    .await;
+    let a = assistant_of(&snap).expect("open");
+    assert_eq!(a.mentions[0].insert, "@norte");
+    assert!(a.skills.is_empty(), "hidden: {:?}", a.skills);
+    let snap = ask(&h, &mut sub, "what key opens the terminal?").await;
+    let kinds: Vec<&str> = assistant_of(&snap)
+        .expect("open")
+        .turns
+        .iter()
+        .map(|t| t.kind.as_str())
+        .collect();
+    assert_eq!(kinds, ["reader", "help", "answer"]);
+    let calls = fake.ai.calls.lock().expect("lock").clone();
+    assert!(
+        calls
+            .iter()
+            .any(|c| *c == format!("ai_run:{AI_HELP_SKILL}")),
+        "{calls:?}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Reading asks first (ADR 0200).
 // ---------------------------------------------------------------------------

@@ -328,6 +328,39 @@ async fn a_broken_skill_is_listed_with_its_reason() {
     assert!(screen.contains("broken"), "{screen}");
 }
 
+/// With norte's help skill listed, `@no` offers `@norte`, and a question
+/// about a key goes with the help and says so (ADR 0211).
+#[tokio::test]
+async fn a_question_about_norte_shows_its_help_turn() {
+    use norte_proto::methods::{AI_HELP_SKILL, AiSkillContent, AiSkillInfo, AiSkillSource};
+    let _ = norte_i18n::force(norte_i18n::Lang::En);
+    let (mut app, backend) = rig(&[], true);
+    let mut work = InFlight::default();
+    app.open_assistant();
+    app.assistant.set_skills(vec![AiSkillInfo {
+        name: AI_HELP_SKILL.into(),
+        title: "help".into(),
+        description: String::new(),
+        family: "basic".into(),
+        content: AiSkillContent::None,
+        source: AiSkillSource::Builtin,
+        broken: None,
+        hidden: true,
+    }]);
+    app.assistant
+        .set_chords(std::sync::Arc::clone(&app.help_chords));
+    app.assistant.push_str("what is @no");
+    let screen = painted(&app, 160, 40);
+    assert!(screen.contains("@norte ask norte's own help"), "{screen}");
+    while !app.assistant.input().is_empty() {
+        app.assistant.backspace();
+    }
+    app.assistant.push_str("what key opens the terminal?");
+    norte_tui::assistant::submit(&mut app, &backend, &mut work);
+    let screen = painted(&app, 160, 40);
+    assert!(screen.contains("with norte's help:"), "{screen}");
+}
+
 #[tokio::test]
 async fn esc_cancels_the_run() {
     let _ = norte_i18n::force(norte_i18n::Lang::En);

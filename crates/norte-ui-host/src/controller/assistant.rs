@@ -339,8 +339,14 @@ impl State {
     fn mentions_view(&self) -> Vec<crate::dto::MentionItemView> {
         use norte_frontend::assistant::MentionItem;
         let ctx = self.panes_ctx();
-        norte_frontend::assistant::mention_candidates(&ctx, crate::dto::ASSISTANT_MENTION_ENTRIES)
+        // `@norte` first, when it means something here (ADR 0211).
+        let norte = self.assistant.knows_norte().then_some(MentionItem::Norte);
+        norte
             .into_iter()
+            .chain(norte_frontend::assistant::mention_candidates(
+                &ctx,
+                crate::dto::ASSISTANT_MENTION_ENTRIES,
+            ))
             .map(|m| {
                 let (label, kind) = match &m {
                     MentionItem::Pane { n, path } => (
@@ -350,6 +356,13 @@ impl State {
                     MentionItem::Entry { name, dir, .. } => {
                         (name.clone(), if *dir { "dir" } else { "file" })
                     }
+                    MentionItem::Norte => (
+                        format!(
+                            "@norte {}",
+                            norte_i18n::t_in(self.lang, "assistant-mention-norte")
+                        ),
+                        "norte",
+                    ),
                 };
                 crate::dto::MentionItemView {
                     label: shown(&label),
@@ -402,6 +415,13 @@ impl State {
             Turn::Imported { .. } => (
                 "imported",
                 norte_frontend::assistant::imported_summary(t, self.lang),
+                String::new(),
+                String::new(),
+            ),
+            // Which help pages went with the question (ADR 0211).
+            Turn::Help { titles } => (
+                "help",
+                norte_frontend::assistant::help_summary(titles, self.lang),
                 String::new(),
                 String::new(),
             ),
@@ -545,6 +565,16 @@ impl State {
                 .collect();
         }
         Some(view)
+    }
+
+    /// The reader's keys, for the help pages a question about norte takes
+    /// (ADR 0211): the two screens help itself resolves in here.
+    pub(super) fn assistant_chords(&mut self) {
+        let chords = norte_frontend::help_chords::Chords::over(
+            &[&self.effective, &self.effective_visor],
+            self.lang,
+        );
+        self.assistant.set_chords(Arc::new(chords));
     }
 
     /// The panel changed: its slot travels alone.

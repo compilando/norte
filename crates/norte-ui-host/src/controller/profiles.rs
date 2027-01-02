@@ -230,6 +230,8 @@ impl State {
             norte_i18n::Followed::Pinned(_) => unapplied.push("ui.lang"),
             norte_i18n::Followed::Same => {}
         }
+        // New keys, maybe a new language: the assistant's help follows.
+        self.assistant_chords();
         self.seed_places();
         // And the LAYOUT the configuration names, if it names a different
         // one: that is what makes a profile "a different screen" and not

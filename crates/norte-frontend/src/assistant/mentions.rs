@@ -98,6 +98,8 @@ pub enum MentionItem {
         /// A folder (picking it descends) or not.
         dir: bool,
     },
+    /// `@norte`: ask norte's own help (ADR 0211).
+    Norte,
 }
 
 impl MentionItem {
@@ -111,6 +113,7 @@ impl MentionItem {
             Self::Entry { name, dir, .. } => {
                 format!("@{}{}", spell(name), if *dir { "/" } else { "" })
             }
+            Self::Norte => "@norte".to_owned(),
         }
     }
 }
@@ -342,7 +345,10 @@ fn typable(e: &Entry) -> Option<String> {
 /// would read as a pane (`2`, `left`), a category word or the home folder.
 fn spell(name: &str) -> String {
     let reserved = name.bytes().all(|b| b.is_ascii_digit())
-        || matches!(name, "left" | "right" | "file" | "folder" | "pane")
+        || matches!(
+            name,
+            "left" | "right" | "file" | "folder" | "pane" | "norte"
+        )
         || name.starts_with('~');
     if reserved {
         format!("./{}", escape(name))
@@ -420,6 +426,14 @@ fn under_cursor(input: &str) -> Option<(usize, Option<Category>, String)> {
         _ if ends_in_space || !after.is_empty() => None,
         _ => Some((start, None, word)),
     }
+}
+
+/// `@norte` is what is being typed at the end of `input` (`@n`, `@nor`…),
+/// with no category word in front.
+pub(crate) fn typing_norte(input: &str) -> bool {
+    under_cursor(input).is_some_and(|(_, category, prefix)| {
+        category.is_none() && !prefix.is_empty() && "norte".starts_with(prefix.as_str())
+    })
 }
 
 /// The picker's rows for what is typed at the end of `input`.
@@ -509,7 +523,7 @@ pub(crate) fn complete(input: &str, ctx: &PanesCtx<'_>) -> Option<String> {
                 .iter()
                 .filter_map(|m| match m {
                     MentionItem::Entry { name, .. } => Some(name.as_str()),
-                    MentionItem::Pane { .. } => None,
+                    MentionItem::Pane { .. } | MentionItem::Norte => None,
                 })
                 .collect();
             if names.len() != many.len() {
@@ -803,6 +817,7 @@ mod tests {
                 .map(|m| match m {
                     MentionItem::Pane { n, .. } => format!("@{n}"),
                     MentionItem::Entry { name, .. } => name,
+                    MentionItem::Norte => "@norte".into(),
                 })
                 .collect::<Vec<_>>()
         };
@@ -900,7 +915,7 @@ mod tests {
             .into_iter()
             .filter_map(|m| match m {
                 MentionItem::Entry { name, .. } => Some(name),
-                MentionItem::Pane { .. } => None,
+                MentionItem::Pane { .. } | MentionItem::Norte => None,
             })
             .collect();
         assert_eq!(offered, vec!["a\u{FFFD}b"]);

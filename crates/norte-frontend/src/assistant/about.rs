@@ -250,12 +250,11 @@ fn page_text(t: &Topic, r: &impl ChordResolver) -> String {
     let mut lines: Vec<String> = Vec::new();
     for block in &t.blocks {
         match block {
-            Block::Heading { text, .. } => lines.push(text.clone()),
+            Block::Heading { text, .. } | Block::Code { text, .. } => lines.push(text.clone()),
             Block::Paragraph(s) | Block::Callout { spans: s, .. } => lines.push(spans(s)),
             Block::Bullets(items) => {
                 lines.extend(items.iter().map(|s| format!("- {}", spans(s))));
             }
-            Block::Code { text, .. } => lines.push(text.clone()),
             Block::Table { header, rows } => {
                 lines.push(header.join(" | "));
                 lines.extend(rows.iter().map(|row| row.join(" | ")));

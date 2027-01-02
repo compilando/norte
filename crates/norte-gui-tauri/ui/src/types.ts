@@ -10,7 +10,7 @@
 // that lives in Rust (ADR 0066, decision D14).
 
 /** The contract version this renderer knows how to read. */
-export const BRIDGE_VERSION = 136;
+export const BRIDGE_VERSION = 137;
 
 /** Where a dragged pane is dropped over another (ADR 0138): on a side, or in
  *  the center to join it as a tab. */
@@ -695,7 +695,8 @@ export interface MentionItemView {
   /** What picking it writes; a folder ends in `/`, anything else takes a
    *  space after it. */
   insert: string;
-  kind: "pane" | "dir" | "file";
+  /** `norte` (137): `@norte`, norte's own help; no category keeps it. */
+  kind: "pane" | "dir" | "file" | "norte";
 }
 
 /** A run's question (bridge 128): translated, masked, no answers — the
@@ -736,9 +737,18 @@ export interface AssistantSkillView {
 /** One turn. `note` is painted below and smaller than `text`. */
 export interface AssistantTurnView {
   /** `steps` (bridge 127): `text` is the folded line. `table` (131): `text`
-   *  is the summary, `note` counts the rows left out. */
+   *  is the summary, `note` counts the rows left out. `help` (137): `text`
+   *  says which of norte's help pages went with the question. */
   kind:
-    "reader" | "order" | "answer" | "command" | "failed" | "steps" | "table" | "imported";
+    | "reader"
+    | "order"
+    | "answer"
+    | "command"
+    | "failed"
+    | "steps"
+    | "table"
+    | "imported"
+    | "help";
   text: string;
   note: string;
   written_for: string;
