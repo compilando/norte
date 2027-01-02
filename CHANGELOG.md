@@ -7,6 +7,8 @@ independently through `PROTOCOL_VERSION`.
 
 ## [Unreleased]
 
+## [1.0.0-beta.9] - 2027-01-02
+
 ### Added
 
 - **The assistant knows norte.** Ask "which key opens the terminal?" and
@@ -9220,7 +9222,8 @@ and some daemon/socket tests are only available in CI environments.
 - Writes inside ZIP archives; list, restore, and purge operations for logical
   trash; and the M5 GUI.
 
-[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.8...HEAD
+[Unreleased]: https://github.com/compilando/norte/compare/v1.0.0-beta.9...HEAD
+[1.0.0-beta.9]: https://github.com/compilando/norte/compare/v1.0.0-beta.8...v1.0.0-beta.9
 [1.0.0-beta.8]: https://github.com/compilando/norte/compare/v1.0.0-beta.7...v1.0.0-beta.8
 [1.0.0-beta.7]: https://github.com/compilando/norte/compare/v1.0.0-beta.6...v1.0.0-beta.7
 [1.0.0-beta.6]: https://github.com/compilando/norte/compare/v1.0.0-beta.5...v1.0.0-beta.6
