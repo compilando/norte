@@ -1325,10 +1325,11 @@ fn golden_methods() {
     // 319 → 322: panes and mentions (ADR 0204) — each mention kind and a
     // run carrying both. 322 → 323: an approval showing an organize plan
     // (#432). 323 → 324: `fs.symlink`'s params (1.4.0). 324 → 326:
-    // `host.eject`'s params and result.
+    // `host.eject`'s params and result. 326 → 327: a run carrying help
+    // pages (1.5.0).
     assert_eq!(
         fixtures.len(),
-        326,
+        327,
         "[methods.json] fixtures with no Rust case"
     );
 }
@@ -1469,6 +1470,20 @@ fn check_methods_ai_mentions(
                 vpath("file:///casa/docs"),
                 Some(vpath("file:///casa/fotos")),
             )
+        },
+    );
+    // 1.5.0: norte's own help pages, under the hidden skill.
+    check_one(
+        fixtures,
+        "ai_run_params_help",
+        &AiRunParams {
+            skill: Some(norte_proto::methods::AI_HELP_SKILL.to_owned()),
+            help: vec![norte_proto::methods::AiHelpPage {
+                topic: "shell".to_owned(),
+                title: "La terminal".to_owned(),
+                text: "Ctrl+O — Mostrar la terminal".to_owned(),
+            }],
+            ..AiRunParams::new(messages.to_vec(), vpath("file:///casa/docs"), None)
         },
     );
 }
@@ -2109,6 +2124,7 @@ fn check_methods_ai_skills(fixtures: &BTreeMap<String, Value>) {
         content,
         source,
         broken: broken.map(str::to_owned),
+        hidden: false,
     };
     check_one(
         fixtures,
@@ -2116,6 +2132,17 @@ fn check_methods_ai_skills(fixtures: &BTreeMap<String, Value>) {
         &AiSkillsResult {
             skills: vec![
                 skill("find", AiSkillContent::None, AiSkillSource::Builtin, None),
+                // 1.5.0: listed so a client knows the daemon has it, never
+                // offered to the reader.
+                AiSkillInfo {
+                    hidden: true,
+                    ..skill(
+                        "norte-help",
+                        AiSkillContent::None,
+                        AiSkillSource::Builtin,
+                        None,
+                    )
+                },
                 skill(
                     "count",
                     AiSkillContent::None,
@@ -6065,7 +6092,9 @@ fn method_names_frozen() {
     // reader's mentions (ADR 0204).
     // 1.3.0: no new method. An approval carries an organize plan (#432).
     // 1.4.0: `fs.symlink` (frozen above, beside `fs.create`).
-    assert_eq!(norte_proto::PROTOCOL_VERSION, "1.4.0");
+    // 1.5.0: no new method. `ai.run` carries help pages (ADR 0211).
+    assert_eq!(methods::AI_HELP_SKILL, "norte-help");
+    assert_eq!(norte_proto::PROTOCOL_VERSION, "1.5.0");
 }
 
 /// An [`Entry`] for a comparison row: the four fields the panel paints,

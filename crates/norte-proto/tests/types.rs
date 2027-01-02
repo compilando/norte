@@ -1450,8 +1450,11 @@ fn current_version_window() {
     // client.
     // 1.4.0: `fs.symlink`, `host.eject`. A 1.3 client never asks; a 1.3 daemon does not
     // negotiate with a 1.4 client.
-    assert!(version_compatible(PROTOCOL_VERSION, "1.4.2"), "N");
-    assert!(version_compatible(PROTOCOL_VERSION, "1.3.0"), "N-1");
+    // 1.5.0: `ai.run { help }` and `AiSkillInfo.hidden`. A 1.4 client never
+    // sends pages and shows a hidden skill like any other; a 1.4 daemon
+    // does not negotiate with a 1.5 client.
+    assert!(version_compatible(PROTOCOL_VERSION, "1.5.2"), "N");
+    assert!(version_compatible(PROTOCOL_VERSION, "1.4.0"), "N-1");
     assert!(
         version_compatible(PROTOCOL_VERSION, "1.0.0"),
         "the whole major (ADR 0182)"
@@ -1461,7 +1464,7 @@ fn current_version_window() {
         "the last alpha does not negotiate across the major"
     );
     assert!(
-        !version_compatible(PROTOCOL_VERSION, "1.5.0"),
+        !version_compatible(PROTOCOL_VERSION, "1.6.0"),
         "a client from the future"
     );
 }

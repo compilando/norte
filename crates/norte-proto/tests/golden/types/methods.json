@@ -438,6 +438,24 @@
   },
   "ai_mention_pane": { "kind": "pane", "n": 3 },
   "ai_mention_path": { "kind": "path", "path": "file:///casa/fotos/recibo.pdf" },
+  "ai_run_params_help": {
+    "messages": [
+      {
+        "role": "user",
+        "text": "cuántos pdf hay aquí y debajo"
+      }
+    ],
+    "here": "file:///casa/docs",
+    "other": null,
+    "skill": "norte-help",
+    "help": [
+      {
+        "topic": "shell",
+        "title": "La terminal",
+        "text": "Ctrl+O — Mostrar la terminal"
+      }
+    ]
+  },
   "ai_run_params_panes": {
     "messages": [
       {
@@ -466,6 +484,15 @@
         "family": "basic",
         "content": "none",
         "source": "builtin"
+      },
+      {
+        "name": "norte-help",
+        "title": "NORTE-HELP",
+        "description": "d",
+        "family": "basic",
+        "content": "none",
+        "source": "builtin",
+        "hidden": true
       },
       {
         "name": "count",

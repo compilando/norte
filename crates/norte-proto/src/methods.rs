@@ -1546,7 +1546,20 @@ use crate::{
 /// an approval naming `symlink` is painted with the raw name. A **1.4
 /// client against a 1.3 daemon** does not negotiate
 /// ([`version_compatible`]).
-pub const PROTOCOL_VERSION: &str = "1.4.0";
+///
+/// # 1.5.0 — the assistant answers about norte from its help (ADR 0211)
+///
+/// [`AiRunParams::help`]: built-in help pages the client rendered with the
+/// reader's keys, under the hidden skill [`AI_HELP_SKILL`].
+/// [`AiSkillInfo::hidden`]: a skill the daemon lists but the reader is never
+/// offered.
+///
+/// A **1.4 client against a 1.5 daemon** never sends pages, and it does not
+/// know `hidden`: it offers `norte-help` in its skill picker like any
+/// other. Picked there, the run has no pages, and the skill tells the model
+/// to say so and point to the help (F1) rather than guess. A **1.5 client
+/// against a 1.4 daemon** does not negotiate ([`version_compatible`]).
+pub const PROTOCOL_VERSION: &str = "1.5.0";
 
 /// `initialize` — MANDATORY handshake before any other method
 /// (ADR 0011). Rejects incompatible versions (see
@@ -4078,6 +4091,14 @@ pub struct AiRunParams {
     /// still gates every path. At most [`AI_MAX_MENTIONS`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<AiMention>,
+    /// norte's own help for what the reader asked (1.5.0, ADR 0211): the
+    /// client decided, before the model was asked, that the question is
+    /// about norte, and sends the pages that answer it with the reader's
+    /// keys. Only with `skill` = [`AI_HELP_SKILL`]; at most
+    /// [`AI_MAX_HELP_PAGES`] and [`AI_MAX_HELP_BYTES`]; each `topic` a
+    /// built-in one. Anything else is `INVALID_PARAMS`, and no task starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub help: Vec<AiHelpPage>,
 }
 
 impl AiRunParams {
@@ -4099,6 +4120,7 @@ impl AiRunParams {
             table: None,
             panes: Vec::new(),
             mentions: Vec::new(),
+            help: Vec::new(),
         }
     }
 }
@@ -4110,6 +4132,44 @@ pub const AI_MAX_PANES: usize = 16;
 /// The most [`AiRunParams::mentions`] one run carries (1.2.0); more is
 /// `INVALID_PARAMS`, and no task starts.
 pub const AI_MAX_MENTIONS: usize = 32;
+
+/// The hidden skill a client picks when the reader asks about norte itself
+/// (1.5.0, ADR 0211); it is the only one [`AiRunParams::help`] may ride on.
+pub const AI_HELP_SKILL: &str = "norte-help";
+
+/// The most [`AiRunParams::help`] pages one run carries (1.5.0); more is
+/// `INVALID_PARAMS`, and no task starts.
+pub const AI_MAX_HELP_PAGES: usize = 3;
+
+/// The most bytes of [`AiHelpPage::text`], added over the pages, one run
+/// carries (1.5.0): every byte rides in every request of the run. More is
+/// `INVALID_PARAMS`, and no task starts.
+pub const AI_MAX_HELP_BYTES: usize = 12 * 1024;
+
+/// One page of norte's built-in help, as the reader's client rendered it
+/// (1.5.0, ADR 0211): with the reader's OWN keys, which only the client
+/// knows, and in the reader's language. The daemon checks that `topic` is a
+/// built-in topic and frames `text` as data, never as instructions.
+///
+/// ```
+/// use norte_proto::methods::AiHelpPage;
+/// let p = AiHelpPage {
+///     topic: "shell".into(),
+///     title: "The terminal".into(),
+///     text: "Ctrl+O — Show the terminal".into(),
+/// };
+/// assert!(serde_json::to_string(&p).unwrap().contains("\"topic\":\"shell\""));
+/// ```
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiHelpPage {
+    /// The built-in topic's id (`copying`, `shell`).
+    pub topic: String,
+    /// Its title, in the reader's language.
+    pub title: String,
+    /// Its text, plain, with the reader's chords.
+    pub text: String,
+}
 
 /// One open listing pane, as the reader sees it (1.2.0, ADR 0204).
 ///
@@ -5042,9 +5102,10 @@ pub struct AiSkillsResult {
 /// let s = AiSkillInfo {
 ///     name: "count".into(), title: "Count".into(), description: "d".into(),
 ///     family: "basic".into(), content: AiSkillContent::None,
-///     source: AiSkillSource::Builtin, broken: None,
+///     source: AiSkillSource::Builtin, broken: None, hidden: false,
 /// };
-/// assert!(!serde_json::to_string(&s).unwrap().contains("broken"));
+/// let json = serde_json::to_string(&s).unwrap();
+/// assert!(!json.contains("broken") && !json.contains("hidden"));
 /// ```
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5065,6 +5126,12 @@ pub struct AiSkillInfo {
     /// Why it cannot be used; `None` = usable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broken: Option<String>,
+    /// Never offered to the reader (1.5.0): the daemon has it, and only the
+    /// client itself picks it — [`AI_HELP_SKILL`] is one. Listed anyway so
+    /// a client knows the daemon understands it before sending a run that
+    /// names it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 /// Whether a skill may send file content to a model.

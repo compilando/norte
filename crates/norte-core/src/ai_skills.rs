@@ -338,6 +338,7 @@ impl Catalogue {
             content: s.content,
             source: s.source,
             broken: None,
+            hidden: false,
         });
         let broken = self.broken.iter().map(|(file, why)| AiSkillInfo {
             name: stem(file).to_owned(),
@@ -347,6 +348,7 @@ impl Catalogue {
             content: AiSkillContent::None,
             source: AiSkillSource::User,
             broken: Some(why.clone()),
+            hidden: false,
         });
         AiSkillsResult {
             skills: usable.chain(broken).collect(),

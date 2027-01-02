@@ -2080,6 +2080,7 @@ mod tests {
             content: AiSkillContent::None,
             source: AiSkillSource::Builtin,
             broken: broken.map(str::to_owned),
+            hidden: false,
         }
     }
 

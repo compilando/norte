@@ -736,6 +736,7 @@ async fn the_panel_asks_for_the_skills_when_it_opens() {
         source: AiSkillSource::Builtin,
         content: AiSkillContent::None,
         broken: broken.map(str::to_owned),
+        hidden: false,
     };
     let mut f = Fake {
         ai_skill_list: vec![skill("count", None), skill("bad", Some("no body"))],

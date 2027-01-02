@@ -319,6 +319,7 @@ async fn a_broken_skill_is_listed_with_its_reason() {
         content: AiSkillContent::None,
         source: AiSkillSource::User,
         broken: Some("bad.md: unknown tool read".into()),
+        hidden: false,
     }]);
     app.assistant.push_str("/b");
     let screen = painted(&app, 160, 40);
