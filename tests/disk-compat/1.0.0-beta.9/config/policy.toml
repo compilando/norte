@@ -1,0 +1,29 @@
+[[rule]]
+op = "delete"
+actor = "agent"
+action = "deny"
+
+[[rule]]
+scheme = "sftp"
+actor = "agent"
+action = "deny"
+
+[[rule]]
+op = "copy"
+path_prefix = "file:///home/compat/projects"
+actor = "agent"
+action = "allow"
+
+[[rule]]
+op = "set-mode"
+actor = "plugin"
+action = "ask"
+
+# 1.0.0-beta.8: `symlink` is an op a human's own rule can name (ADR 0207).
+[[rule]]
+op = "symlink"
+actor = "user"
+action = "ask"
+
+[[rule]]
+action = "ask"

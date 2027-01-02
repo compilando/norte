@@ -1,0 +1,8 @@
+{"seq":1,"ts_ms":1798898213151,"actor_kind":"user","op":"created","path":"file:///srv/norte/w/dir","reversal":"delete","entry_hash":"29faefb1929a049d90f8146932efb84e5601fbb24f296c47ae21dcddad4945c6"}
+{"seq":2,"ts_ms":1798898213158,"actor_kind":"user","op":"created","path":"file:///srv/norte/w/dir/a.txt","reversal":"delete","entry_hash":"f0503af9b58dcbf7dbd89117eac2234fdbc0025376759a83327ad1a6c45de071"}
+{"seq":3,"ts_ms":1798898213164,"actor_kind":"user","op":"renamed","path":"file:///srv/norte/w/dir/b.txt","path_to":"file:///srv/norte/w/b ñ.txt","reversal":"rename_back","entry_hash":"49fcc83ddf90adbb0d55ef90d89d09d443c5f196db2513e286e64029950e8ec3"}
+{"seq":4,"ts_ms":1798898213170,"actor_kind":"user","op":"removed","path":"file:///srv/norte/w/a.txt","reversal":"irreversible","entry_hash":"00d12ae832d2265e040981915e0beed48cab71fd268e3fdd4d28b9e7eff574fa"}
+{"seq":5,"ts_ms":1798898213176,"actor_kind":"user","op":"created","path":"file:///srv/norte/w/lat%E9n","reversal":"delete","entry_hash":"0ffb3b2b5fd6d2800c2a11d2830d658db0c3b0875b8442cce30af50cd5cc61f9"}
+{"seq":6,"ts_ms":1798898213183,"actor_kind":"user","op":"created","path":"file:///srv/norte/w/copia","reversal":"delete","entry_hash":"1519b93c5e1df1fdf9c517b09fbe897db5bf3f4452d027ff7c874cc427ef07f2"}
+{"seq":7,"ts_ms":1798898213183,"actor_kind":"user","op":"created","path":"file:///srv/norte/w/copia/b.txt","reversal":"delete","entry_hash":"42998286627b73a3aa729499787b6ec76d8731adfce0f3696408fa96ad20f8e9"}
+{"seq":8,"ts_ms":1798898213183,"actor_kind":"user","op":"created","path":"file:///srv/norte/w/copia/a.txt","reversal":"delete","entry_hash":"f8ce1e5abf5e312ad9033f75a59c20374876a7fcf1ef66daad0ff94fdd132f4e"}
