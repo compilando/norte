@@ -1190,7 +1190,9 @@ pub enum UiAction {
         /// The number painted on the row.
         number: u8,
     },
-    /// Chooses a row of the wizard AND confirms it: what a click does.
+    /// Chooses a row of the wizard: what a click does. It does not confirm
+    /// it; `wizard_button { next }` does. The name predates that and stays:
+    /// it is the renderer's contract.
     WizardActivateRow {
         /// Which row, in the order they traveled.
         row: u32,

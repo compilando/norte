@@ -844,15 +844,15 @@ impl Wizard {
         }
     }
 
-    /// A click on a row: select it and confirm.
-    pub fn activate_row(&mut self, row: usize) -> Outcome {
+    /// A click on a row: choose it, like the arrows. It does NOT confirm:
+    /// the step stays on screen until Next, so a click never skips one.
+    pub fn select_row(&mut self, row: usize) {
         if row >= self.len() {
-            return Outcome::Continue;
+            return;
         }
         self.cursor[idx(self.step)] = row;
         self.focus = Focus::Rows;
         self.after_move();
-        self.confirm()
     }
 
     /// Enter: the focused button, or Next.
@@ -1083,6 +1083,41 @@ mod tests {
         }
     }
 
+    /// A row chosen and confirmed: a click, then Next.
+    fn pick(w: &mut Wizard, row: usize) -> Outcome {
+        w.select_row(row);
+        w.confirm()
+    }
+
+    /// A click chooses; only Next (or Enter) goes on. A click that moved
+    /// the welcome forward left the reader on a step they never read, and
+    /// a click on Done's summary finished it.
+    #[test]
+    fn a_click_on_a_row_chooses_and_stays() {
+        let mut w = Wizard::new(init());
+        walk_to(&mut w, Step::Look);
+        w.select_row(1);
+        assert_eq!(w.step(), Step::Look, "the click did not move on");
+        assert_eq!(w.cursor(), 1);
+        assert_eq!(w.preview_theme().as_deref(), Some("nord"), "seen at once");
+        w.select_row(99);
+        assert_eq!(w.cursor(), 1, "a row that is not there changes nothing");
+        let _ = w.confirm();
+        assert_eq!(w.choices.theme.as_deref(), Some("nord"));
+
+        walk_to(&mut w, Step::Assistant);
+        w.select_row(1);
+        assert!(
+            w.assistant.dialog.is_none(),
+            "choosing a provider opens nothing yet"
+        );
+        w.select_row(0); // "Not now": Next on a provider would wait for a key
+
+        walk_to(&mut w, Step::Done);
+        w.select_row(0);
+        assert_eq!(w.step(), Step::Done, "a summary row does not finish");
+    }
+
     #[test]
     fn the_steps_follow_the_agreed_order() {
         let w = Wizard::new(init());
@@ -1099,13 +1134,13 @@ mod tests {
     fn panels_preselects_the_matching_key_preset() {
         let mut w = Wizard::new(init());
         walk_to(&mut w, Step::Panels);
-        let _ = w.activate_row(2); // krusader
+        let _ = pick(&mut w, 2); // krusader
         assert_eq!(w.step(), Step::Keys);
         assert_eq!(w.cursor(), 2, "krusader keys pre-selected");
 
         let mut w = Wizard::new(init());
         walk_to(&mut w, Step::Panels);
-        let _ = w.activate_row(3); // explorer
+        let _ = pick(&mut w, 3); // explorer
         assert_eq!(w.cursor(), 1, "the current preset (vim) stays");
     }
 
@@ -1174,7 +1209,7 @@ mod tests {
             ..init()
         });
         walk_to(&mut w, Step::Panels);
-        let _ = w.activate_row(2); // keep, simple, orthodox
+        let _ = pick(&mut w, 2); // keep, simple, orthodox
         assert_eq!(w.choices.layout.as_deref(), Some("orthodox"));
     }
 
@@ -1184,15 +1219,15 @@ mod tests {
     fn preselection_follows_the_last_layout_and_respects_keys() {
         let mut w = Wizard::new(init()); // keys in use: vim
         walk_to(&mut w, Step::Panels);
-        let _ = w.activate_row(2); // krusader → krusader keys
+        let _ = pick(&mut w, 2); // krusader → krusader keys
         assert_eq!(w.cursor(), 2);
         w.back(); // to Panels
-        let _ = w.activate_row(0); // simple: no preset of that name
+        let _ = pick(&mut w, 0); // simple: no preset of that name
         assert_eq!(w.step(), Step::Keys);
         assert_eq!(w.cursor(), 1, "back to the preset in use (vim)");
-        let _ = w.activate_row(0); // orthodox keys, answered
+        let _ = pick(&mut w, 0); // orthodox keys, answered
         w.jump(Step::Panels);
-        let _ = w.activate_row(2); // krusader again
+        let _ = pick(&mut w, 2); // krusader again
         assert_eq!(w.step(), Step::Keys);
         assert_eq!(w.cursor(), 0, "the Keys answer stands");
     }
@@ -1222,7 +1257,7 @@ mod tests {
     fn outcome_debug_never_shows_the_key() {
         let mut w = Wizard::new(init());
         walk_to(&mut w, Step::Assistant);
-        let _ = w.activate_row(1);
+        let _ = pick(&mut w, 1);
         w.paste("sk-live-SECRET");
         let o = w.press(Button::Test);
         assert!(matches!(o, Outcome::Test(..)));
@@ -1253,7 +1288,7 @@ mod tests {
     fn test_pressed_while_running_sends_nothing() {
         let mut w = Wizard::new(init());
         walk_to(&mut w, Step::Assistant);
-        let _ = w.activate_row(1);
+        let _ = pick(&mut w, 1);
         w.type_char('k');
         assert!(matches!(w.press(Button::Test), Outcome::Test(..)));
         assert_eq!(w.press(Button::Test), Outcome::Continue);
@@ -1288,7 +1323,7 @@ mod tests {
         };
         let mut w = Wizard::new(init());
         walk_to(&mut w, Step::Assistant);
-        let _ = w.activate_row(1);
+        let _ = pick(&mut w, 1);
         w.type_char('k');
         w.apply_test(&passed); // never asked
         let d = w.assistant.dialog.as_ref().expect("form");
@@ -1308,7 +1343,7 @@ mod tests {
     fn typing_in_the_key_field_never_navigates() {
         let mut w = Wizard::new(init());
         walk_to(&mut w, Step::Assistant);
-        let _ = w.activate_row(1); // Anthropic
+        let _ = pick(&mut w, 1); // Anthropic
         assert_eq!(w.focus(), Focus::Field);
         for c in "sk-secret-d".chars() {
             w.type_char(c);
@@ -1330,7 +1365,7 @@ mod tests {
         while w.step() != Step::Assistant {
             outcomes.push(w.confirm());
         }
-        let _ = w.activate_row(1);
+        let _ = pick(&mut w, 1);
         w.type_char('k');
         w.down();
         w.up();
@@ -1346,7 +1381,7 @@ mod tests {
         use norte_proto::methods::AiModel;
         let mut w = Wizard::new(init());
         walk_to(&mut w, Step::Assistant);
-        let _ = w.activate_row(1);
+        let _ = pick(&mut w, 1);
         w.type_char('k');
         let _ = w.press(Button::Test);
         w.apply_test(&AiProviderTestResult::Ok {
