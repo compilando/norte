@@ -224,7 +224,8 @@ pub fn on_mouse(app: &mut App, ev: MouseEvent) -> Option<Outcome> {
         w.set_toggle(*i);
         None
     } else if let Some((_, i)) = zones.rows.iter().find(|(r, _)| hit(r)) {
-        Some(w.activate_row(*i))
+        w.select_row(*i);
+        None
     } else {
         None
     };

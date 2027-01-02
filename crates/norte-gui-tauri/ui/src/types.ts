@@ -1178,7 +1178,7 @@ export interface WizardView {
   steps: WizardStepView[];
   heading: string;
   lead: string;
-  /** A click sends `wizard_activate_row` with the index. */
+  /** A click sends `wizard_activate_row` with the index: it chooses, Next goes on. */
   rows: WizardRowView[];
   cursor: number;
   rows_focused: boolean;

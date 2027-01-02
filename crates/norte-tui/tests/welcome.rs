@@ -221,8 +221,9 @@ fn clicking_a_row_chooses_it() {
     let _ = painted(&mut app, 120, 40);
     let zones = ui::welcome_zones(&app, Rect::new(0, 0, 120, 40));
     let nord = zones.rows.iter().find(|(_, i)| *i == 1).expect("row 1").0;
-    let _ = click(&mut app, nord);
-    assert_eq!(step(&app), Step::Panels, "a click on a row confirms it");
+    assert_eq!(click(&mut app, nord), None);
+    assert_eq!(step(&app), Step::Look, "a click chooses; Next goes on");
+    assert_eq!(app.wizard.as_ref().map(Wizard::cursor), Some(1));
 }
 
 #[test]

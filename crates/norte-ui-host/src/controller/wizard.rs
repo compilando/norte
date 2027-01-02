@@ -496,8 +496,7 @@ impl State {
         self.parche(vec![change])
     }
 
-    /// A click on a row: what the model does with it (choose, and on a
-    /// list step, go on).
+    /// A click on a row: chosen, never confirmed (Next goes on).
     pub(super) fn activate_wizard_row(
         &mut self,
         row: u32,
@@ -507,8 +506,8 @@ impl State {
         let Some(w) = self.wizard.as_mut() else {
             return (Self::stale(StaleAction::Modal), Vec::new());
         };
-        let outcome = w.activate_row(row as usize);
-        self.after_the_step(outcome, backend, mailbox)
+        w.select_row(row as usize);
+        self.after_the_step(Outcome::Continue, backend, mailbox)
     }
 
     /// A click on a step of the list: back to it, if it was answered.

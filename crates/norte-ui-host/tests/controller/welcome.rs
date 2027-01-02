@@ -39,6 +39,15 @@ async fn on_step(h: &UiHost, sub: &mut norte_ui_host::UiSubscription, at: usize)
     .await
 }
 
+/// The Next button, clicked.
+async fn next(h: &UiHost) {
+    h.dispatch(UiAction::WizardButton {
+        button: "next".to_owned(),
+    })
+    .await
+    .expect("host alive");
+}
+
 /// Opens the welcome and walks Enter by Enter to Panels.
 async fn to_panels(h: &UiHost, sub: &mut norte_ui_host::UiSubscription) {
     h.dispatch(UiAction::WizardOpen).await.expect("host alive");
@@ -61,6 +70,12 @@ async fn panels_writes_and_applies_the_layout_and_esc_saves_so_far() {
     h.dispatch(UiAction::WizardActivateRow { row: 4 })
         .await
         .expect("host alive");
+    let w = snapshot_until(&h, &mut sub, "the row chosen", |s| {
+        s.wizard.clone().filter(|w| w.cursor == 4)
+    })
+    .await;
+    assert_eq!(current(&w), PANELS, "a click chooses; Next goes on");
+    next(&h).await;
     on_step(&h, &mut sub, KEYS).await;
     h.dispatch(press("Escape")).await.expect("host alive");
     let written = snapshot_until(&h, &mut sub, "the layout written", |_| {
@@ -107,10 +122,11 @@ async fn the_key_never_reaches_a_view_and_the_provider_is_saved() {
     h.dispatch(press("Enter")).await.expect("host alive");
     h.dispatch(press("Enter")).await.expect("host alive");
     on_step(&h, &mut sub, ASSISTANT).await;
-    // Row 0 is "Not now"; row 1 the first provider, which opens its form.
+    // Row 0 is "Not now"; row 1 the first provider, whose form Next opens.
     h.dispatch(UiAction::WizardActivateRow { row: 1 })
         .await
         .expect("host alive");
+    next(&h).await;
     h.dispatch(UiAction::WizardType {
         secret: WizardSecret("sk-live-NEVERSHOWN".to_owned()),
     })
@@ -259,15 +275,12 @@ async fn a_paste_with_a_dialog_open_never_reaches_the_key() {
     assert_eq!(next_dialogs(&mut sub).await.len(), 1);
     h.dispatch(UiAction::WizardOpen).await.expect("host alive");
     for _ in 0..5 {
-        h.dispatch(UiAction::WizardButton {
-            button: "next".to_owned(),
-        })
-        .await
-        .expect("host alive");
+        next(&h).await;
     }
     h.dispatch(UiAction::WizardActivateRow { row: 1 })
         .await
         .expect("host alive");
+    next(&h).await;
     let w = snapshot_until(&h, &mut sub, "the key field", |s| {
         s.wizard.clone().filter(|w| w.field.is_some())
     })
